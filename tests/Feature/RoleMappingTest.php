@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Services\RoleMappingService;
@@ -65,6 +66,15 @@ it('never grants super-admin, even when the map asks for it', function (): void 
 
 it('never grants a configured forbidden role', function (): void {
     ssoLogin($this, roleMappedProvider(['forbidden' => ['admin']]), ['orgs' => [['slug' => 'acme', 'roles' => ['owner', 'member']]]]);
+
+    expect($this->roleSynchronization->calls[0])->toBe(['granted' => ['editor'], 'managed' => ['billing-viewer', 'editor']]);
+});
+
+it('never grants a configured break-glass role, which would open SSO-only mode', function (): void {
+    $identityProvider = roleMappedProvider();
+    Config::set('oidc.break_glass.roles', ['admin']);
+
+    ssoLogin($this, $identityProvider, ['orgs' => [['slug' => 'acme', 'roles' => ['owner', 'member']]]]);
 
     expect($this->roleSynchronization->calls[0])->toBe(['granted' => ['editor'], 'managed' => ['billing-viewer', 'editor']]);
 });

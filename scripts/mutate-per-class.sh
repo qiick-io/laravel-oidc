@@ -65,6 +65,7 @@ classes=(
   'Qiick\Oidc\Laravel\OidcServiceProvider'
   'Qiick\Oidc\Listeners\EnforceSsoOnlyListener'
   'Qiick\Oidc\Listeners\PromotePendingIdentityListener'
+  'Qiick\Oidc\Listeners\RecordFortifySecondFactorListener'
   'Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait'
   'Qiick\Oidc\Models\OidcLogoutRevocation'
   'Qiick\Oidc\Models\UserIdentity'
@@ -87,6 +88,7 @@ classes=(
   'Qiick\Oidc\Services\RpInitiatedLogoutService'
   'Qiick\Oidc\Services\SessionRevocationService'
   'Qiick\Oidc\Services\SpatieRoleSynchronizationService'
+  'Qiick\Oidc\Services\SsoLoginAuthorizationService'
   'Qiick\Oidc\Services\SsoOnlyModeService'
   'Qiick\Oidc\Services\UserLinkingService'
   'Qiick\Oidc\Services\UserinfoService'
@@ -119,6 +121,11 @@ for index in "${!classes[@]}"; do
   if [[ "$class" == 'Qiick\Oidc\Enums\LoginRefusalReasonEnum' ]]; then
     # Pest currently produces zero mutants for the enum's literal match arms.
     # The feature suite checks every case, and any future mutants still need 95%.
+    class_options+=(--ignore-min-score-on-zero-mutations)
+  fi
+  if [[ "$class" == 'Qiick\Oidc\Services\SsoLoginAuthorizationService' ]]; then
+    # Only array writes, isset() and unset(), which Pest does not mutate.
+    # SsoOnlyModeTest checks guard, user and one-time use; future mutants still need 95%.
     class_options+=(--ignore-min-score-on-zero-mutations)
   fi
   echo "==> mutate ${class} (min=${min}, shard ${shard}/${shards})"

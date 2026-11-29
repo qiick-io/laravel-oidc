@@ -20,6 +20,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\OidcLoginService` | `login()` |
 | `Services\RpInitiatedLogoutService` | `endSessionUrl()` |
 | `Services\SsoOnlyModeService` | `loginOptions()`, `canUseLocalLogin()` |
+| `Services\SsoLoginAuthorizationService` | `recordSecondFactor()`, called by an app's own `SecondFactorChallengeContract` right before the `Auth::login()` that ends its challenge |
 | `Services\UserLinkingService` | `resolve()`; apps construct it with named arguments |
 | `Services\EloquentUserProvisioningService` | default `UserProvisioningContract` |
 | `Services\FortifySecondFactorChallengeService` | default `SecondFactorChallengeContract`; apps construct it |

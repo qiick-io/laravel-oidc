@@ -26,9 +26,12 @@ interface SecondFactorChallengeContract
 
     /**
      * Starts the app's challenge for a user who is not signed in yet. The
-     * challenge must end with Auth::login() (the Login event completes the
-     * SSO session). Return null when the challenge cannot be started. When
-     * this contract required MFA, the package logs and refuses that login.
+     * challenge must end with Auth::login() on the app's default guard (the
+     * Login event completes the SSO session). In SSO-only mode, call
+     * SsoLoginAuthorizationService::recordSecondFactor() right before that
+     * Auth::login(), or the login is refused. Return null when the challenge
+     * cannot be started. When this contract required MFA, the package logs
+     * and refuses that login.
      */
     public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response;
 }

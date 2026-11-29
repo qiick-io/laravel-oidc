@@ -286,6 +286,7 @@ it('promotes a pending identity for a string user key and ignores a malformed on
     $session = session()->driver();
     $session->put(IdentitySessionService::PENDING_SESSION_KEY, [
         'user_id' => $pendingUserId,
+        'guard' => 'web',
         'expires_at' => Date::now()->getTimestamp() + 60,
         'identity' => [
             'issuer' => 'https://idp.example.com/realms/test',
@@ -295,7 +296,7 @@ it('promotes a pending identity for a string user key and ignores a malformed on
         ],
     ]);
 
-    app(IdentitySessionService::class)->promotePending($session, 'user-uuid-1');
+    app(IdentitySessionService::class)->promotePending($session, 'user-uuid-1', 'web');
 
     expect(app(IdentitySessionService::class)->current($session) !== null)->toBe($isPromoted)
         ->and($session->has(IdentitySessionService::PENDING_SESSION_KEY))->toBeFalse();

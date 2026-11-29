@@ -43,9 +43,11 @@ final readonly class OidcLoginService
         private MultiFactorClaimService $multiFactorClaims,
         private SecondFactorChallengeContract $secondFactorChallenge,
         private IdentitySessionService $identitySession,
+        private SsoLoginAuthorizationService $authorizations,
         private AuthFactory $auth,
         private Dispatcher $events,
         private bool $shouldRemember,
+        private string $guardName,
     ) {}
 
     /**
@@ -69,17 +71,18 @@ final readonly class OidcLoginService
         }
 
         if ($challenge !== null) {
-            $this->identitySession->rememberPending($request->session(), $identity, $this->userKey($user));
+            $this->identitySession->rememberPending($request->session(), $identity, $this->authIdentifier($user), $this->guardName);
 
             return $challenge;
         }
 
-        $guard = $this->auth->guard();
+        $guard = $this->auth->guard($this->guardName);
 
         if (! $guard instanceof StatefulGuard) {
             throw new LogicException('SSO login needs a stateful (session) guard as the default guard.');
         }
 
+        $this->authorizations->recordCallbackLogin($this->guardName, $user);
         $guard->login($user, $this->shouldRemember);
 
         $session = $request->session();
@@ -135,10 +138,10 @@ final readonly class OidcLoginService
         return $challenge;
     }
 
-    private function userKey(Model $user): int|string
+    private function authIdentifier(Authenticatable $user): int|string
     {
-        $key = $user->getKey();
+        $userId = $user->getAuthIdentifier();
 
-        return is_int($key) || is_string($key) ? $key : throw new LogicException('The user key must be an int or a string.');
+        return is_int($userId) || is_string($userId) ? $userId : throw new LogicException('The user auth identifier must be an int or a string.');
     }
 }

@@ -36,6 +36,7 @@ use Qiick\Oidc\Factories\OidcOutboundStackFactory;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Listeners\EnforceSsoOnlyListener;
 use Qiick\Oidc\Listeners\PromotePendingIdentityListener;
+use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
 use Qiick\Oidc\Services\AuthorizationCodeFlowService;
@@ -55,6 +56,7 @@ use Qiick\Oidc\Services\RoleBreakGlassPolicyService;
 use Qiick\Oidc\Services\RoleMappingService;
 use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Services\SpatieRoleSynchronizationService;
+use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
 use Qiick\Oidc\Services\UserinfoService;
 use Qiick\Oidc\Services\UserLinkingService;
@@ -166,7 +168,8 @@ final class OidcServiceProvider extends ServiceProvider
             claimPath: $this->optionalString($app, 'oidc.roles.claim') ?? 'orgs',
             organization: $this->optionalString($app, 'oidc.roles.organization'),
             roleMap: $this->roleMap($app),
-            forbiddenRoles: $this->stringList($app, 'oidc.roles.forbidden'),
+            // Break-glass roles stay local: an IdP that could grant one could open SSO-only mode.
+            forbiddenRoles: [...$this->stringList($app, 'oidc.roles.forbidden'), ...$this->stringList($app, 'oidc.break_glass.roles')],
         ));
 
         $this->app->bind(SecondFactorChallengeContract::class, fn (Application $app): SecondFactorChallengeContract => new FortifySecondFactorChallengeService(
@@ -186,9 +189,19 @@ final class OidcServiceProvider extends ServiceProvider
             multiFactorClaims: $app->make(MultiFactorClaimService::class),
             secondFactorChallenge: $app->make(SecondFactorChallengeContract::class),
             identitySession: $app->make(IdentitySessionService::class),
+            authorizations: $app->make(SsoLoginAuthorizationService::class),
             auth: $app->make(AuthFactory::class),
             events: $app->make(Dispatcher::class),
             shouldRemember: $this->config($app)->boolean('oidc.remember'),
+            guardName: $this->optionalString($app, 'auth.defaults.guard') ?? 'web',
+        ));
+
+        // Per request (F4): the proof of an SSO login must never outlive it.
+        $this->app->scoped(SsoLoginAuthorizationService::class);
+
+        $this->app->bind(RecordFortifySecondFactorListener::class, fn (Application $app): RecordFortifySecondFactorListener => new RecordFortifySecondFactorListener(
+            authorizations: $app->make(SsoLoginAuthorizationService::class),
+            fortifyGuard: $this->optionalString($app, 'fortify.guard') ?? 'web',
         ));
 
         $this->app->bind(BreakGlassPolicyContract::class, fn (Application $app): BreakGlassPolicyContract => new RoleBreakGlassPolicyService(
@@ -285,6 +298,7 @@ final class OidcServiceProvider extends ServiceProvider
         }
 
         $this->app->make(Dispatcher::class)->listen(Login::class, PromotePendingIdentityListener::class);
+        $this->app->make(Dispatcher::class)->listen(RecordFortifySecondFactorListener::FORTIFY_EVENT, RecordFortifySecondFactorListener::class);
         $this->app->make(Dispatcher::class)->listen(Validated::class, EnforceSsoOnlyListener::class);
 
         $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');

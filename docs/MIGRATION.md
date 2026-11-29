@@ -113,11 +113,13 @@ final readonly class SsoSecondFactorChallengeService implements SecondFactorChal
 
 ## 6. SSO-only mode (optional)
 
-Both apps check `is_active` in `Fortify::authenticateUsing()` (**Excubia App**) and `Passkeys::authorizeLoginUsing()`. Add the package check there, or SSO-only mode cannot stop those logins:
+The package refuses every local login in SSO-only mode on the `Login` event, including logins through `Fortify::authenticateUsing()` and `Passkeys::authorizeLoginUsing()`; nothing has to be wired. Keep a check in both callbacks, so they refuse before the two-factor challenge:
 
 ```php
 && app(SsoOnlyModeService::class)->canUseLocalLogin($user)
 ```
+
+Remember-me cookies of users who are not break-glass accounts stop restoring a session while the mode is on.
 
 Break-glass accounts are `super-admin` users with confirmed 2FA (both apps have the Spatie role `super-admin`). Add an `oidc_only` setting next to the other SSO settings if the UI should control it.
 

@@ -8,6 +8,14 @@ When `oidc.enabled` is true, OIDC now schedules hourly logout revocation pruning
 
 Over https the logout state cookie is renamed to `__Host-oidc_logout_state`. Nothing to change; a logout started in the ten minutes before the deploy returns without a matching state, which logs a warning and still redirects.
 
+SSO-only mode (`oidc.only`) is now enforced on every session login, including `Fortify::authenticateUsing()` and `Passkeys::authorizeLoginUsing()` callbacks. Keep the `canUseLocalLogin()` check in those callbacks: it refuses earlier, before the second factor. While the mode is on:
+- a remember-me cookie of a user who is not a break-glass account no longer restores a session; that user signs in through SSO again;
+- an app with its own `SecondFactorChallengeContract` must call `SsoLoginAuthorizationService::recordSecondFactor()` right before the `Auth::login()` that ends its challenge (Fortify's challenge needs nothing);
+- the SSO challenge must complete on the app's default guard;
+- console commands and jobs that call `Auth::login()` for other users are refused.
+
+`oidc.break_glass.roles` are now also never granted or revoked by IdP role mapping. Remove them from `oidc.roles.map` if they were mapped. Assignments the IdP granted earlier stay in place: if a break-glass role was mapped before, audit who holds it and remove the unintended local exceptions.
+
 ## From any beta to 1.0.0-beta.9, in one pass
 
 1. Update OIDC and Outbound together. If the app still uses the Outbound beta, require it explicitly in the root project.
