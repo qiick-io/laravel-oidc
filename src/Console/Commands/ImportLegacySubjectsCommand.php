@@ -23,9 +23,6 @@ use Qiick\Oidc\Models\UserIdentity;
  */
 final class ImportLegacySubjectsCommand extends Command
 {
-    /** OIDC Core 2 caps `sub` at 255 ASCII characters; the `subject` column is that wide. */
-    private const int MAX_SUBJECT_LENGTH = 255;
-
     protected $signature = 'oidc:import-legacy-subjects
         {--column=oidc_sub : Column of the users table that holds the legacy sub}
         {--issuer= : Issuer of those subjects (default: the issuer of the configured SSO provider; required while SSO is off)}
@@ -117,7 +114,7 @@ final class ImportLegacySubjectsCommand extends Command
 
         // OIDC Core 2 caps `sub` at 255 characters, the size of the
         // column: MySQL would silently truncate a longer one.
-        if (strlen($subject) > self::MAX_SUBJECT_LENGTH) {
+        if (strlen($subject) > 255) {
             $this->warn("User {$userKey}: the legacy subject is longer than 255 characters; skipped.");
 
             return 'conflicts';

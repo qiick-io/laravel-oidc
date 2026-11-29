@@ -19,9 +19,6 @@ use Qiick\Oidc\Exceptions\OidcException;
  */
 final readonly class FrontChannelLogoutService
 {
-    /** The revocation table keeps `sid` in a 255-character column. */
-    public const int MAX_SESSION_ID_LENGTH = 255;
-
     public function __construct(
         private ProviderConfigurationRepositoryContract $configurationRepository,
         private SessionRevocationService $sessionRevocation,
@@ -39,7 +36,8 @@ final readonly class FrontChannelLogoutService
             throw new InvalidCallbackException('Front-channel logout requires both [iss] and [sid].');
         }
 
-        if (strlen($sessionId) > self::MAX_SESSION_ID_LENGTH) {
+        // The revocation table keeps `sid` in a 255-character column.
+        if (strlen($sessionId) > 255) {
             throw new InvalidCallbackException('Front-channel logout [sid] is longer than 255 characters.');
         }
 
