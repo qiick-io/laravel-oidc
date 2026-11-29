@@ -11,7 +11,7 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * The app's own second factor for a user whose IdP login lacks signed MFA
- * proof (design section 4, "MFA").
+ * proof, so SSO never lowers the bar a local login has to clear.
  *
  * The default starts Laravel Fortify's challenge when 2FA is required by
  * `oidc.mfa.required` or the user has enabled it for their own account. Apps

@@ -10,8 +10,8 @@ use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 
 /**
- * Maps the IdP's roles to app roles at every SSO login (design section 4,
- * "Role mapping").
+ * Maps the IdP's roles to app roles at every SSO login, so access follows the IdP
+ * while local-only roles stay untouched.
  *
  * Guarantees, whatever the IdP sends:
  * - only app roles that appear as values of the map are ever granted or

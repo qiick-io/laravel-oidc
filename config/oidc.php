@@ -7,8 +7,8 @@ declare(strict_types=1);
  *
  * Every value here is a default. An app that keeps its OIDC settings in the
  * database (Externa, Excubia App) overrides them at runtime; the env vars are
- * for automated and agent-driven setups. The names follow the accepted
- * Signaculum SSO design (2026-11-05), section 4 "Configuration".
+ * for automated and agent-driven setups. Keys that are durations end with their
+ * unit (`_seconds`).
  */
 return [
 
@@ -262,7 +262,8 @@ return [
 
         /*
          * Named package routes the app registers itself (for example
-         * ['oidc.callback']). Every other package route still registers (S4).
+         * ['oidc.callback']). Every other package route still registers, so an app can own one route
+         * without losing the rest.
          */
         'except' => [],
 
@@ -293,7 +294,7 @@ return [
     /*
      * Front-channel logout (OIDC Front-Channel Logout 1.0). Off by default:
      * back-channel covers server sessions; turn on only when the IdP is
-     * registered with frontchannel_logout_session_required (S3).
+     * registered with frontchannel_logout_session_required, so it sends `iss` and `sid`.
      */
     'frontchannel_logout' => [
 

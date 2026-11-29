@@ -16,7 +16,7 @@ use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
  *
  * Rows are never exposed outside the package: no public_id. The unique
  * (issuer, jti) key is the durable BCL replay check; the cache only
- * accelerates reads (standards review M10).
+ * accelerates reads.
  *
  * @property int $id
  * @property string $issuer

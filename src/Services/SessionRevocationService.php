@@ -21,7 +21,7 @@ use Throwable;
  * Remembers OIDC logouts until every local session they concern has expired,
  * and answers whether a local session was logged out.
  *
- * Source of truth is `oidc_logout_revocations` (standards review M10). The
+ * Source of truth is `oidc_logout_revocations`. The
  * cache is only an accelerator: a miss never means "not revoked", and a
  * failed table read fails closed (treated as revoked). A unique key per
  * issuer enforces BCL §2.6 replay protection and FCL §2 idempotence.

@@ -16,7 +16,7 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
  * login sent.
  *
  * When `at_hash` is present it is checked against the access token (OIDC Core
- * 3.1.3.8 / 3.2.2.9; standards review S1). Absent `at_hash` is allowed in the
+ * 3.1.3.8 / 3.2.2.9). Absent `at_hash` is allowed in the
  * code flow.
  *
  * The nonce binds the token to the browser session that started the login,

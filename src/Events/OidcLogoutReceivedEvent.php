@@ -6,7 +6,7 @@ namespace Qiick\Oidc\Events;
 
 /**
  * The IdP logged a user out through back-channel or front-channel logout, and
- * the revocation is stored (standards review S8). Products listen to it to
+ * the revocation is stored. Products listen to it to
  * write their activity log without a package table.
  *
  * `channel` is `backchannel` or `frontchannel`. It carries no token: `sessionIdHash` is the SHA-256 of the IdP session id

@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Schedule logout revocation pruning hourly when OIDC is enabled, and support `--dry-run` to preview eligible rows.
+- `oidc.migrations.load` (default `true`) turns off loading the package migrations, for apps that publish them (#156).
+
+### Changed
+
+- Config keys say what they do and durations carry their unit: `only` → `sso_only`, `jit` → `provision_users`, `roles.organization` → `roles.organisation`, `*_ttl`, `leeway`, `timeout` and `jwks_refetch_cooldown` take `_seconds`, `backchannel_logout.rate_limit` → `rejected_requests_per_minute`. `OIDC_ONLY` and `OIDC_JIT` become `OIDC_SSO_ONLY` and `OIDC_PROVISION_USERS`. The old keys and variables are deprecated and still read until 2.0; see UPGRADING.md (#156).
+- The commands moved to `Console\Commands`, the provider registers one feature per method, front-channel logout runs in `FrontChannelLogoutService`, and comments give the reason instead of a private design id. No behaviour changes (#156).
+- Pint now requires a blank line before control-flow statements (#156).
 
 ## [1.0.0-beta.9] - 2026-11-27
 

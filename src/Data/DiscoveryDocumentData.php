@@ -11,7 +11,7 @@ namespace Qiick\Oidc\Data;
  * `authorizationEndpoint` and `endSessionEndpoint` are browser URLs and are
  * never rewritten. The other endpoints are called by the server.
  *
- * The capability flags (standards review S5) are informational: they default
+ * The capability flags are informational: they default
  * to false as in their specs, and the package never refuses an IdP for one.
  * They are trailing and optional, so a discovery document cached by an older
  * release still rebuilds.

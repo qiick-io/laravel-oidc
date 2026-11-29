@@ -29,7 +29,7 @@ use Symfony\Component\HttpFoundation\Cookie;
  *
  * When the IdP returns to the package route `oidc.logged-out` (the default
  * post-logout URI), the request carries a random `state` (RP-Initiated Logout
- * 1.0 §2) that the route checks before redirecting (standards review S7). The
+ * 1.0 §2) that the route checks before redirecting. The
  * app invalidates its session right after this call, so the state lives in a
  * short-lived cookie instead: host-bound (`__Host-`) on https, scoped to the
  * package routes on plain http.

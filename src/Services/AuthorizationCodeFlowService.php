@@ -41,7 +41,7 @@ use Throwable;
  *
  * A pending login also remembers the `max_age` and the `acr` values it asked
  * for, so the callback checks the answer against this login's own request
- * (standards review S2). Pending logins stored before S2 lack both keys and
+ *. Pending logins stored before these keys existed lack both and
  * read as "nothing asked".
  *
  * @phpstan-type PendingLogin array{issuer: string, redirect_uri: string, nonce: string, code_verifier: string, expires_at: int, max_age?: int|null, requested_acr_values?: list<string>|null}
