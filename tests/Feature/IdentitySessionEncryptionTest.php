@@ -135,7 +135,7 @@ it('re-encrypts a version 1 pending identity from beta.6 when the challenge prom
         ],
     ]);
 
-    app(IdentitySessionService::class)->promotePending($session, 7, 'web');
+    promoteParkedIdentity($session, 7);
     $storedPayload = $session->get(IdentitySessionService::SESSION_KEY);
 
     expect($storedPayload['format_version'])->toBe(2)
@@ -188,7 +188,7 @@ it('ends the session when the pending identity no longer reads at promotion', fu
         ],
     ]);
 
-    app(IdentitySessionService::class)->promotePending($session, 7, 'web');
+    promoteParkedIdentity($session, 7);
 
     // A stored but unreadable identity is what makes the middleware end the session (M4).
     expect($session->has(IdentitySessionService::SESSION_KEY))->toBeTrue()

@@ -12,6 +12,7 @@ use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
@@ -84,7 +85,12 @@ final readonly class PromotePendingIdentityListener
             return true;
         }
 
-        if ($this->authorizations->pullSecondFactor($event->guard, $event->user) && $this->promotePending($event)) {
+        $hasPassedSecondFactor = $this->authorizations->pullSecondFactor($event->guard, $event->user);
+        $pendingIdentity = $this->pullPending($event);
+
+        if ($hasPassedSecondFactor && $pendingIdentity instanceof IdentitySessionData) {
+            $this->identitySession->promote($this->request->session(), $pendingIdentity);
+
             return true;
         }
 
@@ -95,19 +101,24 @@ final readonly class PromotePendingIdentityListener
             return false;
         }
 
-        // An allowed local login still completes a parked SSO identity of the same user, for logout coverage.
-        $this->promotePending($event);
+        // An allowed local login still completes a parked SSO identity of the
+        // same user, for logout coverage; a refused one writes nothing.
+        if ($pendingIdentity !== null) {
+            $this->identitySession->promote($this->request->session(), $pendingIdentity);
+        }
 
         return true;
     }
 
-    private function promotePending(Login $event): bool
+    private function pullPending(Login $event): IdentitySessionData|false|null
     {
         $userId = $event->user->getAuthIdentifier();
 
-        return $this->request->hasSession()
-            && (is_int($userId) || is_string($userId))
-            && $this->identitySession->promotePending($this->request->session(), $userId, $event->guard);
+        if (! $this->request->hasSession() || (! is_int($userId) && ! is_string($userId))) {
+            return null;
+        }
+
+        return $this->identitySession->pullPending($this->request->session(), $userId, $event->guard);
     }
 
     /**
