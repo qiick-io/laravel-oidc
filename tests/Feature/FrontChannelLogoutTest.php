@@ -8,6 +8,8 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
+use Qiick\HttpBasics\Laravel\HttpBasicsServiceProvider;
+use Qiick\HttpBasics\Security\SetSecurityHeadersMiddleware;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
@@ -16,7 +18,6 @@ use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 use Qiick\Oidc\Http\Controllers\FrontChannelLogoutController;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
-use Qiick\Oidc\Tests\Support\ReplaceResponseCspLikeStrictProfileMiddleware;
 
 /*
  * S3: front-channel logout behind oidc.frontchannel_logout.enabled (default off).
@@ -28,16 +29,20 @@ beforeEach(function (): void {
     Route::middleware('web')->get('/probe', fn () => auth()->check() ? 'signed-in' : 'guest');
 });
 
-it('keeps its frame-ancestors under a strict CSP profile that replaces response policies', function (): void {
+it('keeps its frame-ancestors under the laravel-http-basics strict CSP profile', function (): void {
     Config::set('oidc.frontchannel_logout.enabled', true);
-    // The strict-profile rule of laravel-http-basics' SecurityHeaderBuilder: a response
-    // CSP stands only when the request carries `http_basics.keep_response_csp` === true.
-    app(HttpKernel::class)->pushMiddleware(ReplaceResponseCspLikeStrictProfileMiddleware::class);
+    Config::set('http-basics.security.csp.profile', 'strict');
+    app()->register(HttpBasicsServiceProvider::class);
+    app(HttpKernel::class)->prependMiddleware(SetSecurityHeadersMiddleware::class);
 
     $this->get('/auth/oidc/frontchannel-logout?iss='.urlencode($this->identityProvider->issuer).'&sid=front-sid-1')
         ->assertOk()
         ->assertHeader('Content-Security-Policy', 'frame-ancestors https://idp.example.com');
-    $this->get('/probe')->assertHeader('Content-Security-Policy', "frame-ancestors 'none'");
+
+    // Every other response gets the strict policy, which forbids framing.
+    expect((string) $this->get('/probe')->headers->get('Content-Security-Policy'))
+        ->toContain("frame-ancestors 'none'")
+        ->toContain("'strict-dynamic'");
 });
 
 it('answers 404 for front-channel logout while the flag is off', function (): void {
