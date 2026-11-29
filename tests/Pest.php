@@ -69,6 +69,19 @@ function completeLogin(FakeIdentityProvider $identityProvider, array $claims = [
 }
 
 /**
+ * Promotes the identity parked for this user on the web guard, as an allowed login does.
+ */
+function promoteParkedIdentity(Session $session, int|string $userId): void
+{
+    $identitySession = app(IdentitySessionService::class);
+    $pendingIdentity = $identitySession->pullPending($session, $userId, 'web');
+
+    if ($pendingIdentity !== null) {
+        $identitySession->promote($session, $pendingIdentity);
+    }
+}
+
+/**
  * A session holding the SSO identity of a completed login, as after the callback.
  */
 function sessionAfterSsoLogin(FakeIdentityProvider $identityProvider): Session

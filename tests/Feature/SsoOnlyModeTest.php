@@ -286,6 +286,23 @@ it('completes a parked SSO login when Fortify reports the passed second factor',
         ->and(app(IdentitySessionService::class)->current(app('session.store')))->not->toBeNull();
 });
 
+it('leaves the session identity alone when a login with an unreadable parked identity is refused', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    $session = app('session.store');
+    app('request')->setLaravelSession($session);
+    $session->put(IdentitySessionService::SESSION_KEY, ['existing' => 'sso-identity-of-another-guard']);
+    $session->put(IdentitySessionService::PENDING_SESSION_KEY, [
+        'user_id' => $user->getAuthIdentifier(),
+        'guard' => 'web',
+        'expires_at' => time() + 60,
+        'identity' => ['format_version' => 2, 'id_token' => 'encrypted-with-an-old-app-key'],
+    ]);
+    passFortifySecondFactor($user);
+
+    expect(fn () => Auth::login($user))->toThrow(ValidationException::class)
+        ->and($session->get(IdentitySessionService::SESSION_KEY))->toBe(['existing' => 'sso-identity-of-another-guard']);
+});
+
 it('takes a second-factor proof only for its own guard and user, and only once', function (string $case): void {
     $user = userWithRoles('ada@example.com', ['admin'], true);
     $authorizations = app(SsoLoginAuthorizationService::class);

@@ -296,7 +296,7 @@ it('promotes a pending identity for a string user key and ignores a malformed on
         ],
     ]);
 
-    app(IdentitySessionService::class)->promotePending($session, 'user-uuid-1', 'web');
+    promoteParkedIdentity($session, 'user-uuid-1');
 
     expect(app(IdentitySessionService::class)->current($session) !== null)->toBe($isPromoted)
         ->and($session->has(IdentitySessionService::PENDING_SESSION_KEY))->toBeFalse();
