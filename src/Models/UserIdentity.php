@@ -61,7 +61,7 @@ class UserIdentity extends Model
     }
 
     /**
-     * External id only; the auto-increment `id` stays the primary key (M3).
+     * External id only; the auto-increment `id` stays the primary key.
      *
      * @return list<string>
      */

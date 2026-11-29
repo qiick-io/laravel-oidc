@@ -75,7 +75,7 @@ final readonly class IdentitySessionData
     /**
      * Rebuilds the value from the session, or null when the stored value is
      * absent, incomplete, an unknown format_version, or a version 2 id_token
-     * that does not decrypt (another app key, tampering): fail closed, M4.
+     * that does not decrypt (another app key, tampering): fail closed.
      */
     public static function fromArray(mixed $attributes): ?self
     {

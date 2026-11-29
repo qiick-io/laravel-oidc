@@ -374,7 +374,7 @@ It checks the PKCE verifier, the code, the redirect URI and the client secret li
 
 ## Threat model
 
-What the package defends against, and what it leaves to the app and the IdP. Decided with the standards review (S10, 2026-11-22); this section is kept in step with the code.
+What the package defends against, and what it leaves to the app and the IdP. Decided on 2026-11-22; this section is kept in step with the code.
 
 **Trusted:** the IdP's signing keys published at its `jwks_uri`, the issuer configured by the app, the app key (`APP_KEY`), the app's database and its config. **Not trusted:** the browser and every query parameter it carries, the userinfo response (unsigned), the IdP's network responses until validated, and any URL in the discovery document.
 

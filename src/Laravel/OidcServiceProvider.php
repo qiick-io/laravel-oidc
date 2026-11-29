@@ -61,6 +61,7 @@ use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
 use Qiick\Oidc\Services\UserinfoService;
 use Qiick\Oidc\Services\UserLinkingService;
+use Qiick\Oidc\Testing\FakeIdentityProvider;
 use Qiick\Outbound\Ssrf\DnsHostResolver;
 
 /**
@@ -310,7 +311,7 @@ final class OidcServiceProvider extends ServiceProvider
         $configured = $config->get('oidc', []);
 
         if (is_array($configured)) {
-            $config->set('oidc', $this->withDefaults($this->configurationDefaults(), $this->withCurrentKeyNames($configured)));
+            $config->set('oidc', $this->withDefaults($this->configurationDefaults(), self::withCurrentKeyNames($configured)));
         }
     }
 
@@ -319,10 +320,13 @@ final class OidcServiceProvider extends ServiceProvider
      * the current key unless that key is set too. Without this, a published
      * `only => true` would silently turn SSO-only mode off.
      *
+     * Public for {@see FakeIdentityProvider::fake()}, whose overrides take
+     * both names too.
+     *
      * @param  array<array-key, mixed>  $configured
      * @return array<array-key, mixed>
      */
-    private function withCurrentKeyNames(array $configured): array
+    public static function withCurrentKeyNames(array $configured): array
     {
         foreach (self::DEPRECATED_CONFIG_KEYS as $deprecatedKey => $currentKey) {
             if (Arr::has($configured, $deprecatedKey) && ! Arr::has($configured, $currentKey)) {
