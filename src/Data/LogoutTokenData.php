@@ -9,7 +9,7 @@ namespace Qiick\Oidc\Data;
  *
  * At least one of `subject` and `sessionId` is set: with `sid` only that IdP
  * session ends, with `sub` alone every session of the user ends. Trailing
- * fields feed the durable `oidc_logout_revocations` row (M10).
+ * fields feed the durable `oidc_logout_revocations` row.
  *
  * @internal Not part of the public API (docs/public-api.md); it can change in any release.
  */

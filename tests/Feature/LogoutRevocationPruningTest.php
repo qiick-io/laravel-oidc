@@ -20,7 +20,7 @@ use Qiick\Oidc\Models\OidcLogoutRevocation;
 
 beforeEach(function (): void {
     Date::setTestNow('2026-11-24 12:00:00');
-    Config::set(['session.lifetime' => 120, 'oidc.backchannel_logout.revocation_ttl' => null]);
+    Config::set(['session.lifetime' => 120, 'oidc.backchannel_logout.revocation_ttl_seconds' => null]);
 });
 
 function revocationRow(string $tokenId, string $receivedAt, string $expiresAt): OidcLogoutRevocation
@@ -128,7 +128,7 @@ it('falls back to batches of 1000, and of at least 1, for an unusable --chunk', 
 })->with(['not a number' => ['many'], 'zero' => ['0'], 'negative' => ['-3']]);
 
 it('takes the longest of the revocation ttl and the session lifetime as the lifetime', function (mixed $revocationTtl, int $sessionMinutes, int $lifetimeSeconds): void {
-    Config::set(['oidc.backchannel_logout.revocation_ttl' => $revocationTtl, 'session.lifetime' => $sessionMinutes]);
+    Config::set(['oidc.backchannel_logout.revocation_ttl_seconds' => $revocationTtl, 'session.lifetime' => $sessionMinutes]);
 
     expect(OidcLogoutRevocation::maximumConfiguredLifetimeSeconds())->toBe($lifetimeSeconds);
 })->with([
@@ -146,7 +146,7 @@ it('takes the longest of the revocation ttl and the session lifetime as the life
 ]);
 
 it('uses a thirty-day ceiling when the host cached config without the new key', function (): void {
-    Config::set('oidc.backchannel_logout', ['revocation_ttl' => null]);
+    Config::set('oidc.backchannel_logout', ['revocation_ttl_seconds' => null]);
 
     expect(OidcLogoutRevocation::maximumRetentionSeconds())->toBe(2_592_000);
 });

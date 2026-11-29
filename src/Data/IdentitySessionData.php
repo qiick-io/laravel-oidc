@@ -12,13 +12,13 @@ use Illuminate\Support\Facades\Crypt;
  * enough to send `id_token_hint` on logout and to match a back-channel
  * logout by `sid` or `sub`.
  *
- * `format_version` versions this payload (standards review M4). The value
+ * `format_version` versions this payload, so a later shape can be told apart. The value
  * always holds the plain id_token; the stored form is the data object's own
  * concern: toArray() writes version 2, with the id_token encrypted by the app
- * key (S6), and fromArray() decrypts it. Version 1 (raw id_token, beta.6 and
+ * key so a session store dump does not leak it, and fromArray() decrypts it. Version 1 (raw id_token, beta.6 and
  * earlier) is still read, and `formatVersion` says which version was read so
  * the session can be upgraded. Readers treat a missing version as 1 (sessions
- * written before M4) and refuse any other version, or a version 2 id_token
+ * written before the field existed) and refuse any other version, or a version 2 id_token
  * that does not decrypt, so the middleware can end the session instead of
  * silently dropping revocability.
  *
@@ -75,7 +75,7 @@ final readonly class IdentitySessionData
     /**
      * Rebuilds the value from the session, or null when the stored value is
      * absent, incomplete, an unknown format_version, or a version 2 id_token
-     * that does not decrypt (another app key, tampering): fail closed, M4.
+     * that does not decrypt (another app key, tampering): fail closed.
      */
     public static function fromArray(mixed $attributes): ?self
     {

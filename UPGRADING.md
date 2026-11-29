@@ -8,13 +8,46 @@ When `oidc.enabled` is true, OIDC now schedules hourly logout revocation pruning
 
 Over https the logout state cookie is renamed to `__Host-oidc_logout_state`. Nothing to change; a logout started in the ten minutes before the deploy returns without a matching state, which logs a warning and still redirects.
 
-SSO-only mode (`oidc.only`) is now enforced on every session login, including `Fortify::authenticateUsing()` and `Passkeys::authorizeLoginUsing()` callbacks. Keep the `canUseLocalLogin()` check in those callbacks: it refuses earlier, before the second factor. While the mode is on:
+SSO-only mode (`oidc.sso_only`, formerly `oidc.only`) is now enforced on every session login, including `Fortify::authenticateUsing()` and `Passkeys::authorizeLoginUsing()` callbacks. Keep the `canUseLocalLogin()` check in those callbacks: it refuses earlier, before the second factor. While the mode is on:
 - a remember-me cookie of a user who is not a break-glass account no longer restores a session; that user signs in through SSO again;
 - an app with its own `SecondFactorChallengeContract` must call `SsoLoginAuthorizationService::recordSecondFactor()` right before the `Auth::login()` that ends its challenge (Fortify's challenge needs nothing);
 - the SSO challenge must complete on the app's default guard;
 - console commands and jobs that call `Auth::login()` for other users are refused.
 
 `oidc.break_glass.roles` are now also never granted or revoked by IdP role mapping. Remove them from `oidc.roles.map` if they were mapped. Assignments the IdP granted earlier stay in place: if a break-glass role was mapped before, audit who holds it and remove the unintended local exceptions.
+
+### Renamed config keys and environment variables
+
+Config keys now say what they do, and durations carry their unit. A published
+`config/oidc.php` that still uses an old key keeps working until 2.0: the
+value moves to the current key at boot, unless the current key is set too.
+Rename the keys in the published file when convenient, and use the current
+names in any code that sets them at runtime (`config([...])`, a settings UI,
+`FakeIdentityProvider::fake(configOverrides: ...)` accepts both).
+
+| Previous key (under `oidc.`) | Current key |
+| --- | --- |
+| `jit` | `provision_users` |
+| `only` | `sso_only` |
+| `roles.organization` | `roles.organisation` |
+| `id_token.leeway` | `id_token.leeway_seconds` |
+| `cache.discovery_ttl` | `cache.discovery_ttl_seconds` |
+| `cache.jwks_ttl` | `cache.jwks_ttl_seconds` |
+| `cache.jwks_refetch_cooldown` | `cache.jwks_refetch_cooldown_seconds` |
+| `http.timeout` | `http.timeout_seconds` |
+| `http.connect_timeout` | `http.connect_timeout_seconds` |
+| `backchannel_logout.revocation_ttl` | `backchannel_logout.revocation_ttl_seconds` |
+| `backchannel_logout.rate_limit` | `backchannel_logout.rejected_requests_per_minute` |
+
+`OIDC_JIT` is now `OIDC_PROVISION_USERS` and `OIDC_ONLY` is now
+`OIDC_SSO_ONLY`; the old variables are still read when the new ones are unset.
+
+`RoleMappingService` takes `organisation:` instead of `organization:` as a
+named argument. The commands moved to `Qiick\Oidc\Console\Commands`; their
+Artisan names did not change.
+
+The package migrations still load by default. An app that publishes them
+(`--tag=oidc-migrations`) now sets `oidc.migrations.load` to `false`.
 
 ## From any beta to 1.0.0-beta.9, in one pass
 

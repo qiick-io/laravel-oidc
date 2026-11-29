@@ -45,9 +45,9 @@ if ! [[ "${shards}" =~ ^[1-9][0-9]*$ && "${shard}" =~ ^[1-9][0-9]*$ ]] || (( sha
 fi
 
 classes=(
-  'Qiick\Oidc\Console\ConfigureOidcCommand'
-  'Qiick\Oidc\Console\ImportLegacySubjectsCommand'
-  'Qiick\Oidc\Console\PruneLogoutRevocationsCommand'
+  'Qiick\Oidc\Console\Commands\ConfigureOidcCommand'
+  'Qiick\Oidc\Console\Commands\ImportLegacySubjectsCommand'
+  'Qiick\Oidc\Console\Commands\PruneLogoutRevocationsCommand'
   'Qiick\Oidc\Data\AuthenticatedIdentityData'
   'Qiick\Oidc\Data\DiscoveryDocumentData'
   'Qiick\Oidc\Data\IdentitySessionData'
@@ -76,6 +76,7 @@ classes=(
   'Qiick\Oidc\Services\DiscoveryService'
   'Qiick\Oidc\Services\EloquentUserProvisioningService'
   'Qiick\Oidc\Services\FortifySecondFactorChallengeService'
+  'Qiick\Oidc\Services\FrontChannelLogoutService'
   'Qiick\Oidc\Services\IdTokenValidatorService'
   'Qiick\Oidc\Services\IdentityProviderHttpService'
   'Qiick\Oidc\Services\IdentitySessionService'
@@ -96,7 +97,7 @@ classes=(
   'Qiick\Oidc\Enums\LoginRefusalReasonEnum'
   'Qiick\Oidc\Erasure\ErasureReport'
   'Qiick\Oidc\Erasure\OidcEraser'
-  'Qiick\Oidc\Console\CheckOidcCommand'
+  'Qiick\Oidc\Console\Commands\CheckOidcCommand'
 )
 
 status=0

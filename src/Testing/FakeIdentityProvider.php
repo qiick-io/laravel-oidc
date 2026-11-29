@@ -8,11 +8,13 @@ use Closure;
 use Firebase\JWT\JWT;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use OpenSSLAsymmetricKey;
 use Qiick\Oidc\Factories\OidcOutboundStackFactory;
+use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Outbound\Testing\FakeHostResolver;
@@ -106,7 +108,11 @@ final class FakeIdentityProvider
         Config::set('oidc.client_secret', $clientSecret);
 
         foreach ($configOverrides as $key => $value) {
-            Config::set("oidc.{$key}", $value);
+            // A deprecated name, at the top or nested in a section, sets the current key.
+            $override = [];
+            Arr::set($override, $key, $value);
+            $currentKey = OidcServiceProvider::DEPRECATED_CONFIG_KEYS[$key] ?? $key;
+            Config::set("oidc.{$currentKey}", Arr::get(OidcServiceProvider::withCurrentKeyNames($override), $currentKey));
         }
 
         $host = (string) parse_url($issuer, PHP_URL_HOST);

@@ -93,11 +93,11 @@ beforeEach(function (): void {
     Config::set('oidc.client_id', 'laravel-app');
     Config::set('oidc.client_secret', KEYCLOAK_CLIENT_SECRET);
     Config::set('oidc.http.allow_private_hosts', true);
-    Config::set('oidc.jit', true);
+    Config::set('oidc.provision_users', true);
     Config::set('oidc.roles', [
         'enabled' => true,
         'claim' => 'realm_access.roles',
-        'organization' => null,
+        'organisation' => null,
         'map' => ['admin' => 'admin', 'member' => 'editor'],
         'forbidden' => [],
     ]);

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Http\Controllers;
 
+use Illuminate\Config\Repository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\RateLimiter;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\OidcException;
@@ -24,6 +24,7 @@ final class BackChannelLogoutController
         Request $request,
         ProviderConfigurationRepositoryContract $configurationRepository,
         BackChannelLogoutService $backChannelLogout,
+        Repository $config,
     ): Response|JsonResponse {
         abort_unless($configurationRepository->isEnabled(), 404);
 
@@ -31,21 +32,21 @@ final class BackChannelLogoutController
 
         try {
             if (! is_string($logoutToken) || $logoutToken === '') {
-                return $this->error($request, 'Missing logout_token.');
+                return $this->error($request, $config, 'Missing logout_token.');
             }
 
             $backChannelLogout->handle($logoutToken);
         } catch (OidcException $exception) {
-            return $this->error($request, $exception->getMessage(), shouldLog: true);
+            return $this->error($request, $config, $exception->getMessage(), shouldLog: true);
         }
 
         return new Response('', 200, ['Cache-Control' => 'no-store']);
     }
 
     /** Count rejections only, so an IdP can still deliver every valid logout in a burst. */
-    private function error(Request $request, string $description, bool $shouldLog = false): JsonResponse
+    private function error(Request $request, Repository $config, string $description, bool $shouldLog = false): JsonResponse
     {
-        $limit = Config::get('oidc.backchannel_logout.rate_limit');
+        $limit = $config->get('oidc.backchannel_logout.rejected_requests_per_minute');
         $limiterKey = sprintf('oidc:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
 
         if (is_int($limit) && RateLimiter::increment($limiterKey) > $limit) {

@@ -51,8 +51,8 @@ final readonly class OidcOutboundStackFactory
         $isPrivateHostAllowed = $this->config->boolean('oidc.http.allow_private_hosts');
         // The service provider merges the package defaults into nested keys,
         // so both keys exist even in a config published before they did.
-        $timeoutSeconds = IdentityProviderHttpService::resolveTimeoutSeconds($this->config->integer('oidc.http.timeout'));
-        $connectTimeoutSeconds = IdentityProviderHttpService::resolveTimeoutSeconds($this->config->integer('oidc.http.connect_timeout'));
+        $timeoutSeconds = IdentityProviderHttpService::resolveTimeoutSeconds($this->config->integer('oidc.http.timeout_seconds'));
+        $connectTimeoutSeconds = IdentityProviderHttpService::resolveTimeoutSeconds($this->config->integer('oidc.http.connect_timeout_seconds'));
 
         $urlGuardOptions = new UrlGuardOptions(
             httpsOnly: ! $isPrivateHostAllowed,

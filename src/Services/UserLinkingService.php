@@ -20,7 +20,7 @@ use Qiick\Oidc\Exceptions\LoginRefusedException;
 use Qiick\Oidc\Models\UserIdentity;
 
 /**
- * Maps a validated SSO identity to a local user (design section 4, "Linking").
+ * Maps a validated SSO identity to a local user, in this order:
  *
  * 1. (issuer, sub) already linked: that user. The email does not matter.
  * 2. Otherwise, with auto-link on: the local user with the same verified email,
@@ -187,7 +187,7 @@ final readonly class UserLinkingService
     }
 
     /**
-     * Snapshot link-time profile claims onto the new row (standards review M1/M2).
+     * Snapshot link-time profile claims onto the new row.
      * Trust-sensitive login metadata is written later on every login.
      */
     private function createIdentity(

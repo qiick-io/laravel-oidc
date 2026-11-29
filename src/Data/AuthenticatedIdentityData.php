@@ -16,7 +16,7 @@ use Throwable;
  * only lives for the current request (userinfo) and is not stored.
  *
  * Trust-sensitive claims (`auth_time`, `amr`, `acr`) are read from this
- * validated id_token payload only (OIDC Core 2; standards review M2).
+ * validated id_token payload only (OIDC Core 2).
  */
 final readonly class AuthenticatedIdentityData
 {

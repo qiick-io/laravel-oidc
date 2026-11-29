@@ -15,7 +15,7 @@ use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
  * An SSO identity (issuer, subject) linked to a local user.
  *
  * The bigint `id` stays the primary key so legacy-subject imports keep working.
- * `public_id` is the external UUID v7 (fleet schema; standards review M3).
+ * `public_id` is the external UUID v7 (fleet schema).
  *
  * @property int $id
  * @property string $public_id
@@ -61,7 +61,7 @@ class UserIdentity extends Model
     }
 
     /**
-     * External id only; the auto-increment `id` stays the primary key (M3).
+     * External id only; the auto-increment `id` stays the primary key.
      *
      * @return list<string>
      */

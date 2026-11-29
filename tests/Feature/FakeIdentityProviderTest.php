@@ -307,3 +307,19 @@ it('signs with 2048-bit RSA keys under kids of the form fake-key-<8 hex>, each p
         ->and(strlen(JWT::urlsafeB64Decode($publishedKeys[0]['n'])))->toBe(256)
         ->and(strlen(JWT::urlsafeB64Decode($publishedKeys[2]['n'])))->toBe(256);
 });
+
+it('accepts the deprecated config names in its overrides, flat and nested', function (): void {
+    FakeIdentityProvider::fake(configOverrides: [
+        'only' => true,
+        'roles' => ['enabled' => true, 'organization' => 'acme'],
+        'http.connect_timeout' => 3,
+        'break_glass.roles' => ['owner'],
+    ]);
+
+    expect(config('oidc.sso_only'))->toBeTrue()
+        ->and(config('oidc.roles'))->toBe(['enabled' => true, 'organisation' => 'acme'])
+        ->and(config('oidc.http.connect_timeout_seconds'))->toBe(3)
+        ->and(config('oidc.http'))->not->toHaveKey('connect_timeout')
+        ->and(config('oidc.break_glass.roles'))->toBe(['owner'])
+        ->and(config('oidc.break_glass.query_parameter'))->toBe('local');
+});

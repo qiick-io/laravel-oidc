@@ -60,8 +60,8 @@ final readonly class ConfigProviderConfigurationRepository implements ProviderCo
     }
 
     /**
-     * The package's post-logout return route, which checks the logout state
-     * (standards review S7), or the app root when the app left that route
+     * The package's post-logout return route, which checks the logout state,
+     * or the app root when the app left that route
      * out through `oidc.routes.except` or `oidc.routes.enabled`.
      */
     private function defaultPostLogoutRedirectUri(): string

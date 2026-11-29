@@ -364,14 +364,14 @@ beforeEach(function (): void {
     Config::set('oidc.client_id', $credentials['client_id']);
     Config::set('oidc.client_secret', $credentials['client_secret']);
     Config::set('oidc.http.allow_private_hosts', true);
-    Config::set('oidc.jit', true);
+    Config::set('oidc.provision_users', true);
     Config::set('oidc.scopes', ['openid', 'profile', 'email', 'qiick.orgs']);
     Config::set('oidc.userinfo', true);
     Config::set('oidc.post_logout_redirect_uri', 'http://localhost/');
     Config::set('oidc.roles', [
         'enabled' => true,
         'claim' => 'orgs',
-        'organization' => $credentials['organization_slug'],
+        'organisation' => $credentials['organization_slug'],
         'map' => [
             'admin' => 'admin',
             'member' => 'editor',

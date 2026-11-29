@@ -65,7 +65,7 @@ it('snapshots link-time profile claims and link_method on auto-link', function (
 });
 
 it('sets link_method to jit when provisioning a new user', function (): void {
-    ssoLogin($this, fakeProvider(['jit' => true]), [
+    ssoLogin($this, fakeProvider(['provision_users' => true]), [
         'sub' => 'new-user',
         'email' => 'new@example.com',
         'email_verified' => true,

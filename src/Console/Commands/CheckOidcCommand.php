@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Oidc\Console;
+namespace Qiick\Oidc\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;

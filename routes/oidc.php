@@ -16,7 +16,7 @@ use Qiick\Oidc\Http\Controllers\PostLogoutReturnController;
  * (web + guest by default). Back-channel and front-channel logout are called
  * without a browser session: no CSRF, no cookies.
  *
- * `oidc.routes.except` lists route names the app registers itself (S4), so a
+ * `oidc.routes.except` lists route names the app registers itself, so a
  * product can own e.g. oidc.callback and still receive every other package route.
  */
 $browserMiddleware = config('oidc.routes.middleware', ['web', 'guest']);

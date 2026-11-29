@@ -37,7 +37,7 @@ No module failed and none warned, so no `[conformance]` issue was opened for thi
 ### What the harness does differently from an application
 
 - **One linked user.** The suite's user has `email_verified: false`. JIT provisioning and auto-linking refuse that by design, so `conformance/harness/seed.php` links the suite's `sub` to a local user (step 1 of the linking rules).
-- **Cache flush per module.** Every suite module publishes new signing keys at the same issuer within seconds. The package caches the JWKS and refetches on an unknown `kid` at most once per `oidc.cache.jwks_refetch_cooldown` (30 s), so `/harness/reset` clears the cache before each module. The key-rotation modules run without that reset, and they pass.
+- **Cache flush per module.** Every suite module publishes new signing keys at the same issuer within seconds. The package caches the JWKS and refetches on an unknown `kid` at most once per `oidc.cache.jwks_refetch_cooldown_seconds` (30 s), so `/harness/reset` clears the cache before each module. The key-rotation modules run without that reset, and they pass.
 - **Discovery-only modules.** `oidcc-client-test-discovery-openid-config` and `-jwks-uri-keys` finish as soon as discovery and the JWKS are fetched. The driver calls `/harness/discover`, which fetches them through `DiscoveryService` and `JwksService`, instead of a full login, which the finished module would report as an illegal state change.
 - **TLS.** The suite's certificate is issued to `localhost`. The RP container forwards `localhost:8443` to the suite and trusts that certificate through `curl.cainfo`, and `OIDC_DISCOVERY_BASE` / `OIDC_SERVER_ORIGIN` point server-side calls there while the issuer stays `https://nginx:8443/...`. Certificate checks are never switched off.
 

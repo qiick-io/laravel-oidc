@@ -32,16 +32,16 @@ beforeEach(function (): void {
 });
 
 it('fills nested keys missing from a published config', function (): void {
-    expect(config('oidc.http.timeout'))->toBe(5)
-        ->and(config('oidc.http.connect_timeout'))->toBe(10)
+    expect(config('oidc.http.timeout_seconds'))->toBe(5)
+        ->and(config('oidc.http.connect_timeout_seconds'))->toBe(10)
         ->and(config('oidc.http.max_response_bytes'))->toBe(1_048_576)
         ->and(config('oidc.mfa.required'))->toBeTrue()
         ->and(config('oidc.mfa.trust_provider'))->toBeFalse()
         ->and(config('oidc.mfa.amr_values'))->toBe([])
-        ->and(config('oidc.id_token.leeway'))->toBe(60)
-        ->and(config('oidc.cache.jwks_ttl'))->toBe(3600)
+        ->and(config('oidc.id_token.leeway_seconds'))->toBe(60)
+        ->and(config('oidc.cache.jwks_ttl_seconds'))->toBe(3600)
         ->and(config('oidc.backchannel_logout.schedule'))->toBeTrue()
-        ->and(config('oidc.backchannel_logout.rate_limit'))->toBe(600)
+        ->and(config('oidc.backchannel_logout.rejected_requests_per_minute'))->toBe(600)
         ->and(config('oidc.backchannel_logout.max_retention_seconds'))->toBe(2_592_000);
 });
 
@@ -63,9 +63,9 @@ it('fills an empty published section while keeping explicitly empty lists and nu
     Config::set('oidc.break_glass.roles', []);
     app()->register(OidcServiceProvider::class, force: true);
 
-    expect(config('oidc.http.connect_timeout'))->toBe(10)
+    expect(config('oidc.http.connect_timeout_seconds'))->toBe(10)
         ->and(config('oidc.cache.store'))->toBeNull()
-        ->and(config('oidc.cache.jwks_ttl'))->toBe(3600)
+        ->and(config('oidc.cache.jwks_ttl_seconds'))->toBe(3600)
         ->and(config('oidc.break_glass.roles'))->toBe([]);
 });
 
@@ -74,33 +74,33 @@ it('fills missing nested keys from an older configuration cache', function (): v
     Config::set('oidc.http', ['timeout' => 7]);
     app()->register(OidcServiceProvider::class, force: true);
 
-    expect(config('oidc.http.timeout'))->toBe(7)
-        ->and(config('oidc.http.connect_timeout'))->toBe(10);
+    expect(config('oidc.http.timeout_seconds'))->toBe(7)
+        ->and(config('oidc.http.connect_timeout_seconds'))->toBe(10);
 });
 
 it('accepts configured zero, nullable values and replacement lists without normalising them at boot', function (): void {
     Config::set([
-        'oidc.http.timeout' => 0,
+        'oidc.http.timeout_seconds' => 0,
         'oidc.http.max_response_bytes' => 1,
         'oidc.mfa.max_age' => '0',
-        'oidc.backchannel_logout.revocation_ttl' => 0,
+        'oidc.backchannel_logout.revocation_ttl_seconds' => 0,
         'oidc.token_endpoint_auth_method' => ' client_secret_post ',
         'oidc.roles.map' => ['maintainer' => ['editor', 'viewer']],
         'oidc.routes.except' => [],
     ]);
 
     expect(app()->register(OidcServiceProvider::class, force: true))->toBeInstanceOf(OidcServiceProvider::class)
-        ->and(config('oidc.http.timeout'))->toBe(0)
+        ->and(config('oidc.http.timeout_seconds'))->toBe(0)
         ->and(config('oidc.mfa.max_age'))->toBe('0')
         ->and(config('oidc.post_logout_redirect_uri'))->toBeNull()
         ->and(config('oidc.roles.map'))->toBe(['maintainer' => ['editor', 'viewer']]);
 });
 
 it('keeps the published back-channel rate limit, including explicit opt-out', function (?int $rateLimit): void {
-    Config::set('oidc.backchannel_logout.rate_limit', $rateLimit);
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', $rateLimit);
     app()->register(OidcServiceProvider::class, force: true);
 
-    expect(config('oidc.backchannel_logout.rate_limit'))->toBe($rateLimit);
+    expect(config('oidc.backchannel_logout.rejected_requests_per_minute'))->toBe($rateLimit);
 })->with(['custom rate' => 120, 'off' => null]);
 
 it('keeps null settings that fall back to an optional string default', function (): void {
@@ -119,10 +119,10 @@ it('keeps null settings that fall back to an optional string default', function 
 });
 
 it('names the key and expected type without printing the invalid value', function (): void {
-    Config::set('oidc.backchannel_logout.rate_limit', 'unexpected-rate');
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 'unexpected-rate');
 
     expect(fn () => app()->register(OidcServiceProvider::class, force: true))
-        ->toThrow(InvalidArgumentException::class, 'oidc.backchannel_logout.rate_limit must be a non-negative integer or null.');
+        ->toThrow(InvalidArgumentException::class, 'oidc.backchannel_logout.rejected_requests_per_minute must be a non-negative integer or null.');
 });
 
 it('reports the full key when a present config value is invalid at boot', function (string $key, mixed $value): void {
@@ -136,15 +136,15 @@ it('reports the full key when a present config value is invalid at boot', functi
     'scalar section' => ['oidc.http', 'not-an-array'],
     'list as section' => ['oidc.http', ['connect_timeout']],
     'null section' => ['oidc.cache', null],
-    'wrong scalar type' => ['oidc.http.connect_timeout', 'fast'],
-    'wrong boolean type' => ['oidc.jit', 'true'],
+    'wrong scalar type' => ['oidc.http.connect_timeout_seconds', 'fast'],
+    'wrong boolean type' => ['oidc.provision_users', 'true'],
     'wrong string type' => ['oidc.home', false],
-    'explicit null for a required key' => ['oidc.http.connect_timeout', null],
-    'negative duration' => ['oidc.id_token.leeway', -1],
+    'explicit null for a required key' => ['oidc.http.connect_timeout_seconds', null],
+    'negative duration' => ['oidc.id_token.leeway_seconds', -1],
     'zero response cap' => ['oidc.http.max_response_bytes', 0],
     'zero maximum retention' => ['oidc.backchannel_logout.max_retention_seconds', 0],
     'invalid optional duration' => ['oidc.mfa.max_age', -1],
-    'invalid optional TTL' => ['oidc.backchannel_logout.revocation_ttl', -1],
+    'invalid optional TTL' => ['oidc.backchannel_logout.revocation_ttl_seconds', -1],
     'invalid optional string' => ['oidc.issuer', false],
     'invalid cache store type' => ['oidc.cache.store', 42],
     'invalid enum' => ['oidc.token_endpoint_auth_method', 'client_secret_typo'],
@@ -156,3 +156,40 @@ it('reports the full key when a present config value is invalid at boot', functi
     'invalid role map type' => ['oidc.roles.map', 'maintainer'],
     'invalid role map key' => ['oidc.roles.map', ['maintainer']],
 ]);
+
+it('reads a published config that still uses the deprecated key names', function (): void {
+    Config::set('oidc', [
+        'enabled' => true,
+        'issuer' => 'https://idp.example.com/realms/test',
+        'client_id' => 'laravel-app',
+        'jit' => true,
+        'only' => true,
+        'roles' => ['organization' => 'acme'],
+        'id_token' => ['leeway' => 30],
+        'cache' => ['discovery_ttl' => 120, 'jwks_ttl' => 60, 'jwks_refetch_cooldown' => 5],
+        'http' => ['connect_timeout' => 3],
+        'backchannel_logout' => ['revocation_ttl' => 900, 'rate_limit' => null],
+    ]);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect(config('oidc.provision_users'))->toBeTrue()
+        ->and(config('oidc.sso_only'))->toBeTrue()
+        ->and(config('oidc.roles.organisation'))->toBe('acme')
+        ->and(config('oidc.id_token.leeway_seconds'))->toBe(30)
+        ->and(config('oidc.cache.discovery_ttl_seconds'))->toBe(120)
+        ->and(config('oidc.cache.jwks_ttl_seconds'))->toBe(60)
+        ->and(config('oidc.cache.jwks_refetch_cooldown_seconds'))->toBe(5)
+        ->and(config('oidc.http.connect_timeout_seconds'))->toBe(3)
+        ->and(config('oidc.backchannel_logout.revocation_ttl_seconds'))->toBe(900)
+        ->and(config('oidc.backchannel_logout.rejected_requests_per_minute'))->toBeNull()
+        ->and(config('oidc'))->not->toHaveKeys(['jit', 'only'])
+        ->and(config('oidc.roles'))->not->toHaveKey('organization');
+});
+
+it('prefers the current key when a published config has both names', function (): void {
+    Config::set('oidc.only', true);
+    Config::set('oidc.sso_only', false);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect(config('oidc.sso_only'))->toBeFalse();
+});

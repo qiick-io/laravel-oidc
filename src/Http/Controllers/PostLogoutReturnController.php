@@ -13,7 +13,7 @@ use Qiick\Oidc\Services\RpInitiatedLogoutService;
 
 /**
  * `GET {prefix}/logged-out`: where the IdP sends the browser after
- * RP-initiated logout (standards review S7). It checks the logout `state`
+ * RP-initiated logout. It checks the logout `state`
  * and redirects to `oidc.logout.redirect_to`, which comes from config only,
  * so the route cannot be used as an open redirect.
  *

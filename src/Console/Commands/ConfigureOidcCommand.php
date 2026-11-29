@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Oidc\Console;
+namespace Qiick\Oidc\Console\Commands;
 
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\FileStore;
@@ -59,7 +59,7 @@ final class ConfigureOidcCommand extends Command
     private array $results = [];
 
     /**
-     * The IdP's advertised capabilities (standards review S5), for the JSON
+     * The IdP's advertised capabilities, for the JSON
      * report; null until discovery succeeded.
      *
      * @var array<string, bool|list<string>|null>|null
@@ -314,7 +314,7 @@ final class ConfigureOidcCommand extends Command
     /**
      * The package stores `last_login_at`, `last_auth_time_at` and the logout
      * revocation times as plain `timestamp` columns, which carry no zone, and
-     * reads them back in `app.timezone` (standards review M7 and R5). Only
+     * reads them back in `app.timezone`. Only
      * UTC keeps them comparable across apps and with the IdP's epoch claims.
      */
     private function checkTimezone(): void
@@ -367,7 +367,7 @@ final class ConfigureOidcCommand extends Command
      */
     private function checkBreakGlass(BreakGlassPolicyContract $breakGlassPolicy): void
     {
-        if (! Config::boolean('oidc.only')) {
+        if (! Config::boolean('oidc.sso_only')) {
             return;
         }
 
@@ -379,13 +379,12 @@ final class ConfigureOidcCommand extends Command
             }
         }
 
-        $this->record('break-glass', 'failure', 'OIDC_ONLY is on but no account qualifies as break-glass ('
+        $this->record('break-glass', 'failure', 'OIDC_SSO_ONLY is on but no account qualifies as break-glass ('
             .implode(', ', $this->configuredStrings('oidc.break_glass.roles')).' with a confirmed second factor).');
     }
 
     /**
-     * Front-channel logout is opt-in (OIDC Front-Channel Logout 1.0, standards
-     * review S3). When it is on, the IdP must append `iss` and `sid` to the
+     * Front-channel logout is opt-in (OIDC Front-Channel Logout 1.0). When it is on, the IdP must append `iss` and `sid` to the
      * URI (FCL §2, `frontchannel_logout_session_required`), or the endpoint
      * refuses every call with 400.
      */

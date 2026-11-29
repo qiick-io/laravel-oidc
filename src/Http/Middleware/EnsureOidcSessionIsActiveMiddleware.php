@@ -44,7 +44,7 @@ final readonly class EnsureOidcSessionIsActiveMiddleware
         $hasStoredIdentity = $session->has(IdentitySessionService::SESSION_KEY);
         $identity = $this->identitySession->current($session);
 
-        // Fail closed (M4): a stored payload that cannot be read (unknown
+        // Fail closed: a stored payload that cannot be read (unknown
         // format_version, corrupt shape) ends the session the same way a
         // revocation does, so the login never silently loses BCL coverage.
         if ($hasStoredIdentity && ($identity === null || $this->sessionRevocation->isRevoked($identity))) {

@@ -72,7 +72,7 @@ $this->app->bind(ProviderConfigurationRepositoryContract::class, OidcSettingsRep
 
 - **Issuer:** today both apps `rtrim('/')` the issuer before discovery. The package compares the issuer with the discovery document exactly. Keep the `rtrim` only if the IdP publishes its issuer without a trailing slash (Keycloak, Zitadel, Signaculum). Entra ID and Google publish none either. `oidc:configure` says which one is right.
 - **Other settings** come from config, set in `config/oidc.php` or at runtime in the same provider:
-  - `jit` ← `oidc_jit_provisioning`;
+  - `provision_users` ← `oidc_jit_provisioning`;
   - `allowed_domains` ← **Externa** `allowedDomains()`;
   - `auto_link`: see step 4;
   - `users.active_column` = `is_active` (both apps).

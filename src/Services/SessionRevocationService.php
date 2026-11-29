@@ -21,7 +21,7 @@ use Throwable;
  * Remembers OIDC logouts until every local session they concern has expired,
  * and answers whether a local session was logged out.
  *
- * Source of truth is `oidc_logout_revocations` (standards review M10). The
+ * Source of truth is `oidc_logout_revocations`. The
  * cache is only an accelerator: a miss never means "not revoked", and a
  * failed table read fails closed (treated as revoked). A unique key per
  * issuer enforces BCL §2.6 replay protection and FCL §2 idempotence.
@@ -209,7 +209,7 @@ final readonly class SessionRevocationService
      * token exp + max(120 s, clock leeway)). The validator accepts a token
      * until exp + leeway, so the row, whose unique (issuer, jti) refuses a
      * replay, must outlive that. The configured lifetime is already the max
-     * of `oidc.backchannel_logout.revocation_ttl` and `session.lifetime`;
+     * of `oidc.backchannel_logout.revocation_ttl_seconds` and `session.lifetime`;
      * prune deletes by this stored expires_at and never recomputes the TTL.
      */
     private function expiresAt(int $receivedAt, int|float|null $tokenExpiresAt): int
