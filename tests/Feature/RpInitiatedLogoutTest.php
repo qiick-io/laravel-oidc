@@ -2,22 +2,10 @@
 
 declare(strict_types=1);
 
-use Illuminate\Contracts\Session\Session;
 use Illuminate\Support\Facades\Config;
-use Qiick\Oidc\Services\AuthorizationCodeFlowService;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
-
-function sessionAfterSsoLogin(FakeIdentityProvider $identityProvider): Session
-{
-    $session = browserSession();
-    $callbackUrl = $identityProvider->authorize(startLogin($session));
-    $identity = app(AuthorizationCodeFlowService::class)->handleCallback(browserRequest($callbackUrl, $session));
-    app(IdentitySessionService::class)->remember($session, $identity);
-
-    return $session;
-}
 
 it('builds the end session url with id_token_hint, client_id and the post-logout redirect', function (): void {
     $identityProvider = FakeIdentityProvider::fake();
