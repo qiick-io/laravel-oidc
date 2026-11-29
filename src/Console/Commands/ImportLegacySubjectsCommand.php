@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Oidc\Console;
+namespace Qiick\Oidc\Console\Commands;
 
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Model;
@@ -86,6 +86,7 @@ final class ImportLegacySubjectsCommand extends Command
                 $userKey = is_int($userKey) || is_string($userKey) ? (string) $userKey : '';
                 $subjectValue = $user->getAttribute($column);
                 $subject = is_string($subjectValue) || is_int($subjectValue) ? (string) $subjectValue : '';
+
                 // OIDC Core 2 caps `sub` at 255 characters, the size of the
                 // column: MySQL would silently truncate a longer one.
                 if (strlen($subject) > 255) {

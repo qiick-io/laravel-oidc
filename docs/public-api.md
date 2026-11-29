@@ -41,7 +41,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Exceptions\OidcException`, `Exceptions\IdentityProviderRequestException`, `Exceptions\InvalidCallbackException`, `Exceptions\InvalidTokenException`, `Exceptions\LoginRefusedException`, `Exceptions\OidcNotConfiguredException` | caught by apps |
 | `Models\UserIdentity`, `Models\OidcLogoutRevocation` | queried by apps; their tables are listed below |
 | `Http\Controllers\*Controller` | route targets an app may register itself (see `oidc.routes.except`) |
-| `Console\*Command` | through their command names and options only |
+| `Console\Commands\*Command` | through their command names and options only |
 | `Testing\FakeIdentityProvider` | the in-memory IdP for app tests |
 
 Every class name above is in the `Qiick\Oidc` namespace. Adding a trailing optional constructor parameter, a method or a class is not a breaking change.

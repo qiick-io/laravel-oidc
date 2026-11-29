@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Qiick\Oidc\Console;
+namespace Qiick\Oidc\Console\Commands;
 
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\FileStore;
