@@ -236,7 +236,7 @@ Off by default. Back-channel logout already ends server sessions; front-channel 
 
 1. Set `OIDC_FRONTCHANNEL_LOGOUT=true` (`oidc.frontchannel_logout.enabled`).
 2. Register `{APP_URL}/auth/oidc/frontchannel-logout` (printed by `oidc:configure`) at the IdP as the front-channel logout URI, with "front-channel logout session required" (`frontchannel_logout_session_required`), so the IdP appends `iss` and `sid`.
-3. Let the response be framed by the IdP. The endpoint sends `Content-Security-Policy: frame-ancestors <issuer origin>` and `Cache-Control: no-store`; an app middleware that forces `X-Frame-Options: DENY` or `frame-ancestors 'none'` on every response must skip this route.
+3. Let the response be framed by the IdP. The endpoint sends `Content-Security-Policy: frame-ancestors <issuer origin>` and `Cache-Control: no-store`, and sets laravel-http-basics' `http_basics.keep_response_csp` request attribute so its strict CSP profile keeps that policy; an app middleware that forces `X-Frame-Options: DENY` or `frame-ancestors 'none'` on every response must skip this route.
 
 The endpoint needs both `iss` and `sid`, requires `iss` to equal the configured issuer exactly, and records the logout in the same table with `channel = frontchannel`, so the middleware ends the session as for back-channel logout. It uses no session cookie (a cross-site iframe does not send a `SameSite=lax` cookie) and is rate limited.
 

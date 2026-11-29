@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
@@ -15,6 +16,7 @@ use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 use Qiick\Oidc\Http\Controllers\FrontChannelLogoutController;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
+use Qiick\Oidc\Tests\Support\ReplaceResponseCspLikeStrictProfileMiddleware;
 
 /*
  * S3: front-channel logout behind oidc.frontchannel_logout.enabled (default off).
@@ -24,6 +26,18 @@ use Qiick\Oidc\Testing\FakeIdentityProvider;
 beforeEach(function (): void {
     $this->identityProvider = FakeIdentityProvider::fake();
     Route::middleware('web')->get('/probe', fn () => auth()->check() ? 'signed-in' : 'guest');
+});
+
+it('keeps its frame-ancestors under a strict CSP profile that replaces response policies', function (): void {
+    Config::set('oidc.frontchannel_logout.enabled', true);
+    // The strict-profile rule of laravel-http-basics' SecurityHeaderBuilder: a response
+    // CSP stands only when the request carries `http_basics.keep_response_csp` === true.
+    app(HttpKernel::class)->pushMiddleware(ReplaceResponseCspLikeStrictProfileMiddleware::class);
+
+    $this->get('/auth/oidc/frontchannel-logout?iss='.urlencode($this->identityProvider->issuer).'&sid=front-sid-1')
+        ->assertOk()
+        ->assertHeader('Content-Security-Policy', 'frame-ancestors https://idp.example.com');
+    $this->get('/probe')->assertHeader('Content-Security-Policy', "frame-ancestors 'none'");
 });
 
 it('answers 404 for front-channel logout while the flag is off', function (): void {

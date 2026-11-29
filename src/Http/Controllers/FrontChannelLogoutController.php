@@ -22,6 +22,12 @@ use Qiick\Oidc\Services\SessionRevocationService;
  */
 final class FrontChannelLogoutController
 {
+    /**
+     * qiick/laravel-http-basics' `SecurityHeaderBuilder::KEEP_RESPONSE_CSP_ATTRIBUTE`,
+     * spelled out so this package does not depend on it.
+     */
+    private const string KEEP_RESPONSE_CSP_ATTRIBUTE = 'http_basics.keep_response_csp';
+
     public function __invoke(
         Request $request,
         ProviderConfigurationRepositoryContract $configurationRepository,
@@ -69,6 +75,10 @@ final class FrontChannelLogoutController
         ));
 
         $issuerOrigin = $this->issuerOrigin($issuer);
+
+        // A strict CSP profile (laravel-http-basics) would otherwise replace this
+        // policy with `frame-ancestors 'none'`, and the IdP's iframe would not render.
+        $request->attributes->set(self::KEEP_RESPONSE_CSP_ATTRIBUTE, true);
 
         return new Response('', 200, [
             'Cache-Control' => 'no-store',
