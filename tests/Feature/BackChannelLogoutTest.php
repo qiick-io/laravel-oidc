@@ -62,7 +62,7 @@ it('accepts a valid logout_token without session or CSRF token', function (): vo
 });
 
 it('rate limits only rejected back-channel requests and allows a valid token on the same IP', function (): void {
-    Config::set('oidc.backchannel_logout.rate_limit', 2);
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 2);
     Log::spy();
     $this->post('/auth/oidc/backchannel-logout')->assertBadRequest();
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => 'invalid'])->assertBadRequest();
@@ -90,7 +90,7 @@ it('accepts an IdP burst of 100 valid back-channel tokens within one minute', fu
 });
 
 it('disables back-channel rejection rate limiting when the limit is null', function (): void {
-    Config::set('oidc.backchannel_logout.rate_limit', null);
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', null);
     $this->freezeTime();
 
     for ($attempt = 0; $attempt < 61; $attempt++) {
@@ -238,7 +238,7 @@ it('keeps the revocation until the logout token itself expires, plus two minutes
 it('keeps the revocation for the clock leeway past exp when the leeway is longer than two minutes', function (): void {
     // The validator accepts the token until exp + leeway; pruning the row
     // sooner would let a replay through (unique jti only holds while stored).
-    Config::set('oidc.id_token.leeway', 300);
+    Config::set('oidc.id_token.leeway_seconds', 300);
     Date::setTestNow(Date::now()->startOfSecond());
     $tokenExpiresAt = Date::now()->addHours(23)->getTimestamp();
 

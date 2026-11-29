@@ -17,6 +17,7 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
@@ -78,6 +79,27 @@ use Qiick\Outbound\Ssrf\DnsHostResolver;
  */
 final class OidcServiceProvider extends ServiceProvider
 {
+    /**
+     * Config keys renamed before 1.0, deprecated name => current name, both
+     * under `oidc.`. A published config may still use the deprecated names
+     * until 2.0; UPGRADING.md lists them.
+     *
+     * @var array<string, string>
+     */
+    public const array DEPRECATED_CONFIG_KEYS = [
+        'jit' => 'provision_users',
+        'only' => 'sso_only',
+        'roles.organization' => 'roles.organisation',
+        'id_token.leeway' => 'id_token.leeway_seconds',
+        'cache.discovery_ttl' => 'cache.discovery_ttl_seconds',
+        'cache.jwks_ttl' => 'cache.jwks_ttl_seconds',
+        'cache.jwks_refetch_cooldown' => 'cache.jwks_refetch_cooldown_seconds',
+        'http.timeout' => 'http.timeout_seconds',
+        'http.connect_timeout' => 'http.connect_timeout_seconds',
+        'backchannel_logout.revocation_ttl' => 'backchannel_logout.revocation_ttl_seconds',
+        'backchannel_logout.rate_limit' => 'backchannel_logout.rejected_requests_per_minute',
+    ];
+
     public function register(): void
     {
         $this->mergeConfigDefaults();
@@ -98,8 +120,8 @@ final class OidcServiceProvider extends ServiceProvider
             return new IdentityProviderHttpService(
                 pinnedHttp: $stack->pinnedHttp,
                 urlGuardOptions: $stack->urlGuardOptions,
-                timeoutSeconds: $this->config($app)->integer('oidc.http.timeout'),
-                connectTimeoutSeconds: $this->config($app)->integer('oidc.http.connect_timeout'),
+                timeoutSeconds: $this->config($app)->integer('oidc.http.timeout_seconds'),
+                connectTimeoutSeconds: $this->config($app)->integer('oidc.http.connect_timeout_seconds'),
                 maxResponseBytes: max(1, $this->config($app)->integer('oidc.http.max_response_bytes')),
             );
         });
@@ -112,7 +134,7 @@ final class OidcServiceProvider extends ServiceProvider
                 remoteUrlGuard: $stack->remoteUrlGuard,
                 urlGuardOptions: $stack->urlGuardOptions,
                 cache: $this->cacheStore($app),
-                cacheSeconds: $this->config($app)->integer('oidc.cache.discovery_ttl'),
+                cacheSeconds: $this->config($app)->integer('oidc.cache.discovery_ttl_seconds'),
                 discoveryBase: $this->optionalString($app, 'oidc.http.discovery_base'),
                 serverOrigin: $this->optionalString($app, 'oidc.http.server_origin'),
             );
@@ -121,14 +143,14 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(JwksService::class, fn (Application $app): JwksService => new JwksService(
             identityProviderHttp: $app->make(IdentityProviderHttpService::class),
             cache: $this->cacheStore($app),
-            cacheSeconds: $this->config($app)->integer('oidc.cache.jwks_ttl'),
-            refetchCooldownSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown'),
+            cacheSeconds: $this->config($app)->integer('oidc.cache.jwks_ttl_seconds'),
+            refetchCooldownSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown_seconds'),
         ));
 
         $this->app->bind(JwtValidatorService::class, fn (Application $app): JwtValidatorService => new JwtValidatorService(
             jwks: $app->make(JwksService::class),
             allowedAlgorithms: $this->stringList($app, 'oidc.id_token.algorithms'),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway'),
+            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
             trustedAudiences: $this->stringList($app, 'oidc.id_token.trusted_audiences'),
         ));
 
@@ -139,7 +161,7 @@ final class OidcServiceProvider extends ServiceProvider
             idTokenValidator: $app->make(IdTokenValidatorService::class),
             userinfo: $app->make(UserinfoService::class),
             shouldFetchUserinfo: $this->config($app)->boolean('oidc.userinfo', true),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway'),
+            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
             isRequestedAcrRequired: $this->config($app)->boolean('oidc.mfa.require_requested_acr', false),
             cache: $this->cacheStore($app),
             isArrayCacheAllowed: $app->runningUnitTests(),
@@ -151,7 +173,7 @@ final class OidcServiceProvider extends ServiceProvider
             userProvisioning: $app->make(UserProvisioningContract::class),
             events: $app->make(Dispatcher::class),
             isAutoLinkEnabled: $this->config($app)->boolean('oidc.auto_link'),
-            isJitEnabled: $this->config($app)->boolean('oidc.jit'),
+            isJitEnabled: $this->config($app)->boolean('oidc.provision_users'),
             isVerifiedEmailRequired: $this->config($app)->boolean('oidc.require_verified_email', true),
             allowedDomains: array_map(mb_strtolower(...), $this->stringList($app, 'oidc.allowed_domains')),
             emailColumn: $this->optionalString($app, 'oidc.users.email_column') ?? 'email',
@@ -166,7 +188,7 @@ final class OidcServiceProvider extends ServiceProvider
             roleSynchronization: $app->make(RoleSynchronizationContract::class),
             isEnabled: $this->config($app)->boolean('oidc.roles.enabled'),
             claimPath: $this->optionalString($app, 'oidc.roles.claim') ?? 'orgs',
-            organization: $this->optionalString($app, 'oidc.roles.organization'),
+            organisation: $this->optionalString($app, 'oidc.roles.organisation'),
             roleMap: $this->roleMap($app),
             // Break-glass roles stay local: an IdP that could grant one could open SSO-only mode.
             forbiddenRoles: [...$this->stringList($app, 'oidc.roles.forbidden'), ...$this->stringList($app, 'oidc.break_glass.roles')],
@@ -212,7 +234,7 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(SsoOnlyModeService::class, fn (Application $app): SsoOnlyModeService => new SsoOnlyModeService(
             configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
             breakGlassPolicy: $app->make(BreakGlassPolicyContract::class),
-            isOnlyModeConfigured: $this->config($app)->boolean('oidc.only'),
+            isOnlyModeConfigured: $this->config($app)->boolean('oidc.sso_only'),
             buttonLabel: $this->optionalString($app, 'oidc.button_label'),
             breakGlassQueryParameter: $this->optionalString($app, 'oidc.break_glass.query_parameter') ?? 'local',
         ));
@@ -221,7 +243,7 @@ final class OidcServiceProvider extends ServiceProvider
             cache: $this->cacheStore($app),
             revocationSeconds: OidcLogoutRevocation::maximumConfiguredLifetimeSeconds(),
             events: $app->make(Dispatcher::class),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway'),
+            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
         ));
 
         $this->app->bind(OidcEraser::class, fn (Application $app): OidcEraser => new OidcEraser(
@@ -241,7 +263,7 @@ final class OidcServiceProvider extends ServiceProvider
     /**
      * Laravel's mergeConfigFrom() fills only top-level keys, so an app that
      * published config/oidc.php before a nested key existed (for example
-     * `http.connect_timeout` or `mfa.max_age`) would read null for it. The
+     * `http.connect_timeout_seconds` or `mfa.max_age`) would read null for it. The
      * package defaults are merged into nested arrays too, so every key always
      * has a value. Lists (scopes, algorithms, role maps) are the app's own
      * choice and are never merged with the defaults.
@@ -252,8 +274,29 @@ final class OidcServiceProvider extends ServiceProvider
         $configured = $config->get('oidc', []);
 
         if (is_array($configured)) {
-            $config->set('oidc', $this->withDefaults($this->configurationDefaults(), $configured));
+            $config->set('oidc', $this->withDefaults($this->configurationDefaults(), $this->withCurrentKeyNames($configured)));
         }
+    }
+
+    /**
+     * A config published before a key was renamed keeps its value: it moves to
+     * the current key unless that key is set too. Without this, a published
+     * `only => true` would silently turn SSO-only mode off.
+     *
+     * @param  array<array-key, mixed>  $configured
+     * @return array<array-key, mixed>
+     */
+    private function withCurrentKeyNames(array $configured): array
+    {
+        foreach (self::DEPRECATED_CONFIG_KEYS as $deprecatedKey => $currentKey) {
+            if (Arr::has($configured, $deprecatedKey) && ! Arr::has($configured, $currentKey)) {
+                Arr::set($configured, $currentKey, Arr::get($configured, $deprecatedKey));
+            }
+
+            Arr::forget($configured, $deprecatedKey);
+        }
+
+        return $configured;
     }
 
     /** @return array<string, mixed> */
@@ -398,7 +441,7 @@ final class OidcServiceProvider extends ServiceProvider
                     || ((is_int($value) || is_string($value)) && filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) !== false),
                 'a non-negative integer, an integer string, a blank string or null',
             ],
-            'oidc.backchannel_logout.revocation_ttl', 'oidc.backchannel_logout.rate_limit' => [
+            'oidc.backchannel_logout.revocation_ttl_seconds', 'oidc.backchannel_logout.rejected_requests_per_minute' => [
                 $value === null || (is_int($value) && $value >= 0), 'a non-negative integer or null',
             ],
             'oidc.backchannel_logout.max_retention_seconds', 'oidc.http.max_response_bytes' => [

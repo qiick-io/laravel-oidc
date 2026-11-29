@@ -54,7 +54,7 @@ beforeEach(function (): void {
     });
     Config::set('auth.providers.users.model', UserWithRoles::class);
     UserWithRoles::$rolesByEmail = [];
-    $this->identityProvider = fakeProvider(['only' => true]);
+    $this->identityProvider = fakeProvider(['sso_only' => true]);
 });
 
 it('is active only while SSO itself is configured, so turning SSO off never locks anyone out', function (): void {
@@ -65,7 +65,7 @@ it('is active only while SSO itself is configured, so turning SSO off never lock
         ->and(ssoOnly()->canUseLocalLogin(userWithRoles('ada@example.com')))->toBeTrue();
 
     Config::set('oidc.enabled', true);
-    Config::set('oidc.only', false);
+    Config::set('oidc.sso_only', false);
     expect(ssoOnly()->isActive())->toBeFalse();
 });
 
@@ -354,7 +354,7 @@ it('does not touch password logins outside SSO-only mode or with a wrong passwor
 
     expect(Auth::attempt(['email' => 'ada@example.com', 'password' => 'wrong-password']))->toBeFalse();
 
-    Config::set('oidc.only', false);
+    Config::set('oidc.sso_only', false);
     expect(Auth::attempt(['email' => 'ada@example.com', 'password' => 'correct-password']))->toBeTrue();
 });
 
@@ -369,7 +369,7 @@ it('gives the login page what it needs', function (): void {
         ->and(ssoOnly()->loginOptions(Request::create('/login?local=1'))->isPasswordLoginVisible)->toBeTrue();
 
     Config::set('oidc.button_label', 'Company SSO');
-    Config::set('oidc.only', false);
+    Config::set('oidc.sso_only', false);
     expect(ssoOnly()->loginOptions(Request::create('/login'))->toArray())->toMatchArray([
         'isSsoOnly' => false,
         'isPasswordLoginVisible' => true,

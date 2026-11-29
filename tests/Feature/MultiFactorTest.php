@@ -169,7 +169,7 @@ it('rolls back JIT provisioning and mapped roles when required MFA cannot start'
     app()->instance(RoleSynchronizationContract::class, $roleSynchronization);
 
     $identityProvider = fakeProvider([
-        'jit' => true,
+        'provision_users' => true,
         'roles.enabled' => true,
         'roles.claim' => 'realm_access.roles',
         'roles.map' => ['member' => 'reader'],
@@ -188,7 +188,7 @@ it('rolls back JIT provisioning and mapped roles when required MFA cannot start'
 it('keeps a JIT user when the required MFA challenge starts', function (): void {
     bindAppSecondFactor();
     Event::fake([OidcUserProvisionedEvent::class]);
-    $identityProvider = fakeProvider(['jit' => true]);
+    $identityProvider = fakeProvider(['provision_users' => true]);
 
     ssoLogin($this, $identityProvider, ['sub' => 'new-user', 'email' => 'new@example.com'])
         ->assertRedirect('/two-factor-challenge');

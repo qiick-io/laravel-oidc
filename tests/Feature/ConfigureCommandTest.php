@@ -294,7 +294,7 @@ it('fails in SSO-only mode without a break-glass account', function (bool $hasBr
         $table->timestamp('two_factor_confirmed_at')->nullable();
     });
     Config::set('auth.providers.users.model', UserWithRoles::class);
-    FakeIdentityProvider::fake(configOverrides: ['only' => true]);
+    FakeIdentityProvider::fake(configOverrides: ['sso_only' => true]);
     UserWithRoles::$rolesByEmail = ['owner@example.com' => $hasBreakGlassAccount ? ['super-admin'] : ['admin']];
     UserWithRoles::query()->forceCreate([
         'name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x',
@@ -510,14 +510,14 @@ it('leaves out the back-channel URI when the app has no such route', function ()
 
 it('names the configured break-glass roles when no account qualifies', function (): void {
     Config::set('auth.providers.users.model', UserWithRoles::class);
-    FakeIdentityProvider::fake(configOverrides: ['only' => true, 'break_glass.roles' => ['super-admin', 42, 'owner']]);
+    FakeIdentityProvider::fake(configOverrides: ['sso_only' => true, 'break_glass.roles' => ['super-admin', 42, 'owner']]);
     UserWithRoles::$rolesByEmail = ['owner@example.com' => ['admin']];
     UserWithRoles::query()->forceCreate(['name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x']);
 
     [, $report] = configureOidc();
 
     expect(array_column($report['checks'], 'detail', 'check')['break-glass'])
-        ->toBe('OIDC_ONLY is on but no account qualifies as break-glass (super-admin, owner with a confirmed second factor).');
+        ->toBe('OIDC_SSO_ONLY is on but no account qualifies as break-glass (super-admin, owner with a confirmed second factor).');
 });
 
 it('prints the JSON report pretty and with unescaped slashes', function (): void {

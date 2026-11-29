@@ -27,7 +27,7 @@ function roleMappedProvider(array $roleConfig = []): FakeIdentityProvider
     return fakeProvider(['roles' => [
         'enabled' => true,
         'claim' => 'orgs',
-        'organization' => 'acme',
+        'organisation' => 'acme',
         'map' => EXTERNA_ROLE_MAP,
         'forbidden' => [],
         ...$roleConfig,
@@ -53,7 +53,7 @@ it('maps the roles of the configured organisation and manages only mapped roles'
 });
 
 it('matches the organisation by id as well as by slug', function (): void {
-    ssoLogin($this, roleMappedProvider(['organization' => 'org-1']), ['orgs' => [['id' => 'org-1', 'slug' => 'acme', 'roles' => ['admin']]]]);
+    ssoLogin($this, roleMappedProvider(['organisation' => 'org-1']), ['orgs' => [['id' => 'org-1', 'slug' => 'acme', 'roles' => ['admin']]]]);
 
     expect($this->roleSynchronization->calls[0]['granted'])->toBe(['admin']);
 });
@@ -97,7 +97,7 @@ it('leaves local roles alone without the claim, when disabled or with a malforme
 ]);
 
 it('reads a flat role claim at a nested path (Keycloak realm roles)', function (): void {
-    ssoLogin($this, roleMappedProvider(['claim' => 'realm_access.roles', 'organization' => null]), [
+    ssoLogin($this, roleMappedProvider(['claim' => 'realm_access.roles', 'organisation' => null]), [
         'realm_access' => ['roles' => ['admin', 'offline_access']],
     ]);
 
@@ -107,7 +107,7 @@ it('reads a flat role claim at a nested path (Keycloak realm roles)', function (
 it('reads role names from a Zitadel-style map claim', function (): void {
     ssoLogin($this, roleMappedProvider([
         'claim' => 'urn:zitadel:iam:org:project:roles',
-        'organization' => null,
+        'organisation' => null,
     ]), [
         'urn:zitadel:iam:org:project:roles' => [
             'member' => ['201982826478953724' => 'zitadel.localhost'],
@@ -143,7 +143,7 @@ it('returns the roles it granted', function (): void {
 });
 
 it('reads only string keys that hold a map as Zitadel role names', function (): void {
-    ssoLogin($this, roleMappedProvider(['claim' => 'roles', 'organization' => null, 'map' => ['member' => 'editor', 'admin' => 'admin', '' => 'billing-viewer']]), [
+    ssoLogin($this, roleMappedProvider(['claim' => 'roles', 'organisation' => null, 'map' => ['member' => 'editor', 'admin' => 'admin', '' => 'billing-viewer']]), [
         'roles' => ['member' => ['org' => 'example.org'], 'admin' => 'not-a-map', '' => ['org' => 'example.org'], 7 => ['org' => 'example.org']],
     ]);
 
@@ -151,7 +151,7 @@ it('reads only string keys that hold a map as Zitadel role names', function (): 
 });
 
 it('never reads a string value under a string key as a role name', function (): void {
-    ssoLogin($this, roleMappedProvider(['claim' => 'roles', 'organization' => null, 'map' => ['admin' => 'admin', 'member' => 'editor']]), [
+    ssoLogin($this, roleMappedProvider(['claim' => 'roles', 'organisation' => null, 'map' => ['admin' => 'admin', 'member' => 'editor']]), [
         'roles' => ['display' => 'admin', 'member' => ['org' => 'example.org']],
     ]);
 
@@ -159,7 +159,7 @@ it('never reads a string value under a string key as a role name', function (): 
 });
 
 it('reads both role names and Zitadel role keys from one mixed claim', function (): void {
-    ssoLogin($this, roleMappedProvider(['claim' => 'roles', 'organization' => null, 'map' => ['member' => 'editor', 'admin' => 'admin']]), [
+    ssoLogin($this, roleMappedProvider(['claim' => 'roles', 'organisation' => null, 'map' => ['member' => 'editor', 'admin' => 'admin']]), [
         'roles' => ['admin', 'member' => ['org' => 'example.org']],
     ]);
 

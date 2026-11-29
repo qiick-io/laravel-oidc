@@ -66,7 +66,7 @@ class OidcLogoutRevocation extends Model
     }
 
     /**
-     * Larger of `oidc.backchannel_logout.revocation_ttl` and the host's session
+     * Larger of `oidc.backchannel_logout.revocation_ttl_seconds` and the host's session
      * lifetime, subject to the configured ceiling for the revocation ledger.
      */
     public static function maximumConfiguredLifetimeSeconds(): int
@@ -74,7 +74,7 @@ class OidcLogoutRevocation extends Model
         $maximumRetentionSeconds = self::maximumRetentionSeconds();
         $sessionLifetimeMinutes = min(max(1, Config::integer('session.lifetime')), intdiv($maximumRetentionSeconds, 60));
         $sessionLifetimeSeconds = $sessionLifetimeMinutes * 60;
-        $configuredSeconds = Config::get('oidc.backchannel_logout.revocation_ttl');
+        $configuredSeconds = Config::get('oidc.backchannel_logout.revocation_ttl_seconds');
 
         return min($maximumRetentionSeconds, max($sessionLifetimeSeconds, is_int($configuredSeconds) ? $configuredSeconds : $sessionLifetimeSeconds));
     }

@@ -45,7 +45,7 @@ final class BackChannelLogoutController
     /** Count rejections only, so an IdP can still deliver every valid logout in a burst. */
     private function error(Request $request, string $description, bool $shouldLog = false): JsonResponse
     {
-        $limit = Config::get('oidc.backchannel_logout.rate_limit');
+        $limit = Config::get('oidc.backchannel_logout.rejected_requests_per_minute');
         $limiterKey = sprintf('oidc:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
 
         if (is_int($limit) && RateLimiter::increment($limiterKey) > $limit) {

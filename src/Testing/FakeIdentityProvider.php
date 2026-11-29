@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use OpenSSLAsymmetricKey;
 use Qiick\Oidc\Factories\OidcOutboundStackFactory;
+use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Outbound\Testing\FakeHostResolver;
@@ -106,6 +107,7 @@ final class FakeIdentityProvider
         Config::set('oidc.client_secret', $clientSecret);
 
         foreach ($configOverrides as $key => $value) {
+            $key = OidcServiceProvider::DEPRECATED_CONFIG_KEYS[$key] ?? $key;
             Config::set("oidc.{$key}", $value);
         }
 

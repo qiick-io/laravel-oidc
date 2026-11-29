@@ -72,7 +72,7 @@ it('stores a logout token once when two deliveries of the same jti race', functi
 });
 
 it('provisions one user when two first logins of the same subject race', function (): void {
-    config()->set('oidc.jit', true);
+    config()->set('oidc.provision_users', true);
     $resolveUserId = fn (): int => (int) app(UserLinkingService::class)->resolve(firstLoginIdentity('user-42'))->user_id;
 
     $results = ProcessRace::run(afterInsertInto('user_identities'), $resolveUserId, $resolveUserId);

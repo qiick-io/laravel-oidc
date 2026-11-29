@@ -12,7 +12,7 @@ use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\LoginOptionsData;
 
 /**
- * SSO-only mode (`OIDC_ONLY`, design section 4): the login page shows only the
+ * SSO-only mode (`OIDC_SSO_ONLY`, design section 4): the login page shows only the
  * SSO button and local logins are refused, except for break-glass accounts.
  *
  * The mode is active only while SSO itself is configured, so turning SSO off

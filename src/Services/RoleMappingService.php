@@ -20,7 +20,7 @@ use Qiick\Oidc\Data\AuthenticatedIdentityData;
  *   when mapped, and never revoked, so the break-glass admin stays local;
  * - without the claim in the login, nothing changes.
  *
- * The claim is either a flat list of role names, or (with `organization`)
+ * The claim is either a flat list of role names, or (with `organisation`)
  * Signaculum's `orgs` list, of which only the configured organisation counts.
  * A login without that organisation in `orgs` revokes the managed roles: the
  * user is no longer a member.
@@ -37,7 +37,7 @@ final readonly class RoleMappingService
         private RoleSynchronizationContract $roleSynchronization,
         private bool $isEnabled,
         private string $claimPath,
-        private ?string $organization,
+        private ?string $organisation,
         private array $roleMap,
         private array $forbiddenRoles,
     ) {}
@@ -101,16 +101,16 @@ final readonly class RoleMappingService
             return null;
         }
 
-        if ($this->organization === null) {
+        if ($this->organisation === null) {
             return $this->stringList($claim);
         }
 
-        foreach ($claim as $organizationMembership) {
-            $isThisOrganization = is_array($organizationMembership)
-                && (($organizationMembership['id'] ?? null) === $this->organization || ($organizationMembership['slug'] ?? null) === $this->organization);
+        foreach ($claim as $organisationMembership) {
+            $isThisOrganisation = is_array($organisationMembership)
+                && (($organisationMembership['id'] ?? null) === $this->organisation || ($organisationMembership['slug'] ?? null) === $this->organisation);
 
-            if ($isThisOrganization) {
-                return is_array($organizationMembership['roles'] ?? null) ? $this->stringList($organizationMembership['roles']) : [];
+            if ($isThisOrganisation) {
+                return is_array($organisationMembership['roles'] ?? null) ? $this->stringList($organisationMembership['roles']) : [];
             }
         }
 

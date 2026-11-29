@@ -367,7 +367,7 @@ final class ConfigureOidcCommand extends Command
      */
     private function checkBreakGlass(BreakGlassPolicyContract $breakGlassPolicy): void
     {
-        if (! Config::boolean('oidc.only')) {
+        if (! Config::boolean('oidc.sso_only')) {
             return;
         }
 
@@ -379,7 +379,7 @@ final class ConfigureOidcCommand extends Command
             }
         }
 
-        $this->record('break-glass', 'failure', 'OIDC_ONLY is on but no account qualifies as break-glass ('
+        $this->record('break-glass', 'failure', 'OIDC_SSO_ONLY is on but no account qualifies as break-glass ('
             .implode(', ', $this->configuredStrings('oidc.break_glass.roles')).' with a confirmed second factor).');
     }
 

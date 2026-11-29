@@ -91,7 +91,7 @@ function withoutIdTokenClaims(FakeIdentityProvider $identityProvider, array $cla
 }
 
 it('provisions a user from the email and names released at userinfo only', function (): void {
-    $identityProvider = fakeProvider(['jit' => true]);
+    $identityProvider = fakeProvider(['provision_users' => true]);
     withoutIdTokenClaims($identityProvider, ['email', 'email_verified', 'name', 'given_name', 'family_name']);
     $authorizationUrl = (string) $this->get('/auth/oidc/redirect')->headers->get('Location');
 
@@ -107,7 +107,7 @@ it('provisions a user from the email and names released at userinfo only', funct
 });
 
 it('refuses with a clear reason when the IdP released no email and userinfo is off', function (): void {
-    $identityProvider = fakeProvider(['jit' => true, 'userinfo' => false]);
+    $identityProvider = fakeProvider(['provision_users' => true, 'userinfo' => false]);
     withoutIdTokenClaims($identityProvider, ['email', 'email_verified']);
 
     assertRefused(ssoLogin($this, $identityProvider), LoginRefusalReasonEnum::EmailNotReleased);
