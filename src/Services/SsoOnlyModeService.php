@@ -18,10 +18,11 @@ use Qiick\Oidc\Data\LoginOptionsData;
  * The mode is active only while SSO itself is configured, so turning SSO off
  * (or a missing issuer) can never lock everyone out.
  *
- * Enforcement: the package refuses password logins that go through
- * `Auth::attempt()` (EnforceSsoOnlyListener). Apps whose login bypasses
- * attempt() (Fortify::authenticateUsing(), passkeys) call canUseLocalLogin()
- * in those callbacks.
+ * Enforcement fails closed: every session-guard login that is not the
+ * package's own SSO login is signed out again (PromotePendingIdentityListener),
+ * whatever callback started it, and Auth::attempt() is refused even earlier,
+ * before a second factor (EnforceSsoOnlyListener). Apps may call
+ * canUseLocalLogin() in their own callbacks to refuse earlier too.
  */
 final readonly class SsoOnlyModeService
 {

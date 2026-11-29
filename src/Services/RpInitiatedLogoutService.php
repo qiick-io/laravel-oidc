@@ -132,12 +132,14 @@ final readonly class RpInitiatedLogoutService
      *
      * HttpOnly and SameSite=Lax, which the IdP's top-level redirect back still
      * carries. Never a Domain, even when `session.domain` is set (which
-     * CookieJar::make() would apply), so sibling subdomains can neither read
-     * nor plant it. On an https return route it is `__Host-` prefixed, Secure
-     * and on `/` (RFC 6265bis §4.1.3.2, ASVS 5.0 3.3.3), so even a sub-path
-     * install is covered. On plain http, where that prefix is refused, it
-     * stays on the directory of the return route as the browser sees it
-     * (`APP_URL=http://host/app` still gets it back).
+     * CookieJar::make() would apply), so sibling subdomains cannot read it.
+     * On an https return route it is `__Host-` prefixed, Secure and on `/`
+     * (RFC 6265bis §4.1.3.2, ASVS 5.0 3.3.3), so a sibling cannot plant one
+     * either, and even a sub-path install is covered. On plain http, where
+     * that prefix is refused, it stays on the directory of the return route
+     * as the browser sees it (`APP_URL=http://host/app` still gets it back);
+     * there a sibling can still set a competing parent-domain cookie of the
+     * same name (RFC 6265 §8.6), which at worst fails the state check.
      *
      * Only reached while the return route is registered: without it no state
      * is sent and the return route never runs.

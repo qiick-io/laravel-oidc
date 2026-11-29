@@ -143,7 +143,7 @@ Off by default (`oidc.roles.enabled`). At every SSO login, before the user is si
 ```
 
 - Only the app roles that appear as values of `map` are ever granted or revoked. Every other local role is left alone.
-- `super-admin` and the `forbidden` roles are never granted, even when mapped, and never revoked, so the break-glass admin stays local.
+- `super-admin`, the `forbidden` roles and the `oidc.break_glass.roles` are never granted, even when mapped, and never revoked, so the break-glass admin stays local and the IdP cannot open SSO-only mode.
 - Without the claim in the login, local roles stay as they are. A user missing from the configured organisation loses the mapped roles.
 - For an IdP with a flat role or group list, set `claim` to its path (Keycloak `realm_access.roles`, Entra ID `roles`) and leave `organization` null. Zitadel's `urn:zitadel:iam:org:project:roles` map (role name → org ids) is also accepted: the map keys are the role names. When Zitadel asserts project roles it also puts the project id in the id_token `aud`; add that project id to `oidc.id_token.trusted_audiences`.
 
@@ -174,13 +174,17 @@ $this->app->bind(SecondFactorChallengeContract::class, SsoSecondFactorChallengeS
 With `OIDC_ONLY=true` the login page shows only the SSO button, and local logins are refused except for break-glass accounts. A break-glass account has one of `oidc.break_glass.roles` (default `super-admin`) and a confirmed second factor (`oidc.break_glass.require_two_factor`). A broken IdP therefore never locks out the owner. The mode is active only while SSO itself is configured, so turning SSO off restores local login for everyone.
 
 - The login page reads `app(SsoOnlyModeService::class)->loginOptions($request)->toArray()`: `isSsoAvailable`, `isSsoOnly`, `isPasswordLoginVisible`, `buttonLabel`, `redirectUrl`. The password form is shown again with `?local=1` (`oidc.break_glass.query_parameter`). Hiding it is only cosmetic; the server enforces the rule.
-- Password logins through `Auth::attempt()` are refused by the package (`Validated` event).
-- Login callbacks that bypass `attempt()` must ask the package themselves:
+- The package enforces the mode on every session-guard login (the `Login` event), whatever started it: `Auth::attempt()`, `Fortify::authenticateUsing()`, Fortify's two-factor challenge, `Passkeys::authorizeLoginUsing()`, `Auth::login()` or a remember-me cookie. No app wiring is needed, and an app callback cannot bypass it. A login passes only in three cases:
+  - it is the package's own callback login;
+  - it completes a parked SSO login on the same guard for the same user, with request-local proof that the app's second factor passed;
+  - the user is a break-glass account.
 
-```php
-Fortify::authenticateUsing(fn (Request $request) => /* ...password check... */ $user !== null && app(SsoOnlyModeService::class)->canUseLocalLogin($user) ? $user : null);
-Passkeys::authorizeLoginUsing(fn (Request $request, $user) => /* ... */ app(SsoOnlyModeService::class)->canUseLocalLogin($user));
-```
+  Anything else is rolled back for the refused user only (session key, remember cookie and remember token) and refused with a validation error on `email`. An error while deciding, such as a failing break-glass policy, is rolled back the same way and then rethrown.
+- Proof of the second factor: Fortify's two-factor challenge provides it through its `ValidTwoFactorAuthenticationCodeProvided` event, on the `fortify.guard` guard. An app with its own `SecondFactorChallengeContract` calls `app(SsoLoginAuthorizationService::class)->recordSecondFactor($guard, $user)` right before the `Auth::login()` that ends its challenge; without it, that challenge's logins are refused in SSO-only mode. A parked identity alone authorizes nothing.
+- Not covered, because these paths fire no `Login` event: `Auth::onceUsingId()`, `Auth::setUser()` / `actingAs()`, and stateless token or request guards. They are the app's to restrict. Sessions established before the mode was switched on stay signed in until they end. The listeners are global, so console commands and jobs that call `Auth::login()` are refused too.
+- Password logins through `Auth::attempt()` are refused earlier, right after the password check (`Validated` event), so a refused user never reaches the two-factor challenge.
+- Optional, for the same early refusal in callbacks that bypass `attempt()`: return null (or false) when `app(SsoOnlyModeService::class)->canUseLocalLogin($user)` is false.
+- A remember-me cookie of a user who is not a break-glass account no longer restores a session in SSO-only mode; the user signs in through SSO again.
 
 An app with another notion of owner binds `BreakGlassPolicyContract`.
 
@@ -386,7 +390,7 @@ What the package defends against, and what it leaves to the app and the IdP. Dec
 | Session theft from storage | The package encrypts the stored `id_token` with the app key even when Laravel's `SESSION_ENCRYPT` is `false`. Enable `SESSION_ENCRYPT` in the host app to encrypt the entire stored session, including other session data. An unknown OIDC payload version ends the session. |
 | SSRF through discovery | Every server-side call (discovery, JWKS, token, userinfo) goes through `qiick/laravel-outbound`: https only, private, loopback and metadata addresses refused (unless `oidc.http.allow_private_hosts`, which still blocks metadata), the resolved address pinned, response size and time capped. |
 | Open redirect after logout | The post-logout return route redirects only to `oidc.logout.redirect_to` from config, and checks the logout `state` cookie. |
-| Lock-out by a broken IdP | Break-glass accounts have a configured role and confirmed second factor. Apps with custom login callbacks apply the [break-glass policy](#sso-only-mode-and-break-glass) in each callback. Turning SSO off restores local login. |
+| Lock-out by a broken IdP | Break-glass accounts have a configured role and confirmed second factor. The SSO-only check runs on every session login, including custom login callbacks. Turning SSO off restores local login. |
 | Secrets in logs | Tokens, codes, secrets and full claim sets are never logged; the client secret is never printed by `oidc:configure`. |
 
 **Out of scope, left to the app or the IdP:**

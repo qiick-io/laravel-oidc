@@ -18,7 +18,7 @@ OpenID Connect single sign-on for this app. It works with any standard IdP (Keyc
 - The identity key is (`issuer`, `sub`) in `user_identities`. Never match users by email yourself; `OIDC_AUTO_LINK` does it safely for a trusted IdP only.
 - Never weaken validation: no `alg` other than asymmetric ones, no skipping `state`, `nonce`, PKCE or the SSRF guard, no `OIDC_ALLOW_PRIVATE_HOSTS` outside local QA.
 - Role mapping (`oidc.roles`) only grants app roles listed as values of `oidc.roles.map`; `super-admin` is never granted. Do not try to map it.
-- In SSO-only mode (`OIDC_ONLY`) call `SsoOnlyModeService::canUseLocalLogin($user)` in custom login callbacks (`Fortify::authenticateUsing()`, `Passkeys::authorizeLoginUsing()`). Keep at least one break-glass account (`oidc.break_glass.roles` with a confirmed second factor); `oidc:configure` fails without one.
+- SSO-only mode (`OIDC_ONLY`) is enforced by the package on every session login, custom login callbacks (`Fortify::authenticateUsing()`, `Passkeys::authorizeLoginUsing()`) included; calling `SsoOnlyModeService::canUseLocalLogin($user)` there still refuses earlier. A custom `SecondFactorChallengeContract` calls `SsoLoginAuthorizationService::recordSecondFactor($guard, $user)` before the `Auth::login()` that ends its challenge. Keep at least one break-glass account (`oidc.break_glass.roles` with a confirmed second factor); `oidc:configure` fails without one.
 - Before ending a session yourself, read `RpInitiatedLogoutService::endSessionUrl($request->session())` and redirect there after `Auth::logout()`.
 - Settings in a database: bind `ProviderConfigurationRepositoryContract`. JIT users with custom columns: bind `UserProvisioningContract`. 2FA policy: bind `SecondFactorChallengeContract`.
 

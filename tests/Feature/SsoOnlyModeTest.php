@@ -2,15 +2,28 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\GuardHelpers;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
+use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
+use Qiick\Oidc\Data\LogoutTokenData;
+use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
+use Qiick\Oidc\Services\IdentitySessionService;
+use Qiick\Oidc\Services\SessionRevocationService;
+use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
+use Qiick\Oidc\Tests\Support\PackageTestCase;
 use Qiick\Oidc\Tests\Support\UserWithRoles;
 
 /**
@@ -41,7 +54,7 @@ beforeEach(function (): void {
     });
     Config::set('auth.providers.users.model', UserWithRoles::class);
     UserWithRoles::$rolesByEmail = [];
-    fakeProvider(['only' => true]);
+    $this->identityProvider = fakeProvider(['only' => true]);
 });
 
 it('is active only while SSO itself is configured, so turning SSO off never locks anyone out', function (): void {
@@ -85,6 +98,238 @@ it('refuses password logins through Auth::attempt() for everyone but break-glass
         ->toThrow(ValidationException::class, 'Password sign-in is disabled. Use single sign-on.')
         ->and(Auth::check())->toBeFalse()
         ->and(Auth::attempt(['email' => 'owner@example.com', 'password' => 'correct-password']))->toBeTrue();
+});
+
+it('refuses logins that bypass Auth::attempt(), as Fortify callbacks and passkeys do, and leaves nothing behind', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    $user->forceFill(['remember_token' => 'old-token'])->save();
+    $guard = Auth::guard();
+
+    expect(fn () => Auth::login($user, remember: true))
+        ->toThrow(ValidationException::class, 'Password sign-in is disabled. Use single sign-on.')
+        ->and(Auth::check())->toBeFalse()
+        ->and(session()->has($guard->getName()))->toBeFalse()
+        ->and(Cookie::queued($guard->getRecallerName())?->getExpiresTime())->toBeLessThan(time())
+        ->and($user->fresh()?->getRememberToken())->not->toBe('old-token');
+
+    Auth::login(userWithRoles('owner@example.com', ['super-admin'], true));
+    expect(Auth::user()?->getAuthIdentifier())->not->toBeNull();
+});
+
+it('signs out a remember-me login in SSO-only mode instead of restoring the session', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    $user->forceFill(['remember_token' => 'old-token'])->save();
+    $guard = Auth::guard();
+    $guard->setRequest(Request::create('/', cookies: [
+        $guard->getRecallerName() => $user->getKey().'|old-token|'.$user->getAuthPassword(),
+    ]));
+
+    expect($guard->user())->toBeNull()
+        ->and($user->fresh()?->getRememberToken())->not->toBe('old-token');
+});
+
+it('still refuses a local login that switches away from a user restored by a remember-me cookie', function (): void {
+    $owner = userWithRoles('owner@example.com', ['super-admin'], true);
+    $owner->forceFill(['remember_token' => 'owner-token'])->save();
+    $guard = Auth::guard();
+    $guard->setRequest(Request::create('/', cookies: [
+        $guard->getRecallerName() => $owner->getKey().'|owner-token|'.$owner->getAuthPassword(),
+    ]));
+    expect($guard->user()?->getAuthIdentifier())->toBe($owner->getKey());
+
+    expect(fn () => Auth::login(userWithRoles('ada@example.com', ['admin'])))->toThrow(ValidationException::class)
+        ->and(Auth::user())->toBeNull()
+        ->and($owner->fresh()?->getRememberToken())->toBe('owner-token');
+});
+
+it('rolls back the login and lets the error through when deciding fails', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    app()->bind(BreakGlassPolicyContract::class, fn () => new class implements BreakGlassPolicyContract
+    {
+        public function isBreakGlassAccount(Authenticatable $user): bool
+        {
+            throw new RuntimeException('Role store unavailable.');
+        }
+    });
+    Route::middleware('web')->post('/sign-in-for-test', fn () => Auth::login($user));
+
+    $this->post('/sign-in-for-test')->assertServerError();
+
+    expect(session()->has(Auth::guard()->getName()))->toBeFalse()
+        ->and(Auth::user())->toBeNull();
+});
+
+it('rolls back the login when the break-glass policy cannot even be built', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    app()->bind(BreakGlassPolicyContract::class, fn () => throw new RuntimeException('Policy binding broken.'));
+    Route::middleware('web')->post('/sign-in-for-test', fn () => Auth::login($user));
+    Route::middleware('web')->get('/probe', fn () => Auth::check() ? 'signed-in' : 'guest');
+
+    $this->post('/sign-in-for-test')->assertServerError();
+    Auth::forgetGuards();
+
+    expect(session()->has(Auth::guard()->getName()))->toBeFalse();
+    $this->get('/probe')->assertSeeText('guest');
+});
+
+it('keeps the SSO session of one guard covered by logout when a local login on another guard is refused', function (): void {
+    Config::set('auth.guards.admin', ['driver' => 'session', 'provider' => 'users']);
+    linkIdentity(userWithRoles('ada@example.com', ['admin']));
+    $localUser = userWithRoles('grace@example.com', ['admin'], true);
+    Route::middleware('web')->post('/admin-sign-in', fn () => Auth::guard('admin')->login($localUser));
+    Route::middleware('web')->get('/probe', fn () => Auth::guard('web')->check() ? 'signed-in' : 'guest');
+
+    ssoLogin($this, $this->identityProvider)->assertRedirect('/');
+    $this->post('/admin-sign-in')->assertRedirect();
+
+    expect(session()->has(IdentitySessionService::SESSION_KEY))->toBeTrue()
+        ->and(session()->has(Auth::guard('admin')->getName()))->toBeFalse();
+    $this->get('/probe')->assertSeeText('signed-in');
+
+    app(SessionRevocationService::class)->revoke(new LogoutTokenData(
+        issuer: $this->identityProvider->issuer,
+        subject: null,
+        sessionId: 'fake-session-1',
+        tokenId: null,
+        expiresAt: null,
+        channel: LogoutTokenData::FrontChannel,
+    ));
+    Auth::forgetGuards();
+
+    $this->get('/probe')->assertSeeText('guest');
+});
+
+it('signs out a refused login through a custom stateful guard too', function (): void {
+    $guard = new class implements StatefulGuard
+    {
+        use GuardHelpers;
+
+        public bool $hasLoggedOut = false;
+
+        public function login(Authenticatable $user, $remember = false): void
+        {
+            event(new Login('custom', $user, $remember));
+            $this->setUser($user);
+        }
+
+        public function logout(): void
+        {
+            $this->hasLoggedOut = true;
+        }
+
+        public function attempt(array $credentials = [], $remember = false): bool
+        {
+            return false;
+        }
+
+        public function once(array $credentials = []): bool
+        {
+            return false;
+        }
+
+        public function loginUsingId($id, $remember = false): Authenticatable|false
+        {
+            return false;
+        }
+
+        public function onceUsingId($id): Authenticatable|false
+        {
+            return false;
+        }
+
+        public function viaRemember(): bool
+        {
+            return false;
+        }
+
+        public function validate(array $credentials = []): bool
+        {
+            return false;
+        }
+
+        public function user(): ?Authenticatable
+        {
+            return $this->user;
+        }
+    };
+    Auth::extend('custom', fn () => $guard);
+    Config::set('auth.guards.custom', ['driver' => 'custom', 'provider' => 'users']);
+
+    expect(fn () => $guard->login(userWithRoles('ada@example.com', ['admin'])))->toThrow(ValidationException::class)
+        ->and($guard->hasLoggedOut)->toBeTrue();
+});
+
+/**
+ * Parks an SSO identity for the user, as the callback does before the app's second factor.
+ */
+function parkSsoIdentity(PackageTestCase $testCase, Authenticatable $user, string $guard = 'web'): void
+{
+    $session = app('session.store');
+    app('request')->setLaravelSession($session);
+    $userId = $user->getAuthIdentifier();
+    app(IdentitySessionService::class)->rememberPending($session, completeLogin($testCase->identityProvider), is_int($userId) ? $userId : (string) $userId, $guard);
+}
+
+function passFortifySecondFactor(Authenticatable $user): void
+{
+    event(RecordFortifySecondFactorListener::FORTIFY_EVENT, [(object) ['user' => $user]]);
+}
+
+it('completes a parked SSO login when Fortify reports the passed second factor', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    parkSsoIdentity($this, $user);
+    passFortifySecondFactor($user);
+
+    Auth::login($user);
+
+    expect(Auth::check())->toBeTrue()
+        ->and(app(IdentitySessionService::class)->current(app('session.store')))->not->toBeNull();
+});
+
+it('takes a second-factor proof only for its own guard and user, and only once', function (string $case): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    $authorizations = app(SsoLoginAuthorizationService::class);
+    $authorizations->recordSecondFactor(
+        $case === 'another guard' ? 'admin' : 'web',
+        $case === 'another user' ? userWithRoles('grace@example.com', ['admin'], true) : $user,
+    );
+
+    if ($case === 'used up') {
+        expect($authorizations->pullSecondFactor('web', $user))->toBeTrue();
+    }
+
+    expect($authorizations->pullSecondFactor('web', $user))->toBeFalse()
+        ->and($authorizations->pullCallbackLogin('web', $user))->toBeFalse();
+})->with(['another user', 'another guard', 'used up']);
+
+it('refuses a local login while an SSO identity is parked, without proof of the second factor', function (string $case): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    $parkedUser = $case === 'parked for another user' ? userWithRoles('grace@example.com', ['admin'], true) : $user;
+
+    if ($case !== 'second factor without a parked identity') {
+        parkSsoIdentity($this, $parkedUser, $case === 'parked for another guard' ? 'admin' : 'web');
+    }
+
+    if ($case !== 'same user, no second factor') {
+        passFortifySecondFactor($user);
+    }
+
+    expect(fn () => Auth::login($user))->toThrow(ValidationException::class)
+        ->and(Auth::check())->toBeFalse()
+        ->and(app(IdentitySessionService::class)->current(app('session.store')))->toBeNull();
+})->with([
+    'same user, no second factor',
+    'parked for another user',
+    'parked for another guard',
+    'second factor without a parked identity',
+]);
+
+it('still lets a regular user in through SSO', function (): void {
+    linkIdentity(userWithRoles('ada@example.com', ['admin']));
+
+    ssoLogin($this, $this->identityProvider)->assertRedirect('/');
+
+    expect(Auth::check())->toBeTrue();
 });
 
 it('does not touch password logins outside SSO-only mode or with a wrong password', function (): void {
