@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Migrations\Migrator;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
@@ -125,3 +126,15 @@ it('keeps revocations for the longer of the configured lifetime and the session 
 
     expect(builtWith(SessionRevocationService::class, 'revocationSeconds'))->toBe(120);
 });
+
+it('loads the package migrations unless oidc.migrations.load is off', function (bool $isLoaded): void {
+    // A resolved migrator with no paths: the provider adds its path right away, or not at all.
+    $migrator = new Migrator(app('migration.repository'), app('db'), app('files'), app('events'));
+    app()->instance('migrator', $migrator);
+    $packageMigrations = realpath(__DIR__.'/../../database/migrations');
+    config()->set('oidc.migrations.load', $isLoaded);
+
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect(in_array($packageMigrations, array_map(realpath(...), $migrator->paths()), true))->toBe($isLoaded);
+})->with(['on' => true, 'off' => false]);

@@ -76,6 +76,7 @@ classes=(
   'Qiick\Oidc\Services\DiscoveryService'
   'Qiick\Oidc\Services\EloquentUserProvisioningService'
   'Qiick\Oidc\Services\FortifySecondFactorChallengeService'
+  'Qiick\Oidc\Services\FrontChannelLogoutService'
   'Qiick\Oidc\Services\IdTokenValidatorService'
   'Qiick\Oidc\Services\IdentityProviderHttpService'
   'Qiick\Oidc\Services\IdentitySessionService'

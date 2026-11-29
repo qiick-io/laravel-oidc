@@ -14,7 +14,7 @@ use Qiick\Oidc\Models\UserIdentity;
 /**
  * `php artisan oidc:import-legacy-subjects`: copies the `sub` that Externa and
  * Excubia App stored in `users.oidc_sub` into `user_identities`, with the
- * issuer of the configured SSO provider (design section 4, "Linking"). Users keep signing in with
+ * issuer of the configured SSO provider, the pair a login looks up. Users keep signing in with
  * the same IdP account after the switch to the package.
  *
  * Idempotent: identities that already exist are skipped, and an identity
@@ -23,6 +23,9 @@ use Qiick\Oidc\Models\UserIdentity;
  */
 final class ImportLegacySubjectsCommand extends Command
 {
+    /** OIDC Core 2 caps `sub` at 255 ASCII characters; the `subject` column is that wide. */
+    private const int MAX_SUBJECT_LENGTH = 255;
+
     protected $signature = 'oidc:import-legacy-subjects
         {--column=oidc_sub : Column of the users table that holds the legacy sub}
         {--issuer= : Issuer of those subjects (default: the issuer of the configured SSO provider; required while SSO is off)}
@@ -82,75 +85,7 @@ final class ImportLegacySubjectsCommand extends Command
 
         $userModel::query()->whereNotNull($column)->where($column, '!=', '')->orderBy('id')
             ->each(function (Model $user) use ($column, $issuer, $isDryRun, $hasIdentitiesTable, &$counts): void {
-                $userKey = $user->getKey();
-                $userKey = is_int($userKey) || is_string($userKey) ? (string) $userKey : '';
-                $subjectValue = $user->getAttribute($column);
-                $subject = is_string($subjectValue) || is_int($subjectValue) ? (string) $subjectValue : '';
-
-                // OIDC Core 2 caps `sub` at 255 characters, the size of the
-                // column: MySQL would silently truncate a longer one.
-                if (strlen($subject) > 255) {
-                    $counts['conflicts']++;
-                    $this->warn("User {$userKey}: the legacy subject is longer than 255 characters; skipped.");
-
-                    return;
-                }
-
-                if (! $hasIdentitiesTable) {
-                    $counts['imported']++;
-
-                    return;
-                }
-
-                $existing = UserIdentity::query()->where('issuer', $issuer)->where('subject', $subject)->first();
-
-                if ($existing !== null) {
-                    $outcome = (string) $existing->user_id === $userKey ? 'already_linked' : 'conflicts';
-                    $counts[$outcome]++;
-
-                    if ($outcome === 'conflicts') {
-                        $this->warn("User {$userKey}: this sub is already linked to user {$existing->user_id}; skipped.");
-                    }
-
-                    return;
-                }
-
-                // One identity per user and issuer (unique user_id, issuer):
-                // a user auto-linked to another subject is left as it is.
-                $isUserLinkedToIssuer = UserIdentity::query()->where('user_id', $user->getKey())->where('issuer', $issuer)->exists();
-
-                if ($isUserLinkedToIssuer) {
-                    $counts['conflicts']++;
-                    $this->warn("User {$userKey}: already linked to another subject of this issuer; skipped.");
-
-                    return;
-                }
-
-                // insertOrIgnore is atomic on every database: a login that
-                // linked the user or this sub after the checks above makes it
-                // insert nothing, and the row it wrote is reported instead.
-                $isInserted = $isDryRun || UserIdentity::query()->insertOrIgnore([
-                    'public_id' => (new UserIdentity)->newUniqueId(),
-                    'user_id' => $user->getKey(),
-                    'issuer' => $issuer,
-                    'subject' => $subject,
-                    'link_method' => 'legacy_import',
-                    'created_at' => Date::now(),
-                    'updated_at' => Date::now(),
-                ]) === 1;
-
-                if (! $isInserted) {
-                    $isSameLink = UserIdentity::query()->where('issuer', $issuer)->where('subject', $subject)->where('user_id', $user->getKey())->exists();
-                    $counts[$isSameLink ? 'already_linked' : 'conflicts']++;
-
-                    if (! $isSameLink) {
-                        $this->warn("User {$userKey}: linked concurrently to another identity of this issuer; skipped.");
-                    }
-
-                    return;
-                }
-
-                $counts['imported']++;
+                $counts[$this->importSubject($user, $column, $issuer, $isDryRun, $hasIdentitiesTable)]++;
             });
 
         $this->info(sprintf(
@@ -164,5 +99,79 @@ final class ImportLegacySubjectsCommand extends Command
         ));
 
         return $counts['conflicts'] > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Imports one user's legacy subject and returns how it counts:
+     * `imported`, `already_linked` or `conflicts`. A conflict is reported and
+     * never moves an identity.
+     *
+     * @return 'imported'|'already_linked'|'conflicts'
+     */
+    private function importSubject(Model $user, string $column, string $issuer, bool $isDryRun, bool $hasIdentitiesTable): string
+    {
+        $userKey = $user->getKey();
+        $userKey = is_int($userKey) || is_string($userKey) ? (string) $userKey : '';
+        $subjectValue = $user->getAttribute($column);
+        $subject = is_string($subjectValue) || is_int($subjectValue) ? (string) $subjectValue : '';
+
+        // OIDC Core 2 caps `sub` at 255 characters, the size of the
+        // column: MySQL would silently truncate a longer one.
+        if (strlen($subject) > self::MAX_SUBJECT_LENGTH) {
+            $this->warn("User {$userKey}: the legacy subject is longer than 255 characters; skipped.");
+
+            return 'conflicts';
+        }
+
+        if (! $hasIdentitiesTable) {
+            return 'imported';
+        }
+
+        $existing = UserIdentity::query()->where('issuer', $issuer)->where('subject', $subject)->first();
+
+        if ($existing !== null) {
+            $outcome = (string) $existing->user_id === $userKey ? 'already_linked' : 'conflicts';
+
+            if ($outcome === 'conflicts') {
+                $this->warn("User {$userKey}: this sub is already linked to user {$existing->user_id}; skipped.");
+            }
+
+            return $outcome;
+        }
+
+        // One identity per user and issuer (unique user_id, issuer):
+        // a user auto-linked to another subject is left as it is.
+        $isUserLinkedToIssuer = UserIdentity::query()->where('user_id', $user->getKey())->where('issuer', $issuer)->exists();
+
+        if ($isUserLinkedToIssuer) {
+            $this->warn("User {$userKey}: already linked to another subject of this issuer; skipped.");
+
+            return 'conflicts';
+        }
+
+        // insertOrIgnore is atomic on every database: a login that
+        // linked the user or this sub after the checks above makes it
+        // insert nothing, and the row it wrote is reported instead.
+        $isInserted = $isDryRun || UserIdentity::query()->insertOrIgnore([
+            'public_id' => (new UserIdentity)->newUniqueId(),
+            'user_id' => $user->getKey(),
+            'issuer' => $issuer,
+            'subject' => $subject,
+            'link_method' => 'legacy_import',
+            'created_at' => Date::now(),
+            'updated_at' => Date::now(),
+        ]) === 1;
+
+        if ($isInserted) {
+            return 'imported';
+        }
+
+        $isSameLink = UserIdentity::query()->where('issuer', $issuer)->where('subject', $subject)->where('user_id', $user->getKey())->exists();
+
+        if (! $isSameLink) {
+            $this->warn("User {$userKey}: linked concurrently to another identity of this issuer; skipped.");
+        }
+
+        return $isSameLink ? 'already_linked' : 'conflicts';
     }
 }

@@ -100,6 +100,8 @@ What the package implements, from the accepted Signaculum SSO design (2026-11-05
 php artisan migrate   # creates user_identities and oidc_logout_revocations
 ```
 
+The package loads its migrations itself. An app that wants them in its own `database/migrations` publishes them (`php artisan vendor:publish --tag=oidc-migrations`) and sets `oidc.migrations.load` to `false`, so they do not run twice.
+
 The package registers these routes under `oidc.routes.prefix` (`auth/oidc`). An app that registers one of them itself lists its name in `oidc.routes.except` and still gets the others; `oidc.routes.enabled = false` turns all of them off.
 
 | Route | Name | Middleware | Purpose |

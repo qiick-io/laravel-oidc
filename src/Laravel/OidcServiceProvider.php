@@ -106,6 +106,18 @@ final class OidcServiceProvider extends ServiceProvider
 
         $this->app->bind(ProviderConfigurationRepositoryContract::class, ConfigProviderConfigurationRepository::class);
 
+        $this->registerIdentityProviderClients();
+        $this->registerLogin();
+        $this->registerSsoOnlyMode();
+        $this->registerLogout();
+        $this->registerErasure();
+    }
+
+    /**
+     * Calls to the IdP: the pinned HTTP stack, discovery, JWKS, token validation and the code flow.
+     */
+    private function registerIdentityProviderClients(): void
+    {
         $this->app->bind(OidcOutboundStackFactory::HostResolverBinding, DnsHostResolver::class);
 
         $this->app->bind(OidcOutboundStackFactory::class, fn (Application $app): OidcOutboundStackFactory => new OidcOutboundStackFactory(
@@ -166,7 +178,13 @@ final class OidcServiceProvider extends ServiceProvider
             cache: $this->cacheStore($app),
             isArrayCacheAllowed: $app->runningUnitTests(),
         ));
+    }
 
+    /**
+     * Linking, provisioning, role mapping and the second factor of an SSO login.
+     */
+    private function registerLogin(): void
+    {
         $this->app->bind(UserProvisioningContract::class, EloquentUserProvisioningService::class);
 
         $this->app->bind(UserLinkingService::class, fn (Application $app): UserLinkingService => new UserLinkingService(
@@ -225,7 +243,13 @@ final class OidcServiceProvider extends ServiceProvider
             authorizations: $app->make(SsoLoginAuthorizationService::class),
             fortifyGuard: $this->optionalString($app, 'fortify.guard') ?? 'web',
         ));
+    }
 
+    /**
+     * SSO-only mode and the break-glass accounts that may still use a password.
+     */
+    private function registerSsoOnlyMode(): void
+    {
         $this->app->bind(BreakGlassPolicyContract::class, fn (Application $app): BreakGlassPolicyContract => new RoleBreakGlassPolicyService(
             roles: $this->stringList($app, 'oidc.break_glass.roles'),
             isTwoFactorRequired: $this->config($app)->boolean('oidc.break_glass.require_two_factor', true),
@@ -238,7 +262,13 @@ final class OidcServiceProvider extends ServiceProvider
             buttonLabel: $this->optionalString($app, 'oidc.button_label'),
             breakGlassQueryParameter: $this->optionalString($app, 'oidc.break_glass.query_parameter') ?? 'local',
         ));
+    }
 
+    /**
+     * Session revocation and the back-channel logout that feeds it.
+     */
+    private function registerLogout(): void
+    {
         $this->app->bind(SessionRevocationService::class, fn (Application $app): SessionRevocationService => new SessionRevocationService(
             cache: $this->cacheStore($app),
             revocationSeconds: OidcLogoutRevocation::maximumConfiguredLifetimeSeconds(),
@@ -246,17 +276,23 @@ final class OidcServiceProvider extends ServiceProvider
             leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
         ));
 
-        $this->app->bind(OidcEraser::class, fn (Application $app): OidcEraser => new OidcEraser(
-            cache: $this->cacheStore($app),
-            events: $app->make(Dispatcher::class),
-            cacheStoreName: $this->optionalString($app, 'oidc.cache.store') ?? $app->make(CacheManager::class)->getDefaultDriver(),
-        ));
-
         $this->app->bind(BackChannelLogoutService::class, fn (Application $app): BackChannelLogoutService => new BackChannelLogoutService(
             configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
             discovery: $app->make(DiscoveryService::class),
             jwtValidator: $app->make(JwtValidatorService::class),
             sessionRevocation: $app->make(SessionRevocationService::class),
+        ));
+    }
+
+    /**
+     * The personal-data eraser the product's erasure orchestrator calls.
+     */
+    private function registerErasure(): void
+    {
+        $this->app->bind(OidcEraser::class, fn (Application $app): OidcEraser => new OidcEraser(
+            cache: $this->cacheStore($app),
+            events: $app->make(Dispatcher::class),
+            cacheStoreName: $this->optionalString($app, 'oidc.cache.store') ?? $app->make(CacheManager::class)->getDefaultDriver(),
         ));
     }
 
@@ -344,8 +380,23 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->make(Dispatcher::class)->listen(RecordFortifySecondFactorListener::FORTIFY_EVENT, RecordFortifySecondFactorListener::class);
         $this->app->make(Dispatcher::class)->listen(Validated::class, EnforceSsoOnlyListener::class);
 
-        $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
+        if ($config->boolean('oidc.migrations.load')) {
+            $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
+        }
 
+        $this->registerSessionMiddleware();
+        $this->registerRoutes();
+
+        if ($this->app->runningInConsole()) {
+            $this->registerConsole($isOidcEnabled && $config->boolean('oidc.backchannel_logout.schedule'));
+        }
+    }
+
+    /**
+     * Ends a session the IdP logged out, before `auth` lets the request through.
+     */
+    private function registerSessionMiddleware(): void
+    {
         $httpKernel = $this->app->make(HttpKernelContract::class);
 
         if ($httpKernel instanceof HttpKernel) {
@@ -363,37 +414,44 @@ final class OidcServiceProvider extends ServiceProvider
                 EnsureOidcSessionIsActiveMiddleware::class,
             );
         }
+    }
 
+    private function registerRoutes(): void
+    {
         if ($this->config($this->app)->boolean('oidc.routes.enabled', true) && ! $this->app->routesAreCached()) {
             Route::prefix($this->optionalString($this->app, 'oidc.routes.prefix') ?? 'auth/oidc')
                 ->group(__DIR__.'/../../routes/oidc.php');
         }
+    }
 
-        if ($this->app->runningInConsole()) {
-            $this->publishes([
-                __DIR__.'/../../config/oidc.php' => config_path('oidc.php'),
-            ], 'oidc-config');
+    /**
+     * Publishing, the commands and the hourly revocation pruning when it is on.
+     */
+    private function registerConsole(bool $shouldSchedulePruning): void
+    {
+        $this->publishes([
+            __DIR__.'/../../config/oidc.php' => config_path('oidc.php'),
+        ], 'oidc-config');
 
-            $this->commands([
-                CheckOidcCommand::class,
-                ConfigureOidcCommand::class,
-                ImportLegacySubjectsCommand::class,
-                PruneLogoutRevocationsCommand::class,
-            ]);
+        $this->commands([
+            CheckOidcCommand::class,
+            ConfigureOidcCommand::class,
+            ImportLegacySubjectsCommand::class,
+            PruneLogoutRevocationsCommand::class,
+        ]);
 
-            if ($isOidcEnabled && $config->boolean('oidc.backchannel_logout.schedule')) {
-                $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
-                    $schedule->command('oidc:prune-logout-revocations')
-                        ->hourly()
-                        ->onOneServer()
-                        ->withoutOverlapping();
-                });
-            }
-
-            $this->publishesMigrations([
-                __DIR__.'/../../database/migrations' => database_path('migrations'),
-            ], 'oidc-migrations');
+        if ($shouldSchedulePruning) {
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+                $schedule->command('oidc:prune-logout-revocations')
+                    ->hourly()
+                    ->onOneServer()
+                    ->withoutOverlapping();
+            });
         }
+
+        $this->publishesMigrations([
+            __DIR__.'/../../database/migrations' => database_path('migrations'),
+        ], 'oidc-migrations');
     }
 
     /**

@@ -355,6 +355,17 @@ return [
 
     ],
 
+    'migrations' => [
+
+        /*
+         * Load the package migrations (`user_identities`,
+         * `oidc_logout_revocations`). Turn off when the app publishes them
+         * with the `oidc-migrations` tag or creates the tables itself.
+         */
+        'load' => true,
+
+    ],
+
     'http' => [
 
         /*
