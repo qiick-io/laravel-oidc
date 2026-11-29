@@ -69,6 +69,19 @@ function completeLogin(FakeIdentityProvider $identityProvider, array $claims = [
 }
 
 /**
+ * A session holding the SSO identity of a completed login, as after the callback.
+ */
+function sessionAfterSsoLogin(FakeIdentityProvider $identityProvider): Session
+{
+    $session = browserSession();
+    $callbackUrl = $identityProvider->authorize(startLogin($session));
+    $identity = app(AuthorizationCodeFlowService::class)->handleCallback(browserRequest($callbackUrl, $session));
+    app(IdentitySessionService::class)->remember($session, $identity);
+
+    return $session;
+}
+
+/**
  * @return array<string, string>
  */
 function queryParameters(string $url): array
