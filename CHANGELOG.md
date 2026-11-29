@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Over https, the RP-initiated logout state cookie is now `__Host-oidc_logout_state`: Secure, `Path=/` and no `Domain`, also when `session.domain` is set or the app runs under a sub-path. Over plain http it keeps its name and route-directory path but no longer takes the session domain (#122).
+
 ### Added
 
 - Schedule logout revocation pruning hourly when OIDC is enabled, and support `--dry-run` to preview eligible rows.
