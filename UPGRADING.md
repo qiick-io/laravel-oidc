@@ -15,11 +15,12 @@ The schema is final for 1.0; from the first 1.0 release candidate the migrations
 | both | `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`) instead of `utf8mb4_bin`, so a trailing space no longer folds two identifiers into one. |
 | both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
 
-1. **Back up both tables, data only** (for example `mysqldump --no-create-info <db> user_identities oidc_logout_revocations`, or `pg_dump --data-only -t user_identities -t oidc_logout_revocations`). Keep `oidc_logout_revocations`: it holds which sessions the IdP logged out and the replay evidence of signed logout tokens.
-2. **Adapt the dump to the new columns:** rename `format_version` to `schema_version` in `user_identities`, write `'default'` where `provider_key` is `NULL`, and write the current UTC time where `created_at` or `updated_at` is `NULL` in either table (both are now `NOT NULL`).
-3. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
-4. Put the app in maintenance mode, drop both tables, delete their two rows from `migrations`, and run `php artisan migrate`. On a disposable local database, `php artisan migrate:fresh --seed` does all of this.
-5. **Restore both tables.** On PostgreSQL the restored ids leave the new `bigserial` sequences at 1, so reset them before any insert:
+1. **Stop every writer first:** `php artisan down`, stop the queue workers (`php artisan queue:restart`, then make sure none is running) and the scheduler. From here until step 6 nothing may write to the two tables, or the backup misses a logout the IdP sent in between. Maintenance mode also answers the IdP's back-channel logout calls with 503, and an IdP may not retry them, so keep the window short.
+2. **Back up both tables, data only** (for example `mysqldump --no-create-info <db> user_identities oidc_logout_revocations`, or `pg_dump --data-only -t user_identities -t oidc_logout_revocations`). Keep `oidc_logout_revocations`: it holds which sessions the IdP logged out and the replay evidence of signed logout tokens.
+3. **Adapt the dump to the new columns:** rename `format_version` to `schema_version` in `user_identities`, write `'default'` where `provider_key` is `NULL`, and write the current UTC time where `created_at` or `updated_at` is `NULL` in either table (both are now `NOT NULL`).
+4. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
+5. Drop both tables, delete their two rows from `migrations`, and run `php artisan migrate`. On a disposable local database, `php artisan migrate:fresh --seed` does all of this.
+6. **Restore both tables.** On PostgreSQL the restored ids leave the new `bigserial` sequences at 1, so reset them before any insert:
 
    ```sql
    SELECT setval(pg_get_serial_sequence('user_identities', 'id'), COALESCE((SELECT MAX(id) FROM user_identities), 0) + 1, false);
@@ -27,8 +28,8 @@ The schema is final for 1.0; from the first 1.0 release candidate the migrations
    ```
 
    MySQL and MariaDB move `AUTO_INCREMENT` past the restored ids themselves.
-6. **If you cannot restore `oidc_logout_revocations`,** a session the IdP logged out could resume, and a signed logout token could be replayed until it expires. End every SSO session before reopening traffic: clear the session store (or truncate `sessions`), clear the users' `remember_token` column (`UPDATE users SET remember_token = NULL`), and with the `cookie` session driver rotate `APP_KEY` without keeping the old key in `APP_PREVIOUS_KEYS`. Keep maintenance mode on until every logout token the IdP issued before the upgrade has expired (its `exp`, plus `oidc.id_token.leeway_seconds`): until then such a token could be replayed.
-7. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
+7. **If you cannot restore `oidc_logout_revocations`,** a session the IdP logged out could resume, and a signed logout token could be replayed until it expires. End every SSO session before reopening traffic: clear the session store (or truncate `sessions`), clear the users' `remember_token` column (`UPDATE users SET remember_token = NULL`), and with the `cookie` session driver rotate `APP_KEY` without keeping the old key in `APP_PREVIOUS_KEYS`. Keep maintenance mode on until every logout token the IdP issued before the upgrade has expired (its `exp`, plus `oidc.id_token.leeway_seconds`): until then such a token could be replayed.
+8. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
 
 The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JWKS are fetched again, logout revocations are read from the restored table (a cache miss never means "not revoked"), and a login started in the ten minutes before the deploy fails at the callback and has to be started again.
 
@@ -81,12 +82,20 @@ too).
 | `OIDC_ONLY` | `OIDC_SSO_ONLY` |
 
 **Rename the environment variables before deploying.** The old ones are no
-longer read, so the app refuses to boot while either is still set, whatever
-its value: every request, `oidc:check` and `config:cache` fail with
+longer read, so the package config refuses to load while either is present,
+whatever its value (`null` and empty included): every uncached boot,
+`oidc:check` and `config:cache` fail with
 `The environment variable OIDC_ONLY was renamed to OIDC_SSO_ONLY …`. Ignoring
 them would fail open (`OIDC_ONLY=true` would leave SSO-only mode off). Search
 every environment (`.env`, the orchestrator's secrets, CI) for `OIDC_JIT` and
-`OIDC_ONLY` and rename them, or run `php artisan oidc:check` in each.
+`OIDC_ONLY` and rename them, then run `php artisan oidc:check` in each.
+
+**Rebuild the config cache when you deploy this version.** A cached config
+skips the environment entirely, so a cache built before the upgrade would keep
+serving the old values without any check. Run `php artisan config:cache` (or
+`php artisan config:clear`) as part of the deploy, after updating the package:
+it fails while a removed name is still set, and a cache it builds can never
+hold one.
 
 `RoleMappingService` takes `organisation:` instead of `organization:` as a
 named argument. The commands moved to `Qiick\Oidc\Console\Commands`; their

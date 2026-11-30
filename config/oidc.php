@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Illuminate\Support\Env;
 
 /*
  * qiick/laravel-oidc configuration.
@@ -10,6 +11,23 @@ declare(strict_types=1);
  * for automated and agent-driven setups. Keys that are durations end with their
  * unit (`_seconds`).
  */
+
+/*
+ * The variables renamed during the betas are no longer read. Ignoring one would
+ * fail open: `OIDC_ONLY=true` would silently leave SSO-only mode off. So a
+ * removed name that is present, with any value (`null` and empty included),
+ * stops the load of this file: every uncached boot, `config:cache` and
+ * `oidc:check` fail with the name to use. A config cache built after the
+ * upgrade therefore never holds a legacy name. This is where Laravel itself
+ * reads the environment; the provider loads this file on every boot, also
+ * when the app published its own copy.
+ */
+foreach (['OIDC_ONLY' => 'OIDC_SSO_ONLY', 'OIDC_JIT' => 'OIDC_PROVISION_USERS'] as $removedVariable => $currentVariable) {
+    // The raw repository, not env(): env() turns `null` and `(null)` into PHP null.
+    if (Env::getRepository()->get($removedVariable) !== null) {
+        throw new InvalidArgumentException("The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).");
+    }
+}
 
 return [
 
