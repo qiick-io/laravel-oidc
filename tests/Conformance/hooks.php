@@ -1,7 +1,6 @@
 <?php
 
 declare(strict_types=1);
-use Qiick\Standards\Conformance\Support\ConformanceBehaviourProbe;
 
 /**
  * Product-owned behaviour hooks for the fleet conformance suite.
@@ -18,7 +17,7 @@ use Qiick\Standards\Conformance\Support\ConformanceBehaviourProbe;
  * Omit a key until the product is ready; the check fails until you implement
  * it or declare a divergence in `qiick-standards.json`.
  *
- * @return array<string, callable(ConformanceBehaviourProbe|null): void>
+ * @return array<string, callable(\Qiick\Standards\Conformance\Support\ConformanceBehaviourProbe|null): void>
  */
 return [
     // C3 needs one users row. It uses the factory of conformance.userModel; without

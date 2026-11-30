@@ -14,7 +14,6 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
-use Symfony\Component\Yaml\Yaml;
 
 /**
  * Executes one fleet conformance check against the product's migrated database
@@ -32,7 +31,7 @@ final class ConformanceRunner
     ) {}
 
     /**
-     * @param  array{id: string, tag: string, description: string, decision: string, engines?: list<string>}  $check
+     * @param array{id: string, tag: string, description: string, decision: string, engines?: list<string>} $check
      */
     public function run(array $check): void
     {
@@ -42,7 +41,7 @@ final class ConformanceRunner
     }
 
     /**
-     * @param  array{id: string, tag: string, description: string, decision: string, engines?: list<string>}  $check
+     * @param array{id: string, tag: string, description: string, decision: string, engines?: list<string>} $check
      */
     private function runIsolated(array $check): void
     {
@@ -137,7 +136,6 @@ final class ConformanceRunner
             foreach ($this->schema->indexes('users') as $index) {
                 if (($index['unique'] ?? false) && in_array($publicIdColumn, $index['columns'] ?? [], true)) {
                     $found = true;
-
                     break;
                 }
             }
@@ -325,7 +323,6 @@ final class ConformanceRunner
                 foreach ([$pivot, 'user_'.$pivot, 'user_group_'.str_replace('group_', '', $pivot)] as $candidate) {
                     if ($this->schema->hasTable($candidate)) {
                         $table = $candidate;
-
                         break;
                     }
                 }
@@ -505,7 +502,6 @@ final class ConformanceRunner
 
         try {
             $this->schema->statement($sql);
-
             throw new \RuntimeException('Duplicate instance settings insert should fail.');
         } catch (\RuntimeException $exception) {
             if ($exception->getMessage() === 'Duplicate instance settings insert should fail.') {
@@ -572,7 +568,6 @@ final class ConformanceRunner
         foreach ($candidates as $candidate) {
             if (is_file($candidate)) {
                 $content = (string) file_get_contents($candidate);
-
                 break;
             }
         }
@@ -676,7 +671,7 @@ final class ConformanceRunner
 
         if ($teamKey !== 'organisation_id') {
             throw new \RuntimeException(
-                'permission team_foreign_key must be organisation_id, got '.(is_scalar($teamKey) ? (string) $teamKey : 'null').'.',
+                "permission team_foreign_key must be organisation_id, got ".(is_scalar($teamKey) ? (string) $teamKey : 'null').'.',
             );
         }
     }
@@ -939,7 +934,6 @@ final class ConformanceRunner
             foreach ($this->schema->indexes('user_groups') as $index) {
                 if (($index['unique'] ?? false) && in_array('public_id', $index['columns'] ?? [], true)) {
                     $found = true;
-
                     break;
                 }
             }
@@ -956,7 +950,6 @@ final class ConformanceRunner
             foreach ($this->schema->indexes('user_groups') as $index) {
                 if (($index['unique'] ?? false) && in_array('name', $index['columns'] ?? [], true)) {
                     $foundName = true;
-
                     break;
                 }
             }
@@ -1137,7 +1130,6 @@ final class ConformanceRunner
                 foreach ($definition['required_unique_indexes'] as $columns) {
                     if ($this->schema->hasUniqueIndexCovering($table, ...$columns)) {
                         $hasRequiredUnique = true;
-
                         break;
                     }
                 }
@@ -1158,7 +1150,7 @@ final class ConformanceRunner
     }
 
     /**
-     * @param  list<string>  $typeNeedles
+     * @param list<string> $typeNeedles
      */
     private function assertSpatieColumnType(string $table, string $column, array $typeNeedles): void
     {
@@ -1263,7 +1255,6 @@ final class ConformanceRunner
                             $contents,
                         ) === 1) {
                         $offenders[] = $file->getFilename();
-
                         break;
                     }
                 }
@@ -1350,9 +1341,9 @@ final class ConformanceRunner
             return $decoded;
         }
 
-        if (class_exists(Yaml::class)) {
+        if (class_exists(\Symfony\Component\Yaml\Yaml::class)) {
             /** @var array<string, mixed>|null $parsed */
-            $parsed = Yaml::parse($content);
+            $parsed = \Symfony\Component\Yaml\Yaml::parse($content);
 
             return is_array($parsed) ? $parsed : [];
         }
