@@ -79,40 +79,6 @@ use Qiick\Outbound\Ssrf\DnsHostResolver;
  */
 final class OidcServiceProvider extends ServiceProvider
 {
-    /**
-     * Config keys renamed during the betas and removed in 1.0, previous name =>
-     * current name, both under `oidc.`. They are no longer read: a published
-     * config that still sets one stops the boot, because ignoring it could
-     * silently turn a security setting off (`only => true` would leave
-     * SSO-only mode off). UPGRADING.md lists them.
-     *
-     * @var array<string, string>
-     */
-    private const array REMOVED_CONFIG_KEYS = [
-        'jit' => 'provision_users',
-        'only' => 'sso_only',
-        'roles.organization' => 'roles.organisation',
-        'id_token.leeway' => 'id_token.leeway_seconds',
-        'cache.discovery_ttl' => 'cache.discovery_ttl_seconds',
-        'cache.jwks_ttl' => 'cache.jwks_ttl_seconds',
-        'cache.jwks_refetch_cooldown' => 'cache.jwks_refetch_cooldown_seconds',
-        'http.timeout' => 'http.timeout_seconds',
-        'http.connect_timeout' => 'http.connect_timeout_seconds',
-        'backchannel_logout.revocation_ttl' => 'backchannel_logout.revocation_ttl_seconds',
-        'backchannel_logout.rate_limit' => 'backchannel_logout.rejected_requests_per_minute',
-    ];
-
-    /**
-     * Environment variables renamed during the betas and removed in 1.0,
-     * previous name => current name.
-     *
-     * @var array<string, string>
-     */
-    private const array REMOVED_ENVIRONMENT_VARIABLES = [
-        'OIDC_ONLY' => 'OIDC_SSO_ONLY',
-        'OIDC_JIT' => 'OIDC_PROVISION_USERS',
-    ];
-
     public function register(): void
     {
         $environmentFile = method_exists($this->app, 'environmentFilePath') ? $this->app->environmentFilePath() : null;
@@ -351,7 +317,13 @@ final class OidcServiceProvider extends ServiceProvider
      */
     public static function refuseRemovedEnvironmentVariables(array $environment, string $environmentFileContents): void
     {
-        foreach (self::REMOVED_ENVIRONMENT_VARIABLES as $removedVariable => $currentVariable) {
+        // Renamed during the betas and removed in 1.0: previous name => current name.
+        $removedVariables = [
+            'OIDC_ONLY' => 'OIDC_SSO_ONLY',
+            'OIDC_JIT' => 'OIDC_PROVISION_USERS',
+        ];
+
+        foreach ($removedVariables as $removedVariable => $currentVariable) {
             $isInEnvironmentFile = preg_match('/^[ \t]*(?:export[ \t]+)?'.$removedVariable.'[ \t]*=/m', $environmentFileContents) === 1;
 
             if (array_key_exists($removedVariable, $environment) || $isInEnvironmentFile) {
@@ -361,6 +333,10 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
+     * Config keys renamed during the betas are no longer read in 1.0. A config
+     * that still sets one stops the boot, because ignoring it could silently
+     * turn a security setting off (`only => true` would leave SSO-only mode off).
+     *
      * Public for {@see FakeIdentityProvider::fake()}, whose overrides refuse
      * the removed names too.
      *
@@ -372,7 +348,23 @@ final class OidcServiceProvider extends ServiceProvider
      */
     public static function refuseRemovedKeys(array $configured): void
     {
-        foreach (self::REMOVED_CONFIG_KEYS as $removedKey => $currentKey) {
+        // Renamed during the betas and removed in 1.0, previous name => current
+        // name under `oidc.`; UPGRADING.md lists them.
+        $removedKeys = [
+            'jit' => 'provision_users',
+            'only' => 'sso_only',
+            'roles.organization' => 'roles.organisation',
+            'id_token.leeway' => 'id_token.leeway_seconds',
+            'cache.discovery_ttl' => 'cache.discovery_ttl_seconds',
+            'cache.jwks_ttl' => 'cache.jwks_ttl_seconds',
+            'cache.jwks_refetch_cooldown' => 'cache.jwks_refetch_cooldown_seconds',
+            'http.timeout' => 'http.timeout_seconds',
+            'http.connect_timeout' => 'http.connect_timeout_seconds',
+            'backchannel_logout.revocation_ttl' => 'backchannel_logout.revocation_ttl_seconds',
+            'backchannel_logout.rate_limit' => 'backchannel_logout.rejected_requests_per_minute',
+        ];
+
+        foreach ($removedKeys as $removedKey => $currentKey) {
             if (Arr::has($configured, $removedKey)) {
                 throw new InvalidArgumentException("oidc.{$removedKey} was renamed to oidc.{$currentKey}; rename it in config/oidc.php (see UPGRADING.md).");
             }
