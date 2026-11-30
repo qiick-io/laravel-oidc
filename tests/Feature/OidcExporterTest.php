@@ -82,7 +82,8 @@ it('X3: carries every identifying value the eraser removes, and no other person\
         expect($json)->toContain($value);
     }
 
-    foreach ($otherPerson->searchableValues() as $value) {
+    // Unique markers only: the random probe IPs of two people can be prefixes of each other.
+    foreach ([$otherPerson->userPublicId, ...$otherPerson->publicIds, ...$otherPerson->identifiers] as $value) {
         expect($json)->not->toContain($value);
     }
 });
