@@ -72,10 +72,12 @@ too).
 | `OIDC_ONLY` | `OIDC_SSO_ONLY` |
 
 **Rename the environment variables before deploying.** The old ones are no
-longer read and nothing can detect them: an `.env` that still says
-`OIDC_ONLY=true` turns SSO-only mode **off**, and `OIDC_JIT=true` turns
-just-in-time provisioning off. Search every environment (`.env`, the
-orchestrator's secrets, CI) for `OIDC_JIT` and `OIDC_ONLY`.
+longer read, so the app refuses to boot while either is still set, whatever
+its value: every request, `oidc:check` and `config:cache` fail with
+`The environment variable OIDC_ONLY was renamed to OIDC_SSO_ONLY …`. Ignoring
+them would fail open (`OIDC_ONLY=true` would leave SSO-only mode off). Search
+every environment (`.env`, the orchestrator's secrets, CI) for `OIDC_JIT` and
+`OIDC_ONLY` and rename them, or run `php artisan oidc:check` in each.
 
 `RoleMappingService` takes `organisation:` instead of `organization:` as a
 named argument. The commands moved to `Qiick\Oidc\Console\Commands`; their

@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 
 - **Recreate both package tables** before 1.0: the pre-RC schema freeze folds its changes into the `create_` migrations. Back up `user_identities` and end every session; see [UPGRADING.md](./UPGRADING.md#recreate-the-package-tables-pre-rc-schema-freeze).
-- **The beta config keys and environment variables are removed** (`only`, `jit`, `roles.organization`, the unit-less durations, `OIDC_ONLY`, `OIDC_JIT`). A published config that still sets a removed key stops the boot; an `.env` with `OIDC_ONLY=true` now leaves SSO-only mode off, so rename it before deploying.
+- **The beta config keys and environment variables are removed** (`only`, `jit`, `roles.organization`, the unit-less durations, `OIDC_ONLY`, `OIDC_JIT`). A published config that still sets a removed key, or an environment that still sets `OIDC_ONLY` or `OIDC_JIT`, stops the boot (and `oidc:check`) with the current name; rename them before deploying.
 
 ### Security
 
@@ -36,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- The beta names of the renamed config keys and environment variables are no longer read. A published config that sets one stops the boot with the current name, and `FakeIdentityProvider::fake()` refuses them in its overrides. `OidcServiceProvider::DEPRECATED_CONFIG_KEYS` and `withCurrentKeyNames()` are gone.
+- The beta names of the renamed config keys and environment variables are no longer read. A published config or an environment that sets one stops the boot with the current name, and `FakeIdentityProvider::fake()` refuses them in its overrides. `OidcServiceProvider::DEPRECATED_CONFIG_KEYS` and `withCurrentKeyNames()` are gone.
 - The commands moved to `Console\Commands`, the provider registers one feature per method, front-channel logout runs in `FrontChannelLogoutService`, and comments give the reason instead of a private design id. No behaviour changes (#156).
 - Pint now requires a blank line before control-flow statements (#156).
 

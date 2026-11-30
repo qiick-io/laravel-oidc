@@ -184,17 +184,55 @@ it('refuses a removed key set to null as well', function (): void {
     expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(InvalidArgumentException::class, 'oidc.only was renamed to oidc.sso_only');
 });
 
-it('no longer reads the environment variables renamed during the betas', function (): void {
-    putenv('OIDC_ONLY=true');
-    putenv('OIDC_JIT=true');
+it('stops the boot when a removed environment variable is still set', function (string $removedVariable, string $currentVariable, string $value): void {
+    putenv("{$removedVariable}={$value}");
+
+    try {
+        expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(
+            InvalidArgumentException::class,
+            "The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).",
+        );
+    } finally {
+        putenv($removedVariable);
+    }
+})->with([
+    'sso-only on' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'true'],
+    'sso-only off' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'false'],
+    'provisioning, empty' => ['OIDC_JIT', 'OIDC_PROVISION_USERS', ''],
+]);
+
+it('fails oidc:check in a fresh process while a removed environment variable is set', function (array $environment, int $expectedExitCode, string $expectedError): void {
+    $process = proc_open(
+        [PHP_BINARY, dirname(__DIR__).'/Fixtures/Console/run-oidc-check.php'],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        // An in-memory database: the skeleton's SQLite file is shared with tests/Concurrency.
+        env_vars: [
+            ...array_filter(getenv(), fn (string $name): bool => ! str_starts_with($name, 'OIDC_') && ! str_starts_with($name, 'DB_'), ARRAY_FILTER_USE_KEY),
+            'DB_CONNECTION' => 'sqlite',
+            'DB_DATABASE' => ':memory:',
+            ...$environment,
+        ],
+    );
+    expect($process)->toBeResource();
+    stream_get_contents($pipes[1]);
+    $errorOutput = (string) stream_get_contents($pipes[2]);
+
+    expect(proc_close($process))->toBe($expectedExitCode)
+        ->and(trim($errorOutput))->toBe($expectedError);
+})->with([
+    'removed name' => [['OIDC_ONLY' => 'true'], 1, 'The environment variable OIDC_ONLY was renamed to OIDC_SSO_ONLY and is no longer read; rename it (see UPGRADING.md).'],
+    'current name' => [['OIDC_SSO_ONLY' => 'false'], 0, ''],
+]);
+
+it('boots when only the current environment variables are set', function (): void {
+    putenv('OIDC_SSO_ONLY=true');
 
     try {
         $shippedDefaults = require dirname(__DIR__, 2).'/config/oidc.php';
     } finally {
-        putenv('OIDC_ONLY');
-        putenv('OIDC_JIT');
+        putenv('OIDC_SSO_ONLY');
     }
 
-    expect($shippedDefaults['sso_only'])->toBeFalse()
-        ->and($shippedDefaults['provision_users'])->toBeFalse();
+    expect($shippedDefaults['sso_only'])->toBeTrue();
 });

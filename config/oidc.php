@@ -10,6 +10,21 @@ declare(strict_types=1);
  * for automated and agent-driven setups. Keys that are durations end with their
  * unit (`_seconds`).
  */
+
+/*
+ * The variables renamed during the betas are no longer read. Ignoring one would
+ * fail open: `OIDC_ONLY=true` would silently leave SSO-only mode off. So a
+ * removed name that is still set stops the boot (and every Artisan command,
+ * `oidc:check` and `config:cache` included) with the name to use. This file is
+ * the one place that may read the environment; the provider loads it on every
+ * boot, also when the app published its own copy.
+ */
+foreach (['OIDC_ONLY' => 'OIDC_SSO_ONLY', 'OIDC_JIT' => 'OIDC_PROVISION_USERS'] as $removedVariable => $currentVariable) {
+    if (env($removedVariable) !== null) {
+        throw new InvalidArgumentException("The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).");
+    }
+}
+
 return [
 
     /*
