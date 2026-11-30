@@ -18,8 +18,20 @@ use SensitiveParameter;
 /**
  * Exports one person's OIDC data for a GDPR access (Art. 15) or portability
  * (Art. 20) request (fleet rule F37). It mirrors {@see OidcEraser}: the same
- * subject keys, the same selection and the same two stores, so a row the
- * eraser would touch is a row this export returns.
+ * subject keys and the same two stores. Where the eraser errs towards removing
+ * more, the export errs towards disclosing less, because a wrong row here
+ * hands one person another person's data:
+ *
+ * - an identity matched by `publicIds` is exported only when it belongs to
+ *   `userId` or to nobody, never when another user owns it;
+ * - a logout revocation is exported only when it names one of the person's
+ *   own subjects (`sub`). Subject-less, SID-only rows are attributed by
+ *   inference, which can change once a competing subject's rows are erased,
+ *   so they stay out (the eraser still removes the ones it can attribute).
+ *
+ * The eraser's report also counts `cache:` entries and `cleartext:` columns.
+ * They are counters, not stores with rows: the cache holds only digests keyed
+ * by hashes, and the cleartext columns are in the two stores exported here.
  *
  * It writes nothing and logs nothing. Internal bigint ids (`id`, `user_id`)
  * and the logout `replay_key` digest stay out: the first never leave the
@@ -55,13 +67,14 @@ final readonly class OidcExporter
         try {
             $identities = UserIdentity::query()
                 ->where(function (Builder $query) use ($userId, $publicIds): void {
-                    $query->where('user_id', $userId)->orWhereIn('public_id', $publicIds);
+                    $query->where('user_id', $userId)->orWhere(function (Builder $query) use ($publicIds): void {
+                        $query->whereIn('public_id', $publicIds)->whereNull('user_id');
+                    });
                 })
                 ->orderBy('id')
                 ->get();
             $revocations = $identities
-                ->flatMap(fn (UserIdentity $identity) => OidcLogoutRevocation::query()->attributableTo($identity->issuer, $identity->subject)->get())
-                ->unique('id')
+                ->flatMap(fn (UserIdentity $identity) => OidcLogoutRevocation::query()->where('issuer', $identity->issuer)->where('sub', $identity->subject)->get())
                 ->sortBy('id');
         } catch (QueryException) {
             // QueryException includes interpolated bindings, including subject IDs.
@@ -69,9 +82,11 @@ final readonly class OidcExporter
         }
 
         return [
-            // The link the person made by signing in, with what their IdP released.
+            // The link the person made by signing in, what their IdP released and
+            // the observed sign-in history (last_login_at, last_acr, ...). A store
+            // that mixes both takes the conservative floor, 'observed' (F37).
             'user_identities' => [
-                'basis' => 'provided',
+                'basis' => 'observed',
                 'rows' => array_values($identities->map(fn (UserIdentity $identity): array => [
                     'public_id' => $identity->public_id,
                     'issuer' => $identity->issuer,

@@ -100,7 +100,7 @@ What the package implements, from the accepted Signaculum SSO design (2026-11-05
 php artisan migrate   # creates user_identities and oidc_logout_revocations
 ```
 
-The package loads its migrations itself. An app that wants them in its own `database/migrations` publishes them (`php artisan vendor:publish --tag=oidc-migrations`) and sets `oidc.migrations.load` to `false`, so they do not run twice.
+The package loads its migrations itself. An app that wants them in its own `database/migrations` publishes them (`php artisan vendor:publish --tag=oidc-migrations`) and sets `oidc.migrations.load` (`OIDC_MIGRATIONS_LOAD`) to `false`, so they do not run twice.
 
 The package registers these routes under `oidc.routes.prefix` (`auth/oidc`). An app that registers one of them itself lists its name in `oidc.routes.except` and still gets the others; `oidc.routes.enabled = false` turns all of them off.
 
@@ -284,7 +284,7 @@ $packageData = app(OidcExporter::class)->export(
 );
 ```
 
-The result has one entry per table, `user_identities` (basis `provided`) and `oidc_logout_revocations` (basis `observed`), each with a `rows` list of JSON-encodable values; `docs/public-api.md` lists the fields. Internal ids and the logout token digest are left out. Passing an organisation ID throws `OrganisationScopeUnsupportedException`.
+The result has one entry per table, `user_identities` and `oidc_logout_revocations`, both with basis `observed` (the identity row mixes what the IdP released with observed sign-in history, so it takes F37's conservative floor), each with a `rows` list of JSON-encodable values; `docs/public-api.md` lists the fields. Internal ids and the logout token digest are left out. Pass only ids the product derived itself: an identity matched by `publicIds` is exported only when it belongs to `userId` or to nobody, and a logout record only when it names one of the person's own subjects (subject-less records are attributed by inference and stay out of the export, though the eraser removes them). Passing an organisation ID throws `OrganisationScopeUnsupportedException`.
 
 ### Settings from the database
 

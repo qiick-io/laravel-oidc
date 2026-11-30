@@ -104,20 +104,43 @@ it('refuses a second identity of the same issuer for one user', function (): voi
 it('keeps one identity per user, issuer and provider key', function (): void {
     $user = localUser();
     linkIdentity($user, 'subject-1');
+    // A second client registration at the same issuer, with its pairwise subject.
     $secondRegistration = UserIdentity::query()->create([
         'user_id' => $user->id,
         'issuer' => 'https://idp.example.com/realms/test',
         'provider_key' => 'second-client',
-        'subject' => 'subject-1',
+        'subject' => 'pairwise-subject-1',
     ]);
 
     expect($secondRegistration->exists)->toBeTrue()
         ->and(fn () => UserIdentity::query()->create([
-            'user_id' => localUser('other@example.com')->id,
+            'user_id' => $user->id,
             'issuer' => 'https://idp.example.com/realms/test',
             'provider_key' => 'second-client',
-            'subject' => 'subject-1',
+            'subject' => 'pairwise-subject-2',
         ]))->toThrow(UniqueConstraintViolationException::class);
+});
+
+it('gives one issuer and subject exactly one owner, whatever the provider key', function (string $providerKey): void {
+    linkIdentity(localUser(), 'subject-1');
+
+    expect(fn () => UserIdentity::query()->create([
+        'user_id' => localUser('other@example.com')->id,
+        'issuer' => 'https://idp.example.com/realms/test',
+        'provider_key' => $providerKey,
+        'subject' => 'subject-1',
+    ]))->toThrow(UniqueConstraintViolationException::class);
+})->with(['the default key' => 'default', 'another key' => 'second-client']);
+
+it('never stores an identity or a revocation without created_at and updated_at', function (): void {
+    expect(fn () => UserIdentity::query()->insert([
+        'public_id' => (string) Str::uuid(),
+        'issuer' => 'https://idp.example.com/realms/test',
+        'subject' => 'subject-1',
+    ]))->toThrow(QueryException::class)
+        ->and(fn () => OidcLogoutRevocation::query()->insert([
+            'issuer' => 'https://idp.example.com', 'sub' => 'sub', 'received_at' => now(), 'expires_at' => now(),
+        ]))->toThrow(QueryException::class);
 });
 
 it('never stores an identity without a provider key', function (): void {
@@ -138,8 +161,8 @@ it('stores identifiers that differ only by a trailing space as distinct rows', f
     linkIdentity(localUser('first@example.com'), 'AbcSubject');
     linkIdentity(localUser('second@example.com'), 'AbcSubject ');
     OidcLogoutRevocation::query()->insert([
-        ['issuer' => 'https://idp.example.com', 'sid' => 'sid', 'sub' => 'sub', 'jti' => 'jti', 'channel' => 'backchannel', 'received_at' => now(), 'expires_at' => now()],
-        ['issuer' => 'https://idp.example.com', 'sid' => 'sid ', 'sub' => 'sub ', 'jti' => 'jti ', 'channel' => 'backchannel', 'received_at' => now(), 'expires_at' => now()],
+        ['issuer' => 'https://idp.example.com', 'sid' => 'sid', 'sub' => 'sub', 'jti' => 'jti', 'channel' => 'backchannel', 'received_at' => now(), 'expires_at' => now(), 'created_at' => now(), 'updated_at' => now()],
+        ['issuer' => 'https://idp.example.com', 'sid' => 'sid ', 'sub' => 'sub ', 'jti' => 'jti ', 'channel' => 'backchannel', 'received_at' => now(), 'expires_at' => now(), 'created_at' => now(), 'updated_at' => now()],
     ]);
 
     expect(UserIdentity::query()->where('subject', 'AbcSubject')->count())->toBe(1)
@@ -155,7 +178,7 @@ it('gives every case-exact identifier the engine\'s NO PAD binary collation', fu
         $connection instanceof MySqlConnection => $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin',
         default => null,
     };
-    $caseExactColumns = ['user_identities' => ['issuer', 'subject'], 'oidc_logout_revocations' => ['issuer', 'sid', 'sub', 'jti']];
+    $caseExactColumns = ['user_identities' => ['issuer', 'subject', 'provider_key'], 'oidc_logout_revocations' => ['issuer', 'sid', 'sub', 'jti']];
 
     expect(UserIdentity::caseExactCollation($connection))->toBe($expectedCollation);
 

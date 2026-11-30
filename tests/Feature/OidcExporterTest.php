@@ -41,11 +41,13 @@ it('X1: exports exactly the stores the eraser reports on', function (): void {
 
     $export = app(OidcExporter::class)->export($person->userId, $person->userPublicId, $person->publicIds);
     $report = app(OidcEraser::class)->erase($person->userId, $person->userPublicId, OidcEraser::DELETE, $person->publicIds, $person->identifiers, dryRun: true);
-    $erasedTables = array_values(array_filter(array_keys($report->stores), fn (string $store): bool => ! str_contains($store, ':')));
+    // `cache:<store>` and `cleartext:<table>.<column>` are report counters, not stores with rows.
+    $erasedTables = array_values(array_filter(array_keys($report->stores), fn (string $store): bool => ! str_starts_with($store, 'cache:') && ! str_starts_with($store, 'cleartext:')));
 
     expect(array_keys($export))->toBe($erasedTables)
         ->and(array_keys($export))->toBe(array_keys($fixture->tables()))
-        ->and(array_column($export, 'basis'))->toBe(['provided', 'observed']);
+        ->and(array_column($export, 'basis'))->toBe(['observed', 'observed'])
+        ->and(array_values(array_diff(array_keys($report->stores), $erasedTables)))->toBe(['cleartext:oidc_logout_revocations.sid', 'cleartext:oidc_logout_revocations.replay_key', 'cache:oidc-erasure-fixture']);
 });
 
 it('X2: returns every personal column of every store, and nothing internal', function (): void {
@@ -138,7 +140,7 @@ it('exports an identity in the documented shape, with UTC instants and JSON stri
     $export = app(OidcExporter::class)->export((string) $user->id, (string) Str::uuid());
 
     expect($export['user_identities'])->toBe([
-        'basis' => 'provided',
+        'basis' => 'observed',
         'rows' => [[
             'public_id' => $identity->public_id,
             'issuer' => 'https://first.example.test',
@@ -162,7 +164,7 @@ it('exports an identity in the documented shape, with UTC instants and JSON stri
     ]);
 });
 
-it('exports the attributable logout revocations once each, in insertion order', function (): void {
+it('exports the logout revocations that name the person, in insertion order, and no subject-less one', function (): void {
     $user = localUser();
     $first = linkIdentity($user, 'export-subject', 'https://first.example.test');
     linkIdentity($user, 'second-subject', 'https://second.example.test');
@@ -179,9 +181,9 @@ it('exports the attributable logout revocations once each, in insertion order', 
     $firstRow = OidcLogoutRevocation::query()->where('jti', 'first-token')->sole();
 
     expect($rows['basis'])->toBe('observed')
-        ->and(array_column($rows['rows'], 'jti'))->toBe(['second-token', 'first-token', null])
-        ->and(array_column($rows['rows'], 'sid'))->toBe([null, 'shared-sid', 'shared-sid'])
-        ->and(array_column($rows['rows'], 'channel'))->toBe(['backchannel', 'backchannel', 'frontchannel'])
+        ->and(array_column($rows['rows'], 'jti'))->toBe(['second-token', 'first-token'])
+        ->and(array_column($rows['rows'], 'sid'))->toBe([null, 'shared-sid'])
+        ->and(array_column($rows['rows'], 'channel'))->toBe(['backchannel', 'backchannel'])
         ->and($rows['rows'][1])->toBe([
             'issuer' => $first->issuer,
             'channel' => 'backchannel',
@@ -196,12 +198,15 @@ it('exports the attributable logout revocations once each, in insertion order', 
         ->and($rows['rows'][0]['metadata'])->toBeNull();
 });
 
-it('finds identities by public id as the eraser does', function (): void {
-    $identity = linkIdentity(localUser(), 'by-public-id');
+it('finds an ownerless identity by public id, never one another user owns', function (): void {
+    $ownerless = UserIdentity::query()->create(['issuer' => 'https://idp.example.com/realms/test', 'subject' => 'ownerless']);
+    $othersIdentity = linkIdentity(localUser('other@example.test'), 'owned-by-another-user');
+    $user = localUser();
+    linkIdentity($user, 'mine');
 
-    $export = app(OidcExporter::class)->export('999999', (string) Str::uuid(), [$identity->public_id]);
+    $export = app(OidcExporter::class)->export((string) $user->id, (string) Str::uuid(), [$ownerless->public_id, $othersIdentity->public_id]);
 
-    expect(array_column($export['user_identities']['rows'], 'subject'))->toBe(['by-public-id']);
+    expect(array_column($export['user_identities']['rows'], 'subject'))->toBe(['ownerless', 'mine']);
 });
 
 it('refuses the keys the eraser refuses', function (string $userId, string $userPublicId, array $publicIds, string $message): void {
@@ -239,23 +244,29 @@ it('leaves out identities of other users', function (): void {
     expect(app(OidcExporter::class)->export((string) $user->id, (string) Str::uuid())['user_identities']['rows'])->toBe([]);
 });
 
-it('exports a subject-less revocation only when the subject alone corroborates its SID', function (): void {
+it('never exports a contested SID-only revocation, also after the competing subject is erased', function (): void {
     $user = localUser();
     $identity = linkIdentity($user, 'mine', 'https://first.example.test');
+    $competitor = localUser('someone-else@example.test');
+    linkIdentity($competitor, 'someone-else', $identity->issuer);
     $revoker = app(SessionRevocationService::class);
     $revoker->revoke(new LogoutTokenData($identity->issuer, 'mine', 'contested-sid', 'mine-token'));
     $revoker->revoke(new LogoutTokenData($identity->issuer, 'someone-else', 'contested-sid', 'other-token'));
-    $revoker->revoke(new LogoutTokenData($identity->issuer, null, 'contested-sid', null, channel: 'frontchannel'));
+    $revoker->revoke(new LogoutTokenData($identity->issuer, null, 'contested-sid', 'sid-only-token'));
+    $exporter = app(OidcExporter::class);
 
-    $rows = app(OidcExporter::class)->export((string) $user->id, (string) Str::uuid())['oidc_logout_revocations']['rows'];
+    $before = $exporter->export((string) $user->id, (string) Str::uuid())['oidc_logout_revocations']['rows'];
+    app(OidcEraser::class)->erase((string) $competitor->id, (string) Str::uuid(), OidcEraser::ANONYMISE);
+    $after = $exporter->export((string) $user->id, (string) Str::uuid())['oidc_logout_revocations']['rows'];
 
-    expect(array_column($rows, 'jti'))->toBe(['mine-token']);
+    expect(array_column($before, 'jti'))->toBe(['mine-token'])
+        ->and(array_column($after, 'jti'))->toBe(['mine-token']);
 });
 
 it('returns empty stores for a person with no OIDC data', function (): void {
     expect(UserIdentity::query()->count())->toBe(0)
         ->and(app(OidcExporter::class)->export('1', (string) Str::uuid()))->toBe([
-            'user_identities' => ['basis' => 'provided', 'rows' => []],
+            'user_identities' => ['basis' => 'observed', 'rows' => []],
             'oidc_logout_revocations' => ['basis' => 'observed', 'rows' => []],
         ]);
 });

@@ -9,16 +9,16 @@ use Qiick\Oidc\Models\UserIdentity;
 
 /*
  * One row per SSO identity linked to a local user. The identity key is the
- * triple (issuer, provider_key, subject), never the email, so several IdPs and
- * an IdP change are possible. Issuer and subject are at most 255 characters
- * (OIDC Core 2 for `sub`).
+ * pair (issuer, subject), never the email, so several IdPs and an IdP change
+ * are possible. Issuer and subject are at most 255 characters (OIDC Core 2 for
+ * `sub`).
  *
  * The identity key compares byte for byte: an OIDC `sub` is an opaque,
  * case-sensitive string (OIDC Core 2), and so is the path of an issuer URL.
  * The usual collations of the MySQL family (Laravel's default
  * utf8mb4_unicode_ci, the servers' utf8mb4_0900_ai_ci and utf8mb4_general_ci)
  * compare both case-insensitively, and utf8mb4_bin is PAD SPACE (`sub ` equals
- * `sub`). On MySQL and MariaDB both columns therefore use the NO PAD binary
+ * `sub`). On MySQL and MariaDB these columns and `provider_key` therefore use the NO PAD binary
  * collation, which each engine names differently: utf8mb4_0900_bin on MySQL,
  * utf8mb4_nopad_bin on MariaDB. IdTokenValidatorService and
  * BackChannelLogoutService still refuse an untrimmed `sub` on every database.
@@ -27,17 +27,22 @@ use Qiick\Oidc\Models\UserIdentity;
  * PostgreSQL, which PDO returns as a stream instead of a string. PostgreSQL
  * and SQLite already compare text byte for byte, so they keep the default.
  *
- * `provider_key` names the client registration at the issuer. It is never
- * NULL ('default' for the one configured provider), so the unique keys that
- * include it are enforced on every engine: with several client registrations
- * at one issuer (multi-provider, #137), an IdP that issues pairwise subjects
- * per client gives one person two subjects, and each link stays unique per
- * (issuer, provider_key). `user_id` is NULL only on anonymised rows, whose
- * issuer is the 'erased' sentinel and whose subject is a fresh UUID.
+ * `provider_key` names the client registration at the issuer (MySQL 8.0.17
+ * or newer for utf8mb4_0900_bin). It is never NULL ('default' for the one
+ * configured provider), so the unique key that includes it is enforced on
+ * every engine: (user_id, issuer, provider_key) lets the multi-provider
+ * registry (#137) link one person through two client registrations at one
+ * issuer, whose pairwise subjects differ. (issuer, subject) stays unique on
+ * its own: one (issuer, subject) has exactly one owner, because login,
+ * remember-token rotation, logout revocations, erasure and export all look an
+ * identity up by that pair, and the revocations carry no provider key. #137
+ * relaxes it together with provider-scoped lookups. `user_id` is NULL only on
+ * anonymised rows, whose issuer is the 'erased' sentinel and whose subject is
+ * a fresh UUID.
  *
  * Every date column is DATETIME, never MySQL TIMESTAMP: TIMESTAMP ends on
  * 2038-01-19, and this table outlives that (pre-RC freeze decision 5). The
- * package writes them in UTC.
+ * package writes them in UTC; created_at and updated_at are never NULL.
  *
  * Every schema change before 1.0.0 edits this create migration (knowledge
  * decision 2026-11-22-package-migrations-before-stable); a beta install
@@ -57,7 +62,7 @@ return new class extends Migration
             $table->string('issuer')->collation($caseExactCollation);
             $table->string('subject')->collation($caseExactCollation);
             $table->string('subject_type', 16)->nullable();
-            $table->string('provider_key', 64)->default(UserIdentity::DEFAULT_PROVIDER_KEY);
+            $table->string('provider_key', 64)->default(UserIdentity::DEFAULT_PROVIDER_KEY)->collation($caseExactCollation);
             $table->string('link_method', 32)->nullable();
             $table->string('email_at_link')->nullable();
             $table->boolean('email_verified_at_link')->nullable();
@@ -70,9 +75,10 @@ return new class extends Migration
             $table->string('last_id_token_alg', 16)->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
             $table->json('metadata')->nullable();
-            $table->datetimes();
+            $table->dateTime('created_at');
+            $table->dateTime('updated_at');
 
-            $table->unique(['issuer', 'provider_key', 'subject']);
+            $table->unique(['issuer', 'subject']);
             // One identity per user, issuer and provider: the auto-link guard in
             // UserLinkingService checks it first, this key closes the race
             // between that check and the insert.

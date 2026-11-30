@@ -199,6 +199,45 @@ it('stops the boot when a removed environment variable is still set', function (
     'sso-only on' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'true'],
     'sso-only off' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'false'],
     'provisioning, empty' => ['OIDC_JIT', 'OIDC_PROVISION_USERS', ''],
+    'Laravel null token' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'null'],
+]);
+
+it('stops the boot when the app\'s environment file still names a removed variable, as a cached config would miss it', function (): void {
+    $environmentDirectory = sys_get_temp_dir().'/oidc-environment-'.bin2hex(random_bytes(4));
+    mkdir($environmentDirectory);
+    file_put_contents($environmentDirectory.'/.env', "APP_NAME=Test\nOIDC_JIT=(null)\n");
+    $previousEnvironmentPath = app()->environmentPath();
+    app()->useEnvironmentPath($environmentDirectory);
+
+    try {
+        expect(fn () => app()->register(OidcServiceProvider::class, force: true))
+            ->toThrow(InvalidArgumentException::class, 'The environment variable OIDC_JIT was renamed to OIDC_PROVISION_USERS');
+    } finally {
+        app()->useEnvironmentPath($previousEnvironmentPath);
+        unlink($environmentDirectory.'/.env');
+        rmdir($environmentDirectory);
+    }
+});
+
+it('finds a removed variable by name only, set to any value', function (array $environment, string $environmentFile, ?string $expectedVariable): void {
+    $refusal = fn () => OidcServiceProvider::refuseRemovedEnvironmentVariables($environment, $environmentFile);
+
+    if ($expectedVariable === null) {
+        expect($refusal)->not->toThrow(InvalidArgumentException::class);
+
+        return;
+    }
+
+    expect($refusal)->toThrow(InvalidArgumentException::class, "The environment variable {$expectedVariable} was renamed");
+})->with([
+    'process, null' => [['OIDC_ONLY' => null], '', 'OIDC_ONLY'],
+    'process, empty' => [['OIDC_JIT' => ''], '', 'OIDC_JIT'],
+    'file, plain' => [[], "OIDC_ONLY=true\n", 'OIDC_ONLY'],
+    'file, exported and spaced' => [[], "A=1\n  export OIDC_JIT = (null)\n", 'OIDC_JIT'],
+    'file, no value' => [[], 'OIDC_ONLY=', 'OIDC_ONLY'],
+    'file, commented out' => [[], "# OIDC_ONLY=true\n", null],
+    'longer names' => [['OIDC_ONLY_MODE' => '1', 'MY_OIDC_JIT' => '1'], "OIDC_ONLYX=1\nMY_OIDC_ONLY=1\nAPP_OIDC_JIT=1\n", null],
+    'current names' => [['OIDC_SSO_ONLY' => 'true'], "OIDC_PROVISION_USERS=true\n", null],
 ]);
 
 it('fails oidc:check in a fresh process while a removed environment variable is set', function (array $environment, int $expectedExitCode, string $expectedError): void {

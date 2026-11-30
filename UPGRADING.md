@@ -6,22 +6,31 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ### Recreate the package tables (pre-RC schema freeze)
 
-The schema is final for 1.0; after 1.0.0 the migrations only move forward. The changes are folded into the two `create_` migrations, so a beta install recreates both tables instead of running a new migration:
+The schema is final for 1.0; from the first 1.0 release candidate the migrations only move forward. The changes are folded into the two `create_` migrations, so a beta install, and an install of any `v0.x` tag (they predate the 1.0 line, see [the decision](./docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md)), recreates both tables instead of running a new migration:
 
 | Table | Change |
 | --- | --- |
 | `user_identities` | `format_version` is renamed `schema_version` (the fleet's name for a row-format version). |
-| `user_identities` | `provider_key` is `NOT NULL` with default `'default'`; the unique keys become (`issuer`, `provider_key`, `subject`) and (`user_id`, `issuer`, `provider_key`). |
+| `user_identities` | `provider_key` is `NOT NULL` with default `'default'`; the unique keys are (`issuer`, `subject`) and (`user_id`, `issuer`, `provider_key`). |
 | both | `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`) instead of `utf8mb4_bin`, so a trailing space no longer folds two identifiers into one. |
 | both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
 
-1. Back up `user_identities` (for example `mysqldump --no-create-info <db> user_identities`, or `\copy` on PostgreSQL), renaming `format_version` to `schema_version` and filling `provider_key` with `'default'` where it is `NULL`.
-2. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
-3. Drop both tables, delete their two rows from `migrations`, and run `php artisan migrate`. On a disposable local database, `php artisan migrate:fresh --seed` does all of this.
-4. Restore the identities. Do not restore `oidc_logout_revocations`; instead **end every session** (clear the session store or truncate the `sessions` table): the dropped revocations and the renamed revocation cache keys below no longer remember which sessions the IdP logged out, so such a session could otherwise resume.
-5. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
+1. **Back up both tables, data only** (for example `mysqldump --no-create-info <db> user_identities oidc_logout_revocations`, or `pg_dump --data-only -t user_identities -t oidc_logout_revocations`). Keep `oidc_logout_revocations`: it holds which sessions the IdP logged out and the replay evidence of signed logout tokens.
+2. **Adapt the dump to the new columns:** rename `format_version` to `schema_version` in `user_identities`, write `'default'` where `provider_key` is `NULL`, and write the current UTC time where `created_at` or `updated_at` is `NULL` in either table (both are now `NOT NULL`).
+3. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
+4. Put the app in maintenance mode, drop both tables, delete their two rows from `migrations`, and run `php artisan migrate`. On a disposable local database, `php artisan migrate:fresh --seed` does all of this.
+5. **Restore both tables.** On PostgreSQL the restored ids leave the new `bigserial` sequences at 1, so reset them before any insert:
 
-The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JWKS are fetched again, a login started in the minute before the deploy may need to be retried, and logout revocations are read from the table again (step 4).
+   ```sql
+   SELECT setval(pg_get_serial_sequence('user_identities', 'id'), COALESCE((SELECT MAX(id) FROM user_identities), 0) + 1, false);
+   SELECT setval(pg_get_serial_sequence('oidc_logout_revocations', 'id'), COALESCE((SELECT MAX(id) FROM oidc_logout_revocations), 0) + 1, false);
+   ```
+
+   MySQL and MariaDB move `AUTO_INCREMENT` past the restored ids themselves.
+6. **If you cannot restore `oidc_logout_revocations`,** a session the IdP logged out could resume, and a signed logout token could be replayed until it expires. End every SSO session before reopening traffic: clear the session store (or truncate `sessions`), clear the users' `remember_token` column (`UPDATE users SET remember_token = NULL`), and with the `cookie` session driver rotate `APP_KEY` without keeping the old key in `APP_PREVIOUS_KEYS`. Keep maintenance mode on until every logout token the IdP issued before the upgrade has expired (its `exp`, plus `oidc.id_token.leeway_seconds`): until then such a token could be replayed.
+7. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
+
+The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JWKS are fetched again, logout revocations are read from the restored table (a cache miss never means "not revoked"), and a login started in the ten minutes before the deploy fails at the callback and has to be started again.
 
 ### Personal data export
 

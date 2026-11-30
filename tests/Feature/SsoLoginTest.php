@@ -133,6 +133,8 @@ it('refuses an auto-link that loses the race to a concurrent link of the same us
             'user_id' => $user->id,
             'issuer' => 'https://idp.example.com/realms/test',
             'subject' => 'the-concurrent-subject',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     });
 
@@ -170,6 +172,8 @@ it('signs in the loser of two concurrent first logins of the same sub as the lin
             'user_id' => $user->id,
             'issuer' => 'https://idp.example.com/realms/test',
             'subject' => 'fake-subject-1',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     });
 
@@ -193,6 +197,8 @@ it('still refuses an inactive user who won the race', function (): void {
         'user_id' => $user->id,
         'issuer' => 'https://idp.example.com/realms/test',
         'subject' => 'fake-subject-1',
+        'created_at' => now(),
+        'updated_at' => now(),
     ]));
 
     assertRefused(ssoLogin($this, fakeProvider(['auto_link' => true, 'users.active_column' => 'is_active'])), LoginRefusalReasonEnum::InactiveUser);

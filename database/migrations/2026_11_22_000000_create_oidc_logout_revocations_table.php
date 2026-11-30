@@ -20,7 +20,7 @@ use Qiick\Oidc\Models\UserIdentity;
  *
  * Every date column is DATETIME, never MySQL TIMESTAMP, which ends on
  * 2038-01-19 (pre-RC freeze decision 5); expires_at is a future pruning date.
- * The package writes them in UTC.
+ * The package writes them in UTC; created_at and updated_at are never NULL.
  */
 return new class extends Migration
 {
@@ -40,7 +40,8 @@ return new class extends Migration
             $table->dateTime('received_at');
             $table->dateTime('expires_at');
             $table->json('metadata')->nullable();
-            $table->datetimes();
+            $table->dateTime('created_at');
+            $table->dateTime('updated_at');
 
             $table->index(['issuer', 'sid']);
             $table->index(['issuer', 'sub']);

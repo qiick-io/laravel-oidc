@@ -70,7 +70,9 @@ class OidcLogoutRevocation extends Model
     /**
      * The revocations attributable to one person: the subject's own rows at the
      * issuer, and the subject-less (front-channel) rows whose SID the subject
-     * corroborates. The eraser and the exporter read the same set.
+     * corroborates. The eraser removes this set; the exporter discloses only the
+     * subject's own rows, because the inference can change once a competing
+     * subject's rows are erased.
      *
      * @param  Builder<self>  $query
      * @return Builder<self>

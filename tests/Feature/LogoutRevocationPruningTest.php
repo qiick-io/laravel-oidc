@@ -186,6 +186,8 @@ it('deletes in as many batches as the chunk size needs', function (int $rowCount
         'channel' => 'backchannel',
         'received_at' => $receivedAt,
         'expires_at' => $receivedAt->addHours(2),
+        'created_at' => $receivedAt,
+        'updated_at' => $receivedAt,
     ], range(1, $rowCount));
 
     foreach (array_chunk($rows, 200) as $chunk) {

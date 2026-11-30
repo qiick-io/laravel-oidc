@@ -8,6 +8,7 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
@@ -144,7 +145,7 @@ final readonly class OidcEraser
     /**
      * Match session-only rows only within the issuer and only when a subject
      * revocation corroborates the SID without a competing subject
-     * ({@see OidcLogoutRevocation::scopeAttributableTo()}, shared with the exporter).
+     * ({@see OidcLogoutRevocation::scopeAttributableTo()}).
      *
      * @param  list<string>  $cacheKeys
      * @param  StoreCounts  $counts
@@ -250,8 +251,9 @@ final readonly class OidcEraser
             'last_amr' => null,
             'last_id_token_alg' => null,
             'metadata' => null,
-            'created_at' => null,
-            'updated_at' => null,
+            // Never NULL: the link's own dates give way to the erasure time.
+            'created_at' => Date::now(),
+            'updated_at' => Date::now(),
         ]);
     }
 

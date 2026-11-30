@@ -25,11 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Export\OidcExporter` exports one person's OIDC data (identities and attributable logout revocations) for GDPR access and portability requests, mirroring `OidcEraser` (fleet rule F37, #157).
 - Schedule logout revocation pruning hourly when OIDC is enabled, and support `--dry-run` to preview eligible rows.
-- `oidc.migrations.load` (default `true`) turns off loading the package migrations, for apps that publish them (#156).
+- `oidc.migrations.load` / `OIDC_MIGRATIONS_LOAD` (default `true`) turns off loading the package migrations, for apps that publish them (#156); the variable follows the fleet's `<PACKAGE>_MIGRATIONS_LOAD` name.
 
 ### Changed
 
-- **Schema (pre-RC freeze):** `user_identities.format_version` is now `schema_version`; `provider_key` is never `NULL` (`'default'`) and joins the unique keys (`issuer`, `provider_key`, `subject`) and (`user_id`, `issuer`, `provider_key`); `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`); every date column is `DATETIME` instead of MySQL `TIMESTAMP` (2038).
+- **Schema (pre-RC freeze):** `user_identities.format_version` is now `schema_version`; `provider_key` is never `NULL` (`'default'`) and joins the per-user unique key (`user_id`, `issuer`, `provider_key`) while (`issuer`, `subject`) stays unique; `created_at` / `updated_at` are never `NULL`; `issuer`, `subject`, `provider_key`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`); every date column is `DATETIME` instead of MySQL `TIMESTAMP` (2038).
 - Cache keys carry a format version segment (`oidc:v1:…`).
 - `docs/public-api.md` marks every `Contracts\*Contract` as implemented by the app: adding a method or parameter to one is a major change, and new capabilities come as new interfaces. The previous sentence said adding a method was not breaking.
 - Config keys say what they do and durations carry their unit: `only` → `sso_only`, `jit` → `provision_users`, `roles.organization` → `roles.organisation`, `*_ttl`, `leeway`, `timeout` and `jwks_refetch_cooldown` take `_seconds`, `backchannel_logout.rate_limit` → `rejected_requests_per_minute`. `OIDC_ONLY` and `OIDC_JIT` become `OIDC_SSO_ONLY` and `OIDC_PROVISION_USERS` (#156).

@@ -102,8 +102,24 @@ final class OidcServiceProvider extends ServiceProvider
         'backchannel_logout.rate_limit' => 'backchannel_logout.rejected_requests_per_minute',
     ];
 
+    /**
+     * Environment variables renamed during the betas and removed in 1.0,
+     * previous name => current name.
+     *
+     * @var array<string, string>
+     */
+    private const array REMOVED_ENVIRONMENT_VARIABLES = [
+        'OIDC_ONLY' => 'OIDC_SSO_ONLY',
+        'OIDC_JIT' => 'OIDC_PROVISION_USERS',
+    ];
+
     public function register(): void
     {
+        $environmentFile = method_exists($this->app, 'environmentFilePath') ? $this->app->environmentFilePath() : null;
+        self::refuseRemovedEnvironmentVariables(
+            [...$_SERVER, ...$_ENV, ...getenv()],
+            is_string($environmentFile) && is_readable($environmentFile) ? (string) file_get_contents($environmentFile) : '',
+        );
         $this->mergeConfigDefaults();
 
         $this->app->bind(ProviderConfigurationRepositoryContract::class, ConfigProviderConfigurationRepository::class);
@@ -314,6 +330,33 @@ final class OidcServiceProvider extends ServiceProvider
         if (is_array($configured)) {
             self::refuseRemovedKeys($configured);
             $config->set('oidc', $this->withDefaults($this->configurationDefaults(), $configured));
+        }
+    }
+
+    /**
+     * Ignoring a removed variable would fail open: `OIDC_ONLY=true` would
+     * silently leave SSO-only mode off. So the boot stops while one is
+     * present with any value (`null` and empty included), in the process
+     * environment or in the app's environment file. The file is read too
+     * because a cached config skips it, and a variable added to it after
+     * `config:cache` would otherwise go unnoticed. Only presence is checked;
+     * no value is read.
+     *
+     * @internal Public for the tests.
+     *
+     * @param  array<array-key, mixed>  $environment  the process environment
+     * @param  string  $environmentFileContents  the app's `.env`, or '' without one
+     *
+     * @throws InvalidArgumentException naming the variable to use instead
+     */
+    public static function refuseRemovedEnvironmentVariables(array $environment, string $environmentFileContents): void
+    {
+        foreach (self::REMOVED_ENVIRONMENT_VARIABLES as $removedVariable => $currentVariable) {
+            $isInEnvironmentFile = preg_match('/^[ \t]*(?:export[ \t]+)?'.$removedVariable.'[ \t]*=/m', $environmentFileContents) === 1;
+
+            if (array_key_exists($removedVariable, $environment) || $isInEnvironmentFile) {
+                throw new InvalidArgumentException("The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).");
+            }
         }
     }
 
