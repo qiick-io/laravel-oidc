@@ -81,7 +81,7 @@ The environment variables below configure common settings. The [public API inven
 
 ### Timestamps are UTC
 
-The package's tables store times without a time zone: `timestamp` columns for past events (`user_identities.last_login_at`, `last_auth_time_at`, `oidc_logout_revocations.received_at` and every `created_at` / `updated_at`) and a `dateTime` column for the future pruning date (`oidc_logout_revocations.expires_at`). Laravel writes and reads them in `app.timezone`, so the package expects `app.timezone` to be `UTC`, as in Externa and Excubia App. With another time zone the stored values are local times, and comparisons with the IdP's epoch claims (`auth_time`, `exp`) and between app servers become ambiguous. `oidc:configure` warns when `app.timezone` is not `UTC`.
+The package's tables store times without a time zone, in `dateTime` columns (never MySQL `TIMESTAMP`, which ends on 2038-01-19): past events (`user_identities.last_login_at`, `last_auth_time_at`, `oidc_logout_revocations.received_at` and every `created_at` / `updated_at`) and the future pruning date (`oidc_logout_revocations.expires_at`). Laravel writes and reads them in `app.timezone`, so the package expects `app.timezone` to be `UTC`, as in Externa and Excubia App. With another time zone the stored values are local times, and comparisons with the IdP's epoch claims (`auth_time`, `exp`) and between app servers become ambiguous. `oidc:configure` warns when `app.timezone` is not `UTC`.
 
 ## Protocol profile
 
@@ -270,6 +270,21 @@ Both modes remove the personal fields and cache entries of revocations identifie
 The report uses the fleet's `security_log` reason for retained logout evidence. The configured logout retention ceiling applies to those entries.
 
 Each real run dispatches `SubjectErasedEvent` after commit with an aggregate `ErasureReport`. Repeating a completed run yields `changed() === 0`.
+
+### Exporting a user's OIDC data
+
+For an access (GDPR Art. 15) or portability (Art. 20) request, the product's export orchestrator calls the exporter with the same subject keys as the eraser. It reads the rows the eraser would erase and writes nothing:
+
+```php
+use Qiick\Oidc\Export\OidcExporter;
+
+$packageData = app(OidcExporter::class)->export(
+    userId: (string) $user->getKey(),
+    userPublicId: $user->public_id,
+);
+```
+
+The result has one entry per table, `user_identities` (basis `provided`) and `oidc_logout_revocations` (basis `observed`), each with a `rows` list of JSON-encodable values; `docs/public-api.md` lists the fields. Internal ids and the logout token digest are left out. Passing an organisation ID throws `OrganisationScopeUnsupportedException`.
 
 ### Settings from the database
 

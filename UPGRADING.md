@@ -4,6 +4,31 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
+### Recreate the package tables (pre-RC schema freeze)
+
+The schema is final for 1.0; after 1.0.0 the migrations only move forward. The changes are folded into the two `create_` migrations, so a beta install recreates both tables instead of running a new migration:
+
+| Table | Change |
+| --- | --- |
+| `user_identities` | `format_version` is renamed `schema_version` (the fleet's name for a row-format version). |
+| `user_identities` | `provider_key` is `NOT NULL` with default `'default'`; the unique keys become (`issuer`, `provider_key`, `subject`) and (`user_id`, `issuer`, `provider_key`). |
+| both | `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`) instead of `utf8mb4_bin`, so a trailing space no longer folds two identifiers into one. |
+| both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
+
+1. Back up `user_identities` (for example `mysqldump --no-create-info <db> user_identities`, or `\copy` on PostgreSQL), renaming `format_version` to `schema_version` and filling `provider_key` with `'default'` where it is `NULL`.
+2. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
+3. Drop both tables, delete their two rows from `migrations`, and run `php artisan migrate`. On a disposable local database, `php artisan migrate:fresh --seed` does all of this.
+4. Restore the identities. Do not restore `oidc_logout_revocations`; instead **end every session** (clear the session store or truncate the `sessions` table): the dropped revocations and the renamed revocation cache keys below no longer remember which sessions the IdP logged out, so such a session could otherwise resume.
+5. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
+
+The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JWKS are fetched again, a login started in the minute before the deploy may need to be retried, and logout revocations are read from the table again (step 4).
+
+### Personal data export
+
+`Qiick\Oidc\Export\OidcExporter` answers GDPR access and portability requests (fleet rule F37). Call it from the product's export orchestrator with the eraser's subject keys; see the README.
+
+### Logout pruning, cookies and SSO-only mode
+
 When `oidc.enabled` is true, OIDC now schedules hourly logout revocation pruning. Remove any existing app schedule for `oidc:prune-logout-revocations`, or set `oidc.backchannel_logout.schedule` to `false` to keep managing it in the app. Apps that enable OIDC only through a custom provider repository while keeping `oidc.enabled` false should keep their app schedule. Use a shared scheduler cache on multi-server deployments. The command's new `--dry-run` option reports the number of eligible rows before you prune.
 
 Over https the logout state cookie is renamed to `__Host-oidc_logout_state`. Nothing to change; a logout started in the ten minutes before the deploy returns without a matching state, which logs a warning and still redirects.
@@ -16,16 +41,18 @@ SSO-only mode (`oidc.sso_only`, formerly `oidc.only`) is now enforced on every s
 
 `oidc.break_glass.roles` are now also never granted or revoked by IdP role mapping. Remove them from `oidc.roles.map` if they were mapped. Assignments the IdP granted earlier stay in place: if a break-glass role was mapped before, audit who holds it and remove the unintended local exceptions.
 
-### Renamed config keys and environment variables
+### Renamed config keys and environment variables (beta → 1.0)
 
-Config keys now say what they do, and durations carry their unit. A published
-`config/oidc.php` that still uses an old key keeps working until 2.0: the
-value moves to the current key at boot, unless the current key is set too.
-Rename the keys in the published file when convenient, and use the current
-names in any code that sets them at runtime (`config([...])`, a settings UI,
-`FakeIdentityProvider::fake(configOverrides: ...)` accepts both).
+Config keys now say what they do, and durations carry their unit. The beta
+names are **removed** in 1.0, not kept as aliases. A published
+`config/oidc.php` that still sets a removed key stops the boot with
+`oidc.<old> was renamed to oidc.<new>`, so an old `only => true` can never
+silently leave SSO-only mode off. Rename the keys in the published file, and
+in any code that sets them at runtime (`config([...])`, a settings UI,
+`FakeIdentityProvider::fake(configOverrides: ...)`, which refuses the old names
+too).
 
-| Previous key (under `oidc.`) | Current key |
+| Removed key (under `oidc.`) | Current key |
 | --- | --- |
 | `jit` | `provision_users` |
 | `only` | `sso_only` |
@@ -39,8 +66,16 @@ names in any code that sets them at runtime (`config([...])`, a settings UI,
 | `backchannel_logout.revocation_ttl` | `backchannel_logout.revocation_ttl_seconds` |
 | `backchannel_logout.rate_limit` | `backchannel_logout.rejected_requests_per_minute` |
 
-`OIDC_JIT` is now `OIDC_PROVISION_USERS` and `OIDC_ONLY` is now
-`OIDC_SSO_ONLY`; the old variables are still read when the new ones are unset.
+| Removed environment variable | Current variable |
+| --- | --- |
+| `OIDC_JIT` | `OIDC_PROVISION_USERS` |
+| `OIDC_ONLY` | `OIDC_SSO_ONLY` |
+
+**Rename the environment variables before deploying.** The old ones are no
+longer read and nothing can detect them: an `.env` that still says
+`OIDC_ONLY=true` turns SSO-only mode **off**, and `OIDC_JIT=true` turns
+just-in-time provisioning off. Search every environment (`.env`, the
+orchestrator's secrets, CI) for `OIDC_JIT` and `OIDC_ONLY`.
 
 `RoleMappingService` takes `organisation:` instead of `organization:` as a
 named argument. The commands moved to `Qiick\Oidc\Console\Commands`; their

@@ -15,7 +15,7 @@ use Qiick\Oidc\Tests\Support\UserWithRoles;
  * finds the app's user model.
  */
 
-it('never mass-assigns the id and starts at format_version 1', function (): void {
+it('never mass-assigns the id and starts at schema_version 1', function (): void {
     $identity = UserIdentity::query()->create([
         'id' => 999,
         'user_id' => localUser()->id,
@@ -24,11 +24,13 @@ it('never mass-assigns the id and starts at format_version 1', function (): void
     ]);
 
     expect($identity->id)->not->toBe(999)
-        ->and($identity->format_version)->toBe(1)
-        ->and((new UserIdentity)->format_version)->toBe(1);
+        ->and($identity->schema_version)->toBe(1)
+        ->and($identity->provider_key)->toBe(UserIdentity::DEFAULT_PROVIDER_KEY)
+        ->and((new UserIdentity)->schema_version)->toBe(1)
+        ->and((new UserIdentity)->provider_key)->toBe('default');
 });
 
-it('casts the login metadata and the format version', function (): void {
+it('casts the login metadata and the schema version', function (): void {
     $identity = UserIdentity::query()->create([
         'user_id' => localUser()->id,
         'issuer' => 'https://idp.example.com/realms/test',
@@ -37,7 +39,7 @@ it('casts the login metadata and the format version', function (): void {
         'last_auth_time_at' => '2026-11-24 11:59:00',
         'last_amr' => ['pwd', 'mfa'],
         'email_verified_at_link' => 1,
-        'format_version' => '2',
+        'schema_version' => '2',
         'metadata' => ['source' => 'test'],
     ])->fresh();
 
@@ -47,10 +49,10 @@ it('casts the login metadata and the format version', function (): void {
         ->and($identity?->updated_at)->toBeInstanceOf(CarbonImmutable::class)
         ->and($identity?->last_amr)->toBe(['pwd', 'mfa'])
         ->and($identity?->email_verified_at_link)->toBeTrue()
-        ->and($identity?->format_version)->toBe(2)
+        ->and($identity?->schema_version)->toBe(2)
         ->and($identity?->metadata)->toBe(['source' => 'test'])
         // Drivers that return every column as a string still give an int.
-        ->and((new UserIdentity)->setRawAttributes(['format_version' => '3'])->format_version)->toBe(3);
+        ->and((new UserIdentity)->setRawAttributes(['schema_version' => '3'])->schema_version)->toBe(3);
 });
 
 it('uses oidc.users.model over the auth provider model', function (): void {
@@ -92,8 +94,8 @@ it('keeps the guarding and attributes an app subclass declares', function (): vo
     expect($unguardedIdentity->getGuarded())->toBe([])
         ->and($fillableIdentity->getGuarded())->toBe(['*'])
         ->and($fillableIdentity->fill(['subject' => 'user-1', 'issuer' => 'https://idp.example.com'])->getAttributes())
-        ->toBe(['format_version' => 1, 'subject' => 'user-1'])
+        ->toBe(['schema_version' => 1, 'provider_key' => 'default', 'subject' => 'user-1'])
         ->and($identityWithMetadata->metadata)->toBe(['source' => 'app'])
-        ->and($identityWithMetadata->format_version)->toBe(1)
+        ->and($identityWithMetadata->schema_version)->toBe(1)
         ->and((new OidcLogoutRevocation)->getGuarded())->toBe(['id']);
 });

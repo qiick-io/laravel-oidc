@@ -53,6 +53,41 @@ class OidcLogoutRevocation extends Model
     }
 
     /**
+     * The subject's revocations at an issuer whose session ID no other subject
+     * claims: they corroborate that the SID belongs to this person. A SID that
+     * two subjects claim cannot be attributed to either.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeCorroboratingSessionsOf(Builder $query, string $issuer, string $subject): Builder
+    {
+        return $query->where('issuer', $issuer)
+            ->where('sub', $subject)
+            ->whereNotIn('sid', self::query()->where('issuer', $issuer)->where('sub', '<>', $subject)->whereNotNull('sid')->select('sid'));
+    }
+
+    /**
+     * The revocations attributable to one person: the subject's own rows at the
+     * issuer, and the subject-less (front-channel) rows whose SID the subject
+     * corroborates. The eraser and the exporter read the same set.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeAttributableTo(Builder $query, string $issuer, string $subject): Builder
+    {
+        return $query->where('issuer', $issuer)->where(function (Builder $query) use ($issuer, $subject): void {
+            $query->where('sub', $subject)->orWhere(function (Builder $query) use ($issuer, $subject): void {
+                $query->whereNull('sub')->whereIn(
+                    'sid',
+                    self::query()->corroboratingSessionsOf($issuer, $subject)->whereNotNull('sid')->select('sid'),
+                );
+            });
+        });
+    }
+
+    /**
      * Rows past their write-time expires_at (and older than the max of the
      * configured lifetimes) can no longer revoke a live session or be replayed.
      *

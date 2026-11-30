@@ -174,7 +174,7 @@ final readonly class DiscoveryService
             $this->serverOrigin ?? '',
         ]);
 
-        return 'oidc:discovery:'.hash('sha256', $payload);
+        return 'oidc:v1:discovery:'.hash('sha256', $payload);
     }
 
     /**

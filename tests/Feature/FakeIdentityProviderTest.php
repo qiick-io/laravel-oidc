@@ -308,18 +308,25 @@ it('signs with 2048-bit RSA keys under kids of the form fake-key-<8 hex>, each p
         ->and(strlen(JWT::urlsafeB64Decode($publishedKeys[2]['n'])))->toBe(256);
 });
 
-it('accepts the deprecated config names in its overrides, flat and nested', function (): void {
+it('applies its config overrides, flat and nested', function (): void {
     FakeIdentityProvider::fake(configOverrides: [
-        'only' => true,
-        'roles' => ['enabled' => true, 'organization' => 'acme'],
-        'http.connect_timeout' => 3,
+        'sso_only' => true,
+        'roles' => ['enabled' => true, 'organisation' => 'acme'],
+        'http.connect_timeout_seconds' => 3,
         'break_glass.roles' => ['owner'],
     ]);
 
     expect(config('oidc.sso_only'))->toBeTrue()
         ->and(config('oidc.roles'))->toBe(['enabled' => true, 'organisation' => 'acme'])
         ->and(config('oidc.http.connect_timeout_seconds'))->toBe(3)
-        ->and(config('oidc.http'))->not->toHaveKey('connect_timeout')
         ->and(config('oidc.break_glass.roles'))->toBe(['owner'])
         ->and(config('oidc.break_glass.query_parameter'))->toBe('local');
 });
+
+it('refuses an override that uses a config name removed in 1.0, flat or nested', function (array $configOverrides, string $message): void {
+    expect(fn () => FakeIdentityProvider::fake(configOverrides: $configOverrides))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'flat' => [['only' => true], 'oidc.only was renamed to oidc.sso_only'],
+    'dotted' => [['id_token.leeway' => 0], 'oidc.id_token.leeway was renamed to oidc.id_token.leeway_seconds'],
+    'nested' => [['roles' => ['organization' => 'acme']], 'oidc.roles.organization was renamed to oidc.roles.organisation'],
+]);

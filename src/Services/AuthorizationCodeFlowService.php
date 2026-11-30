@@ -415,7 +415,7 @@ final readonly class AuthorizationCodeFlowService
         }
 
         try {
-            $isFirstUse = $this->cache->add('oidc:state:'.hash('sha256', $issuer."\n".$state), true, self::PENDING_LOGIN_SECONDS);
+            $isFirstUse = $this->cache->add('oidc:v1:state:'.hash('sha256', $issuer."\n".$state), true, self::PENDING_LOGIN_SECONDS);
         } catch (Throwable) {
             throw new InvalidCallbackException('The login state could not be recorded as used. Try again.');
         }

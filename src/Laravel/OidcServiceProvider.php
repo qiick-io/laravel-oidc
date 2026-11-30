@@ -61,7 +61,6 @@ use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
 use Qiick\Oidc\Services\UserinfoService;
 use Qiick\Oidc\Services\UserLinkingService;
-use Qiick\Oidc\Testing\FakeIdentityProvider;
 use Qiick\Outbound\Ssrf\DnsHostResolver;
 
 /**
@@ -81,13 +80,15 @@ use Qiick\Outbound\Ssrf\DnsHostResolver;
 final class OidcServiceProvider extends ServiceProvider
 {
     /**
-     * Config keys renamed before 1.0, deprecated name => current name, both
-     * under `oidc.`. A published config may still use the deprecated names
-     * until 2.0; UPGRADING.md lists them.
+     * Config keys renamed during the betas and removed in 1.0, previous name =>
+     * current name, both under `oidc.`. They are no longer read: a published
+     * config that still sets one stops the boot, because ignoring it could
+     * silently turn a security setting off (`only => true` would leave
+     * SSO-only mode off). UPGRADING.md lists them.
      *
      * @var array<string, string>
      */
-    public const array DEPRECATED_CONFIG_KEYS = [
+    private const array REMOVED_CONFIG_KEYS = [
         'jit' => 'provision_users',
         'only' => 'sso_only',
         'roles.organization' => 'roles.organisation',
@@ -311,32 +312,28 @@ final class OidcServiceProvider extends ServiceProvider
         $configured = $config->get('oidc', []);
 
         if (is_array($configured)) {
-            $config->set('oidc', $this->withDefaults($this->configurationDefaults(), self::withCurrentKeyNames($configured)));
+            self::refuseRemovedKeys($configured);
+            $config->set('oidc', $this->withDefaults($this->configurationDefaults(), $configured));
         }
     }
 
     /**
-     * A config published before a key was renamed keeps its value: it moves to
-     * the current key unless that key is set too. Without this, a published
-     * `only => true` would silently turn SSO-only mode off.
+     * Public for {@see FakeIdentityProvider::fake()}, whose overrides refuse
+     * the removed names too.
      *
-     * Public for {@see FakeIdentityProvider::fake()}, whose overrides take
-     * both names too.
+     * @internal
      *
-     * @param  array<array-key, mixed>  $configured
-     * @return array<array-key, mixed>
+     * @param  array<array-key, mixed>  $configured  the `oidc` section
+     *
+     * @throws InvalidArgumentException when a config still sets a key removed in 1.0
      */
-    public static function withCurrentKeyNames(array $configured): array
+    public static function refuseRemovedKeys(array $configured): void
     {
-        foreach (self::DEPRECATED_CONFIG_KEYS as $deprecatedKey => $currentKey) {
-            if (Arr::has($configured, $deprecatedKey) && ! Arr::has($configured, $currentKey)) {
-                Arr::set($configured, $currentKey, Arr::get($configured, $deprecatedKey));
+        foreach (self::REMOVED_CONFIG_KEYS as $removedKey => $currentKey) {
+            if (Arr::has($configured, $removedKey)) {
+                throw new InvalidArgumentException("oidc.{$removedKey} was renamed to oidc.{$currentKey}; rename it in config/oidc.php (see UPGRADING.md).");
             }
-
-            Arr::forget($configured, $deprecatedKey);
         }
-
-        return $configured;
     }
 
     /** @return array<string, mixed> */

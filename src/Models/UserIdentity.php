@@ -6,9 +6,11 @@ namespace Qiick\Oidc\Models;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Connection;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\MySqlConnection;
 use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
 
 /**
@@ -23,7 +25,7 @@ use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
  * @property string $issuer
  * @property string $subject
  * @property string|null $subject_type
- * @property string|null $provider_key
+ * @property string $provider_key
  * @property string|null $link_method
  * @property string|null $email_at_link
  * @property bool|null $email_verified_at_link
@@ -34,7 +36,7 @@ use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
  * @property string|null $last_acr
  * @property list<string>|null $last_amr
  * @property string|null $last_id_token_alg
- * @property int $format_version
+ * @property int $schema_version
  * @property array<string, mixed>|null $metadata
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
@@ -45,17 +47,23 @@ class UserIdentity extends Model
     use GuardsIdByDefaultTrait;
     use HasUuids;
 
+    /**
+     * The provider key of the one configured OpenID Provider. The multi-provider
+     * registry (#137) will name further client registrations at an issuer.
+     */
+    public const string DEFAULT_PROVIDER_KEY = 'default';
+
     protected $table = 'user_identities';
 
     /**
-     * A new row starts at format_version 1; attributes an app subclass
-     * declares are kept.
+     * A new row starts at schema_version 1 with the default provider key;
+     * attributes an app subclass declares are kept.
      *
      * @param  array<string, mixed>  $attributes
      */
     public function __construct(array $attributes = [])
     {
-        $this->attributes += ['format_version' => 1];
+        $this->attributes += ['schema_version' => 1, 'provider_key' => self::DEFAULT_PROVIDER_KEY];
 
         parent::__construct($attributes);
     }
@@ -80,7 +88,7 @@ class UserIdentity extends Model
             'last_login_at' => 'immutable_datetime',
             'last_auth_time_at' => 'immutable_datetime',
             'last_amr' => 'array',
-            'format_version' => 'integer',
+            'schema_version' => 'integer',
             'metadata' => 'array',
             'created_at' => 'immutable_datetime',
             'updated_at' => 'immutable_datetime',
@@ -93,6 +101,23 @@ class UserIdentity extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(self::userModel(), 'user_id');
+    }
+
+    /**
+     * The collation of the case-exact identifier columns (issuer, subject,
+     * sid, jti) on this connection: NO PAD binary on the MySQL family, so
+     * neither case nor trailing spaces fold two identifiers into one. MySQL
+     * calls it utf8mb4_0900_bin and MariaDB utf8mb4_nopad_bin; MariaDB is
+     * detected from the server, also behind the `mysql` driver. PostgreSQL and
+     * SQLite compare text byte for byte already (null: their default).
+     */
+    public static function caseExactCollation(Connection $connection): ?string
+    {
+        if (! $connection instanceof MySqlConnection) {
+            return null;
+        }
+
+        return $connection->isMaria() ? 'utf8mb4_nopad_bin' : 'utf8mb4_0900_bin';
     }
 
     /**

@@ -39,9 +39,9 @@ return [
 
     /*
      * Just-in-time provisioning: create a local user on the first SSO login.
-     * Off by default. `OIDC_JIT` is the deprecated name of the variable.
+     * Off by default.
      */
-    'provision_users' => (bool) env('OIDC_PROVISION_USERS', env('OIDC_JIT', false)),
+    'provision_users' => (bool) env('OIDC_PROVISION_USERS', false),
 
     /*
      * Link an SSO identity to an existing local user with the same verified
@@ -53,9 +53,9 @@ return [
     /*
      * SSO-only mode: hide the password form. A local break-glass admin can
      * always sign in with password and 2FA, so a broken IdP never locks out
-     * the owner. `OIDC_ONLY` is the deprecated name of the variable.
+     * the owner.
      */
-    'sso_only' => (bool) env('OIDC_SSO_ONLY', env('OIDC_ONLY', false)),
+    'sso_only' => (bool) env('OIDC_SSO_ONLY', false),
 
     /*
      * Where the IdP sends the browser back. Null means `{APP_URL}/auth/oidc/callback`,

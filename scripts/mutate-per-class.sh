@@ -97,6 +97,7 @@ classes=(
   'Qiick\Oidc\Enums\LoginRefusalReasonEnum'
   'Qiick\Oidc\Erasure\ErasureReport'
   'Qiick\Oidc\Erasure\OidcEraser'
+  'Qiick\Oidc\Export\OidcExporter'
   'Qiick\Oidc\Console\Commands\CheckOidcCommand'
 )
 
