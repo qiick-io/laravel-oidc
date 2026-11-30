@@ -10,7 +10,7 @@ use LogicException;
 use Qiick\Oidc\Data\OidcOutboundStackData;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
-use Qiick\Outbound\Contracts\HostResolver;
+use Qiick\Outbound\Contracts\HostResolverContract;
 use Qiick\Outbound\Http\OutboundHttpLimits;
 use Qiick\Outbound\Http\OutboundHttpStackData;
 use Qiick\Outbound\Laravel\OutboundServiceProvider;
@@ -29,7 +29,7 @@ use Qiick\Outbound\Ssrf\UrlGuardOptions;
 final readonly class OidcOutboundStackFactory
 {
     /**
-     * Private HostResolver for IdP SSRF. Never the shared outbound binding.
+     * Private HostResolverContract for IdP SSRF. Never the shared outbound binding.
      */
     public const string HostResolverBinding = 'oidc.ssrf.host_resolver';
 
@@ -44,8 +44,8 @@ final readonly class OidcOutboundStackFactory
      */
     public function make(): OidcOutboundStackData
     {
-        if (! $this->hostResolver instanceof HostResolver) {
-            throw new LogicException('OIDC host resolver binding must resolve to a HostResolver.');
+        if (! $this->hostResolver instanceof HostResolverContract) {
+            throw new LogicException('OIDC host resolver binding must resolve to a HostResolverContract.');
         }
 
         $isPrivateHostAllowed = $this->config->boolean('oidc.http.allow_private_hosts');

@@ -9,7 +9,7 @@ use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Outbound\Ssrf\RemoteUrlGuard;
-use Qiick\Outbound\Ssrf\UnsafeUrl;
+use Qiick\Outbound\Ssrf\UnsafeUrlException;
 use Qiick\Outbound\Ssrf\UrlGuardOptions;
 
 /**
@@ -141,7 +141,7 @@ final readonly class DiscoveryService
     {
         try {
             $this->remoteUrlGuard->assertBrowserUrlIsSafe($url, $this->urlGuardOptions);
-        } catch (UnsafeUrl $exception) {
+        } catch (UnsafeUrlException $exception) {
             throw new IdentityProviderRequestException(
                 IdentityProviderHttpService::messageForUnsafeUrl(
                     $exception,

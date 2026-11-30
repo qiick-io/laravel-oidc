@@ -8,10 +8,10 @@ use Illuminate\Support\Facades\Config;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Oidc\Factories\OidcOutboundStackFactory;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
-use Qiick\Outbound\Contracts\HostResolver;
+use Qiick\Outbound\Contracts\HostResolverContract;
 use Qiick\Outbound\Http\OutboundHttpStackData;
 use Qiick\Outbound\Ssrf\RemoteUrlGuard;
-use Qiick\Outbound\Ssrf\UnsafeUrl;
+use Qiick\Outbound\Ssrf\UnsafeUrlException;
 use Qiick\Outbound\Ssrf\UrlGuardOptions;
 use RuntimeException;
 
@@ -22,14 +22,14 @@ use RuntimeException;
 final class OidcSsrfTestGuard
 {
     /**
-     * Rebind OIDC's private HostResolver and flip oidc.http.allow_private_hosts.
+     * Rebind OIDC's private HostResolverContract and flip oidc.http.allow_private_hosts.
      * Does not touch the shared outbound container names.
      *
      * @param  list<string>  $resolvedAddresses
      */
     public static function bindInContainer(bool $isPrivateHostAllowed = false, array $resolvedAddresses = ['93.184.215.14']): void
     {
-        $resolver = new class($resolvedAddresses) implements HostResolver
+        $resolver = new class($resolvedAddresses) implements HostResolverContract
         {
             /**
              * @param  list<string>  $addresses
@@ -56,17 +56,17 @@ final class OidcSsrfTestGuard
     public function __construct(
         bool $isPrivateHostAllowed = false,
         ?array $resolvedAddresses = ['93.184.215.14'],
-        ?HostResolver $hostResolver = null,
+        ?HostResolverContract $hostResolver = null,
     ) {
         $resolver = $hostResolver ?? ($resolvedAddresses === null
-            ? new class implements HostResolver
+            ? new class implements HostResolverContract
             {
                 public function resolve(string $host): array
                 {
                     throw new RuntimeException("Guard resolved a literal as a name: {$host}");
                 }
             }
-            : new class($resolvedAddresses) implements HostResolver
+            : new class($resolvedAddresses) implements HostResolverContract
             {
                 /**
                  * @param  list<string>  $addresses
@@ -95,7 +95,7 @@ final class OidcSsrfTestGuard
     {
         try {
             $destination = $this->guard->authorize($url, $this->options);
-        } catch (UnsafeUrl $exception) {
+        } catch (UnsafeUrlException $exception) {
             throw new IdentityProviderRequestException(
                 IdentityProviderHttpService::messageForUnsafeUrl($exception, (string) parse_url($url, PHP_URL_HOST)),
                 previous: $exception,
@@ -112,7 +112,7 @@ final class OidcSsrfTestGuard
     {
         try {
             $this->guard->assertBrowserUrlIsSafe($url, $this->options);
-        } catch (UnsafeUrl $exception) {
+        } catch (UnsafeUrlException $exception) {
             throw new IdentityProviderRequestException(
                 IdentityProviderHttpService::messageForUnsafeUrl($exception, (string) parse_url($url, PHP_URL_HOST)),
                 previous: $exception,
