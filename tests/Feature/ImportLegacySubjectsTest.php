@@ -142,6 +142,8 @@ it('counts a link made by a concurrent login while importing', function (string 
             'user_id' => $user->id,
             'issuer' => 'https://idp.example.com/realms/externa',
             'subject' => $concurrentSubject,
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     });
 

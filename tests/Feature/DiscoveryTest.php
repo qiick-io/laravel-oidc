@@ -155,15 +155,15 @@ it('builds discovery cache keys with a stable prefix and distinct hashes', funct
     $cacheKeyMethod = new ReflectionMethod(DiscoveryService::class, 'cacheKey');
 
     $alphaKey = $cacheKeyMethod->invoke($discovery, $configuration);
-    expect($alphaKey)->toStartWith('oidc:discovery:')
-        ->and(strlen($alphaKey))->toBe(strlen('oidc:discovery:') + 64);
+    expect($alphaKey)->toStartWith('oidc:v1:discovery:')
+        ->and(strlen($alphaKey))->toBe(strlen('oidc:v1:discovery:') + 64);
 
     Config::set('oidc.issuer', 'https://idp.example.com/realms/ab');
     $alphabetKey = $cacheKeyMethod->invoke(
         app(DiscoveryService::class),
         app(ProviderConfigurationRepositoryContract::class)->configuration(),
     );
-    expect($alphabetKey)->toStartWith('oidc:discovery:')
+    expect($alphabetKey)->toStartWith('oidc:v1:discovery:')
         ->and($alphabetKey)->not->toBe($alphaKey);
 });
 
@@ -190,8 +190,8 @@ it('separates issuer and discovery_base with NUL so the same characters split di
     );
 
     expect($splitAfterAb)->not->toBe($splitAfterA)
-        ->and($splitAfterAb)->toStartWith('oidc:discovery:')
-        ->and($splitAfterA)->toStartWith('oidc:discovery:');
+        ->and($splitAfterAb)->toStartWith('oidc:v1:discovery:')
+        ->and($splitAfterA)->toStartWith('oidc:v1:discovery:');
 });
 
 it('strips a trailing slash from the discovery base and server origin', function (): void {

@@ -108,11 +108,10 @@ final class FakeIdentityProvider
         Config::set('oidc.client_secret', $clientSecret);
 
         foreach ($configOverrides as $key => $value) {
-            // A deprecated name, at the top or nested in a section, sets the current key.
             $override = [];
             Arr::set($override, $key, $value);
-            $currentKey = OidcServiceProvider::DEPRECATED_CONFIG_KEYS[$key] ?? $key;
-            Config::set("oidc.{$currentKey}", Arr::get(OidcServiceProvider::withCurrentKeyNames($override), $currentKey));
+            OidcServiceProvider::refuseRemovedKeys($override);
+            Config::set("oidc.{$key}", $value);
         }
 
         $host = (string) parse_url($issuer, PHP_URL_HOST);

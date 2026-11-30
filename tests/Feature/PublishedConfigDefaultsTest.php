@@ -21,7 +21,7 @@ beforeEach(function (): void {
         'issuer' => 'https://idp.example.com/realms/test',
         'client_id' => 'laravel-app',
         'scopes' => ['openid'],
-        'http' => ['timeout' => 5],
+        'http' => ['timeout_seconds' => 5],
         'mfa' => ['required' => true],
         'id_token' => ['algorithms' => ['RS384']],
         'roles' => ['map' => ['owner' => 'admin']],
@@ -71,7 +71,7 @@ it('fills an empty published section while keeping explicitly empty lists and nu
 
 it('fills missing nested keys from an older configuration cache', function (): void {
     app()->instance('config_loaded_from_cache', true);
-    Config::set('oidc.http', ['timeout' => 7]);
+    Config::set('oidc.http', ['timeout_seconds' => 7]);
     app()->register(OidcServiceProvider::class, force: true);
 
     expect(config('oidc.http.timeout_seconds'))->toBe(7)
@@ -157,39 +157,108 @@ it('reports the full key when a present config value is invalid at boot', functi
     'invalid role map key' => ['oidc.roles.map', ['maintainer']],
 ]);
 
-it('reads a published config that still uses the deprecated key names', function (): void {
-    Config::set('oidc', [
-        'enabled' => true,
-        'issuer' => 'https://idp.example.com/realms/test',
-        'client_id' => 'laravel-app',
-        'jit' => true,
-        'only' => true,
-        'roles' => ['organization' => 'acme'],
-        'id_token' => ['leeway' => 30],
-        'cache' => ['discovery_ttl' => 120, 'jwks_ttl' => 60, 'jwks_refetch_cooldown' => 5],
-        'http' => ['connect_timeout' => 3],
-        'backchannel_logout' => ['revocation_ttl' => 900, 'rate_limit' => null],
-    ]);
-    app()->register(OidcServiceProvider::class, force: true);
+it('stops the boot when a published config still sets a key removed in 1.0', function (string $removedKey, string $currentKey): void {
+    Config::set("oidc.{$removedKey}", 1);
 
-    expect(config('oidc.provision_users'))->toBeTrue()
-        ->and(config('oidc.sso_only'))->toBeTrue()
-        ->and(config('oidc.roles.organisation'))->toBe('acme')
-        ->and(config('oidc.id_token.leeway_seconds'))->toBe(30)
-        ->and(config('oidc.cache.discovery_ttl_seconds'))->toBe(120)
-        ->and(config('oidc.cache.jwks_ttl_seconds'))->toBe(60)
-        ->and(config('oidc.cache.jwks_refetch_cooldown_seconds'))->toBe(5)
-        ->and(config('oidc.http.connect_timeout_seconds'))->toBe(3)
-        ->and(config('oidc.backchannel_logout.revocation_ttl_seconds'))->toBe(900)
-        ->and(config('oidc.backchannel_logout.rejected_requests_per_minute'))->toBeNull()
-        ->and(config('oidc'))->not->toHaveKeys(['jit', 'only'])
-        ->and(config('oidc.roles'))->not->toHaveKey('organization');
+    expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(
+        InvalidArgumentException::class,
+        "oidc.{$removedKey} was renamed to oidc.{$currentKey}; rename it in config/oidc.php (see UPGRADING.md).",
+    );
+})->with([
+    ['jit', 'provision_users'],
+    ['only', 'sso_only'],
+    ['roles.organization', 'roles.organisation'],
+    ['id_token.leeway', 'id_token.leeway_seconds'],
+    ['cache.discovery_ttl', 'cache.discovery_ttl_seconds'],
+    ['cache.jwks_ttl', 'cache.jwks_ttl_seconds'],
+    ['cache.jwks_refetch_cooldown', 'cache.jwks_refetch_cooldown_seconds'],
+    ['http.timeout', 'http.timeout_seconds'],
+    ['http.connect_timeout', 'http.connect_timeout_seconds'],
+    ['backchannel_logout.revocation_ttl', 'backchannel_logout.revocation_ttl_seconds'],
+    ['backchannel_logout.rate_limit', 'backchannel_logout.rejected_requests_per_minute'],
+]);
+
+it('refuses a removed key set to null as well', function (): void {
+    Config::set('oidc.only', null);
+
+    expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(InvalidArgumentException::class, 'oidc.only was renamed to oidc.sso_only');
 });
 
-it('prefers the current key when a published config has both names', function (): void {
-    Config::set('oidc.only', true);
-    Config::set('oidc.sso_only', false);
-    app()->register(OidcServiceProvider::class, force: true);
+it('stops the boot when a removed environment variable is still set', function (string $removedVariable, string $currentVariable, string $value): void {
+    putenv("{$removedVariable}={$value}");
 
-    expect(config('oidc.sso_only'))->toBeFalse();
+    try {
+        expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(
+            InvalidArgumentException::class,
+            "The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).",
+        );
+    } finally {
+        putenv($removedVariable);
+    }
+})->with([
+    'sso-only on' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'true'],
+    'sso-only off' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'false'],
+    'provisioning, empty' => ['OIDC_JIT', 'OIDC_PROVISION_USERS', ''],
+    'Laravel null token' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'null'],
+]);
+
+it('refuses a removed variable by name only, set to any value', function (string $variable, string $value, ?string $expectedVariable): void {
+    putenv("{$variable}={$value}");
+
+    try {
+        $loadShippedDefaults = fn (): array => require dirname(__DIR__, 2).'/config/oidc.php';
+
+        if ($expectedVariable === null) {
+            expect($loadShippedDefaults())->toBeArray();
+
+            return;
+        }
+
+        expect($loadShippedDefaults)->toThrow(InvalidArgumentException::class, "The environment variable {$expectedVariable} was renamed");
+    } finally {
+        putenv($variable);
+    }
+})->with([
+    'null token' => ['OIDC_ONLY', 'null', 'OIDC_ONLY'],
+    'parenthesised null token' => ['OIDC_JIT', '(null)', 'OIDC_JIT'],
+    'empty' => ['OIDC_JIT', '', 'OIDC_JIT'],
+    'longer name' => ['OIDC_ONLY_MODE', '1', null],
+    'prefixed name' => ['MY_OIDC_JIT', '1', null],
+    'current name' => ['OIDC_PROVISION_USERS', 'true', null],
+]);
+
+it('fails oidc:check in a fresh process while a removed environment variable is set', function (array $environment, int $expectedExitCode, string $expectedError): void {
+    $process = proc_open(
+        [PHP_BINARY, dirname(__DIR__).'/Fixtures/Console/run-oidc-check.php'],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        // An in-memory database: the skeleton's SQLite file is shared with tests/Concurrency.
+        env_vars: [
+            ...array_filter(getenv(), fn (string $name): bool => ! str_starts_with($name, 'OIDC_') && ! str_starts_with($name, 'DB_'), ARRAY_FILTER_USE_KEY),
+            'DB_CONNECTION' => 'sqlite',
+            'DB_DATABASE' => ':memory:',
+            ...$environment,
+        ],
+    );
+    expect($process)->toBeResource();
+    stream_get_contents($pipes[1]);
+    $errorOutput = (string) stream_get_contents($pipes[2]);
+
+    expect(proc_close($process))->toBe($expectedExitCode)
+        ->and(trim($errorOutput))->toBe($expectedError);
+})->with([
+    'removed name' => [['OIDC_ONLY' => 'true'], 1, 'The environment variable OIDC_ONLY was renamed to OIDC_SSO_ONLY and is no longer read; rename it (see UPGRADING.md).'],
+    'current name' => [['OIDC_SSO_ONLY' => 'false'], 0, ''],
+]);
+
+it('boots when only the current environment variables are set', function (): void {
+    putenv('OIDC_SSO_ONLY=true');
+
+    try {
+        $shippedDefaults = require dirname(__DIR__, 2).'/config/oidc.php';
+    } finally {
+        putenv('OIDC_SSO_ONLY');
+    }
+
+    expect($shippedDefaults['sso_only'])->toBeTrue();
 });

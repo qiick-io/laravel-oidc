@@ -8,11 +8,13 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Events\SubjectErasedEvent;
+use Qiick\Oidc\Export\OidcExporter;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\SessionRevocationService;
@@ -58,7 +60,17 @@ final readonly class OidcEraser
         ?string $organisationId = null,
         bool $dryRun = false,
     ): ErasureReport {
-        $this->validate($userId, $userPublicId, $mode, $publicIds, $identifiers);
+        self::validateSubjectKeys($userId, $userPublicId, $publicIds);
+
+        if (! in_array($mode, [self::DELETE, self::ANONYMISE], true)) {
+            throw new InvalidArgumentException('Unknown OIDC erasure mode.');
+        }
+
+        foreach ($identifiers as $identifier) {
+            if (! is_string($identifier) || trim($identifier) === '') {
+                throw new InvalidArgumentException('OIDC erasure identifiers must be non-empty strings.');
+            }
+        }
 
         if ($organisationId !== null) {
             throw new OrganisationScopeUnsupportedException('OIDC identity erasure is global.');
@@ -132,34 +144,28 @@ final readonly class OidcEraser
 
     /**
      * Match session-only rows only within the issuer and only when a subject
-     * revocation corroborates the SID without a competing subject.
+     * revocation corroborates the SID without a competing subject
+     * ({@see OidcLogoutRevocation::scopeAttributableTo()}).
      *
      * @param  list<string>  $cacheKeys
      * @param  StoreCounts  $counts
      */
     private function eraseRevocations(UserIdentity $identity, string $mode, bool $dryRun, array &$cacheKeys, array &$counts): void
     {
-        $issuerRevocations = OidcLogoutRevocation::query()->where('issuer', $identity->issuer);
-        $corroboratingRevocations = (clone $issuerRevocations)
-            ->where('sub', $identity->subject)
-            ->whereNotIn('sid', (clone $issuerRevocations)->where('sub', '<>', $identity->subject)->whereNotNull('sid')->select('sid'))
+        $corroboratingRevocations = OidcLogoutRevocation::query()
+            ->corroboratingSessionsOf($identity->issuer, $identity->subject)
             ->distinct()
             ->get(['sid']);
         $cacheKeys[] = SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject);
-        $knownSessionIds = [];
 
         foreach ($corroboratingRevocations as $revocation) {
             if ($revocation->sid !== null) {
-                $knownSessionIds[] = $revocation->sid;
                 $cacheKeys[] = SessionRevocationService::cacheKey('sid', $identity->issuer, $revocation->sid);
             }
         }
 
-        $linkedRevocations = $issuerRevocations
-            ->where(function (Builder $query) use ($identity, $knownSessionIds): void {
-                $query->where('sub', $identity->subject)
-                    ->orWhere(fn (Builder $query): Builder => $query->whereNull('sub')->whereIn('sid', $knownSessionIds));
-            })
+        $linkedRevocations = OidcLogoutRevocation::query()
+            ->attributableTo($identity->issuer, $identity->subject)
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
@@ -233,7 +239,7 @@ final readonly class OidcEraser
             'issuer' => 'erased',
             'subject' => (string) Str::uuid(),
             'subject_type' => null,
-            'provider_key' => null,
+            'provider_key' => UserIdentity::DEFAULT_PROVIDER_KEY,
             'link_method' => null,
             'email_at_link' => null,
             'email_verified_at_link' => null,
@@ -245,16 +251,23 @@ final readonly class OidcEraser
             'last_amr' => null,
             'last_id_token_alg' => null,
             'metadata' => null,
-            'created_at' => null,
-            'updated_at' => null,
+            // Never NULL: the link's own dates give way to the erasure time.
+            'created_at' => Date::now(),
+            'updated_at' => Date::now(),
         ]);
     }
 
     /**
+     * The subject keys the eraser and {@see OidcExporter} both accept: the
+     * trust boundary between the product's orchestrator and the package.
+     *
+     * @internal
+     *
      * @param  array<mixed>  $publicIds
-     * @param  array<mixed>  $identifiers
+     *
+     * @throws InvalidArgumentException
      */
-    private function validate(string $userId, string $userPublicId, string $mode, array $publicIds, array $identifiers): void
+    public static function validateSubjectKeys(#[SensitiveParameter] string $userId, #[SensitiveParameter] string $userPublicId, #[SensitiveParameter] array $publicIds): void
     {
         // The shipped identity owner key is a bigint. Keep textual inputs from
         // being coerced into another user's number on MySQL.
@@ -262,19 +275,9 @@ final readonly class OidcEraser
             throw new InvalidArgumentException('The OIDC user key must be a decimal integer.');
         }
 
-        if (! in_array($mode, [self::DELETE, self::ANONYMISE], true)) {
-            throw new InvalidArgumentException('Unknown OIDC erasure mode.');
-        }
-
         foreach ([$userPublicId, ...$publicIds] as $publicId) {
             if (! is_string($publicId) || ! Str::isUuid($publicId)) {
                 throw new InvalidArgumentException('OIDC erasure public IDs must be UUIDs.');
-            }
-        }
-
-        foreach ($identifiers as $identifier) {
-            if (! is_string($identifier) || trim($identifier) === '') {
-                throw new InvalidArgumentException('OIDC erasure identifiers must be non-empty strings.');
             }
         }
     }

@@ -40,7 +40,7 @@ final readonly class JwksService
      */
     public function key(DiscoveryDocumentData $discovery, ?string $keyId, string $algorithm): Key
     {
-        $cacheKey = sprintf('oidc:jwks:%s', hash('sha256', $discovery->jwksUri));
+        $cacheKey = sprintf('oidc:v1:jwks:%s', hash('sha256', $discovery->jwksUri));
         $cachedKeys = $this->cache->get($cacheKey);
         $publishedKeys = is_array($cachedKeys) ? $cachedKeys : $this->fetchAndCache($discovery, $cacheKey);
 

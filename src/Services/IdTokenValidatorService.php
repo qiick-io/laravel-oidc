@@ -69,9 +69,10 @@ final readonly class IdTokenValidatorService
             throw new InvalidTokenException('id_token has no valid [sub].');
         }
 
-        // OIDC Core 2 makes `sub` opaque, so no IdP needs surrounding whitespace in it, and the
-        // MySQL family's PAD SPACE collations compare `sub ` equal to `sub`: such a `sub` would
-        // sign in as another user's identity. The callback logs the refusal.
+        // OIDC Core 2 makes `sub` opaque, so no IdP needs surrounding whitespace in it. The
+        // identity columns are NO PAD, but a published migration or an app's own table may still
+        // use a PAD SPACE collation, which compares `sub ` equal to `sub`: such a `sub` would sign
+        // in as another user's identity. The callback logs the refusal.
         if (trim($subject) !== $subject) {
             throw new InvalidTokenException('id_token [sub] has leading or trailing whitespace.');
         }

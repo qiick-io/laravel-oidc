@@ -151,7 +151,7 @@ it('accepts a state once when two callbacks carrying it race on one session', fu
     // The parent has read "state not used yet" and not written its marker.
     $results = ProcessRace::run(
         fn (QueryExecuted $query): bool => str_starts_with($query->sql, 'select')
-            && array_filter($query->bindings, fn (mixed $binding): bool => is_string($binding) && str_contains($binding, 'oidc:state:')) !== [],
+            && array_filter($query->bindings, fn (mixed $binding): bool => is_string($binding) && str_contains($binding, 'oidc:v1:state:')) !== [],
         $handleCallback,
         $handleCallback,
     );

@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+use Illuminate\Support\Env;
 
 /*
  * qiick/laravel-oidc configuration.
@@ -10,6 +11,24 @@ declare(strict_types=1);
  * for automated and agent-driven setups. Keys that are durations end with their
  * unit (`_seconds`).
  */
+
+/*
+ * The variables renamed during the betas are no longer read. Ignoring one would
+ * fail open: `OIDC_ONLY=true` would silently leave SSO-only mode off. So a
+ * removed name that is present, with any value (`null` and empty included),
+ * stops the load of this file: every uncached boot, `config:cache` and
+ * `oidc:check` fail with the name to use. A config cache built after the
+ * upgrade therefore never holds a legacy name. This is where Laravel itself
+ * reads the environment; the provider loads this file on every boot, also
+ * when the app published its own copy.
+ */
+foreach (['OIDC_ONLY' => 'OIDC_SSO_ONLY', 'OIDC_JIT' => 'OIDC_PROVISION_USERS'] as $removedVariable => $currentVariable) {
+    // The raw repository, not env(): env() turns `null` and `(null)` into PHP null.
+    if (Env::getRepository()->get($removedVariable) !== null) {
+        throw new InvalidArgumentException("The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).");
+    }
+}
+
 return [
 
     /*
@@ -39,9 +58,9 @@ return [
 
     /*
      * Just-in-time provisioning: create a local user on the first SSO login.
-     * Off by default. `OIDC_JIT` is the deprecated name of the variable.
+     * Off by default.
      */
-    'provision_users' => (bool) env('OIDC_PROVISION_USERS', env('OIDC_JIT', false)),
+    'provision_users' => (bool) env('OIDC_PROVISION_USERS', false),
 
     /*
      * Link an SSO identity to an existing local user with the same verified
@@ -53,9 +72,9 @@ return [
     /*
      * SSO-only mode: hide the password form. A local break-glass admin can
      * always sign in with password and 2FA, so a broken IdP never locks out
-     * the owner. `OIDC_ONLY` is the deprecated name of the variable.
+     * the owner.
      */
-    'sso_only' => (bool) env('OIDC_SSO_ONLY', env('OIDC_ONLY', false)),
+    'sso_only' => (bool) env('OIDC_SSO_ONLY', false),
 
     /*
      * Where the IdP sends the browser back. Null means `{APP_URL}/auth/oidc/callback`,
@@ -363,7 +382,7 @@ return [
          * `oidc_logout_revocations`). Turn off when the app publishes them
          * with the `oidc-migrations` tag or creates the tables itself.
          */
-        'load' => true,
+        'load' => (bool) env('OIDC_MIGRATIONS_LOAD', true),
 
     ],
 

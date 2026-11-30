@@ -287,7 +287,7 @@ Rules for this repo only, on top of the qiick standards above. Where they are mo
 ```
 config/oidc.php        defaults; env vars OIDC_* (see README)
 routes/oidc.php        package routes under oidc.routes.prefix
-database/migrations/   user_identities (immutable once released: forward-only changes)
+database/migrations/   user_identities, oidc_logout_revocations (forward-only from the first 1.0 RC; the v0.x tags predate the 1.0 line: docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md)
 resources/boost/       Laravel Boost guidelines for agents in consuming apps
 src/Console/           *Command (oidc:configure)
 src/Contracts/         *Contract interfaces (bound by apps to customise)

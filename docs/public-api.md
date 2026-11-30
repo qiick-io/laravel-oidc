@@ -9,12 +9,12 @@ An app may use these classes as described in the README. "Construct" means the a
 | Class | Public as |
 | --- | --- |
 | `Laravel\OidcServiceProvider` | the auto-discovered service provider |
-| `Contracts\BreakGlassPolicyContract` | contract an app binds |
-| `Contracts\ProviderConfigurationRepositoryContract` | contract an app binds |
-| `Contracts\RoleSynchronizationContract` | contract an app binds |
-| `Contracts\SecondFactorChallengeContract` | contract an app binds |
-| `Contracts\UserClaimSynchronizationContract` | contract an app binds |
-| `Contracts\UserProvisioningContract` | contract an app binds |
+| `Contracts\BreakGlassPolicyContract` | implemented by the app (an app binds its own) |
+| `Contracts\ProviderConfigurationRepositoryContract` | implemented by the app (an app binds its own) |
+| `Contracts\RoleSynchronizationContract` | implemented by the app (an app binds its own) |
+| `Contracts\SecondFactorChallengeContract` | implemented by the app (an app binds its own) |
+| `Contracts\UserClaimSynchronizationContract` | implemented by the app (an app binds its own) |
+| `Contracts\UserProvisioningContract` | implemented by the app (an app binds its own) |
 | `Repositories\ConfigProviderConfigurationRepository` | default repository; an app may wrap it |
 | `Services\AuthorizationCodeFlowService` | `redirect()`, `handleCallback()` |
 | `Services\OidcLoginService` | `login()` |
@@ -35,7 +35,8 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Enums\TokenEndpointAuthMethodEnum` | cases |
 | `Erasure\OidcEraser` | resolved from the container; `erase()`, `DELETE`, `ANONYMISE` |
 | `Erasure\ErasureReport` | read by apps; `changed()`, `toArray()` |
-| `Erasure\OrganisationScopeUnsupportedException` | caught when an app requests organisation-scoped OIDC erasure |
+| `Erasure\OrganisationScopeUnsupportedException` | caught when an app requests organisation-scoped OIDC erasure or export |
+| `Export\OidcExporter` | resolved from the container; `export()` (GDPR Art. 15 / 20, fleet rule F37), returning the shape below |
 | `Events\SubjectErasedEvent` | listened to by apps; carries the erasure report |
 | `Events\OidcIdentityLinkedEvent`, `Events\OidcLoginSucceededEvent`, `Events\OidcUserProvisionedEvent`, `Events\OidcLogoutReceivedEvent` | listened to by apps |
 | `Exceptions\OidcException`, `Exceptions\IdentityProviderRequestException`, `Exceptions\InvalidCallbackException`, `Exceptions\InvalidTokenException`, `Exceptions\LoginRefusedException`, `Exceptions\OidcNotConfiguredException` | caught by apps |
@@ -44,13 +45,18 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Console\Commands\*Command` | through their command names and options only |
 | `Testing\FakeIdentityProvider` | the in-memory IdP for app tests |
 
-Every class name above is in the `Qiick\Oidc` namespace. Adding a trailing optional constructor parameter, a method or a class is not a breaking change.
+Every class name above is in the `Qiick\Oidc` namespace.
+
+What a minor release may add depends on who implements the class:
+
+- **Contracts are implemented by the app.** Every `Contracts\*Contract` above is an interface an app may implement, so adding a method to it, or a parameter to one of its methods (even an optional one), breaks every implementation: that is a **major** change. A contract gains a capability only through a new, separate interface that an implementation may add (for example, the multi-provider registry, #137, will come as its own `ProviderRegistryContract`; `ProviderConfigurationRepositoryContract::configuration()` keeps its signature).
+- **Classes the package implements** (services, data objects, events, exceptions, the eraser and the exporter) may gain a method, a class, or a trailing optional constructor parameter in a minor release. An app that extends a non-final one of them overrides at its own risk.
 
 ## Configuration and environment
 
 Config keys (all under `oidc.`): `enabled`, `issuer`, `client_id`, `client_secret`, `button_label`, `provision_users`, `auto_link`, `sso_only`, `redirect_uri`, `allowed_domains`, `require_verified_email`, `remember`, `home`, `login_url`, `users.model`, `users.table`, `users.email_column`, `users.active_column`, `break_glass.roles`, `break_glass.require_two_factor`, `break_glass.query_parameter`, `roles.enabled`, `roles.claim`, `roles.organisation`, `roles.map`, `roles.forbidden`, `mfa.required`, `mfa.trust_provider`, `mfa.amr_values`, `mfa.acr_values`, `mfa.request_acr_values`, `mfa.max_age`, `mfa.require_requested_acr`, `post_logout_redirect_uri`, `logout.redirect_to`, `userinfo`, `routes.enabled`, `routes.prefix`, `routes.middleware`, `routes.except`, `backchannel_logout.schedule`, `backchannel_logout.rejected_requests_per_minute`, `backchannel_logout.revocation_ttl_seconds`, `backchannel_logout.max_retention_seconds`, `frontchannel_logout.enabled`, `scopes`, `token_endpoint_auth_method`, `id_token.algorithms`, `id_token.leeway_seconds`, `id_token.trusted_audiences`, `cache.store`, `cache.discovery_ttl_seconds`, `cache.jwks_ttl_seconds`, `cache.jwks_refetch_cooldown_seconds`, `migrations.load`, `http.timeout_seconds`, `http.connect_timeout_seconds`, `http.max_response_bytes`, `http.discovery_base`, `http.server_origin`, `http.allow_private_hosts`.
 
-Environment variables: `OIDC_ENABLED`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_BUTTON_LABEL`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY`, `OIDC_FRONTCHANNEL_LOGOUT`, `OIDC_HTTP_TIMEOUT`, `OIDC_HTTP_CONNECT_TIMEOUT`, `OIDC_MAX_RESPONSE_BYTES`, `OIDC_DISCOVERY_BASE`, `OIDC_SERVER_ORIGIN`, `OIDC_ALLOW_PRIVATE_HOSTS`. Deprecated until 2.0 and still read when the current name is unset: `OIDC_JIT` (now `OIDC_PROVISION_USERS`) and `OIDC_ONLY` (now `OIDC_SSO_ONLY`). The config keys renamed before 1.0 are listed in `OidcServiceProvider::DEPRECATED_CONFIG_KEYS`; a published config that uses them still works until 2.0.
+Environment variables: `OIDC_ENABLED`, `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_BUTTON_LABEL`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY`, `OIDC_FRONTCHANNEL_LOGOUT`, `OIDC_HTTP_TIMEOUT`, `OIDC_HTTP_CONNECT_TIMEOUT`, `OIDC_MAX_RESPONSE_BYTES`, `OIDC_DISCOVERY_BASE`, `OIDC_SERVER_ORIGIN`, `OIDC_ALLOW_PRIVATE_HOSTS`, `OIDC_MIGRATIONS_LOAD`. The names renamed during the betas (`OIDC_JIT`, `OIDC_ONLY` and the config keys in UPGRADING.md) were removed before 1.0 and are not read; a published config that still sets a removed key, or an environment that still sets `OIDC_JIT` or `OIDC_ONLY` (any value), stops the boot with an error naming the current name.
 
 A key added in a minor release always has a default, and a config file published before it keeps working (the package reads it with a default).
 
@@ -68,10 +74,16 @@ A key added in a minor release always has a default, and a config file published
 
 - Commands: `oidc:check` (exit code), `oidc:configure` (`--issuer`, `--client-id`, `--client-secret`, `--write-env`, `--json`, and the JSON report keys), `oidc:import-legacy-subjects` (`--column`, `--issuer`, `--dry-run`), `oidc:prune-logout-revocations` (`--chunk`, `--dry-run`).
 - Events: the five event classes above, with their public properties.
-- Tables: `user_identities` and `oidc_logout_revocations`, as created by the package migrations. After `1.0.0` the migrations are forward-only and additive.
-- Reserved identity columns: `user_identities.subject_type` and `user_identities.provider_key` default to `NULL`. Package login and import leave them `NULL` until the [multi-provider registry work (L4)](./decisions/2026-11-22-defer-provider-registry.md).
+- Tables: `user_identities` and `oidc_logout_revocations`, as created by the package migrations. After `1.0.0` the migrations are forward-only and additive. The reference schema is the comment block and body of each `create_` migration; in short:
+  - `user_identities`: `public_id` (UUID v7), `user_id` (NULL only on anonymised rows), `issuer`, `provider_key`, `subject`, the `*_at_link` snapshots, the `last_*` login metadata, `schema_version` (row format, starts at 1), `metadata` (JSON), `created_at`, `updated_at`. Unique keys: `public_id`, (`issuer`, `subject`) (one owner per subject: every lookup uses that pair) and (`user_id`, `issuer`, `provider_key`). `created_at` and `updated_at` are never NULL.
+  - `oidc_logout_revocations`: `issuer`, `sid`, `sub`, `jti`, `replay_key`, `channel`, `received_at`, `expires_at`, `metadata`, `created_at`, `updated_at`. Unique keys: (`issuer`, `jti`) and (`issuer`, `replay_key`).
+  - `provider_key` uses the same byte-exact collation as `issuer` and `subject`; MySQL needs 8.0.17 or newer for `utf8mb4_0900_bin`.
+  - Every date column is `DATETIME` (never MySQL `TIMESTAMP`, which ends in 2038), written in UTC.
+  - `issuer`, `subject`, `sid`, `sub` and `jti` compare byte for byte: on MySQL they use `utf8mb4_0900_bin`, on MariaDB `utf8mb4_nopad_bin` (binary, NO PAD, so neither case nor a trailing space folds two values into one); PostgreSQL and SQLite compare text that way already.
+- Reserved identity columns: `user_identities.subject_type` defaults to `NULL`, and `user_identities.provider_key` is never `NULL`: package login and import write `'default'` (`UserIdentity::DEFAULT_PROVIDER_KEY`) until the [multi-provider registry work (L4)](./decisions/2026-11-22-defer-provider-registry.md) names further client registrations.
+- Export shape: `OidcExporter::export(string $userId, string $userPublicId, array $publicIds = [], ?string $organisationId = null)` takes the eraser's subject keys and returns `{"user_identities": {"basis": "observed", "rows": [...]}, "oidc_logout_revocations": {"basis": "observed", "rows": [...]}}` (a store that mixes provided and observed data takes `observed`). A `user_identities` row has `public_id`, `issuer`, `provider_key`, `subject`, `subject_type`, `link_method`, `email_at_link`, `email_verified_at_link`, `preferred_username_at_link`, `name_at_link`, `last_login_at`, `last_auth_time_at`, `last_acr`, `last_amr`, `last_id_token_alg`, `metadata`, `created_at`, `updated_at`; a `oidc_logout_revocations` row has `issuer`, `channel`, `sub`, `sid`, `jti`, `received_at`, `expires_at`, `metadata`, `created_at`. Values are scalars or `null`: dates are RFC 3339 UTC (`2026-11-30T12:00:00Z`) and JSON columns are JSON strings. Internal ids (`id`, `user_id`) and the `replay_key` digest are left out. It reads the stores `OidcEraser` erases and writes nothing, but discloses less: an identity matched by `publicIds` only when it belongs to `userId` or to nobody, and a logout revocation only when its `sub` is one of the person's subjects (no subject-less, SID-only rows). The eraser's `cache:` and `cleartext:` report entries are counters, not exported stores. An organisation scope throws `OrganisationScopeUnsupportedException`.
 - Back-channel protocol errors use HTTP `400` with `error: invalid_request` and `error_description`. Over-budget rejections use HTTP `429` with `error: too_many_requests` and `Retry-After`.
-- Session keys (`oidc.identity`, `oidc.pending_identity`, `oidc.pending_logins`) and cache keys are internal.
+- Session keys (`oidc.identity`, `oidc.pending_identity`, `oidc.pending_logins`) and cache keys are internal. Cache keys carry a format version (`oidc:v1:…`), so a later release that changes a cached value's shape changes the segment instead of reading the old shape during a rolling deploy.
 
 ## Deprecation policy
 

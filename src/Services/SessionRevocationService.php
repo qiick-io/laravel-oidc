@@ -250,6 +250,6 @@ final readonly class SessionRevocationService
      */
     public static function cacheKey(string $kind, string $issuer, string $value): string
     {
-        return sprintf('oidc:revoked-%s:%s', $kind, hash('sha256', sprintf('%s|%s', $issuer, $value)));
+        return sprintf('oidc:v1:revoked-%s:%s', $kind, hash('sha256', sprintf('%s|%s', $issuer, $value)));
     }
 }

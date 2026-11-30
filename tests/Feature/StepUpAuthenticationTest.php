@@ -56,7 +56,7 @@ it('refuses an id_token without auth_time when max_age was sent', function (): v
 })->throws(InvalidTokenException::class, 'id_token has no numeric [auth_time], which max_age requires.');
 
 it('refuses an authentication older than max_age plus the leeway, and accepts one within', function (int $secondsAgo, bool $isAccepted): void {
-    $identityProvider = FakeIdentityProvider::fake(configOverrides: ['mfa.max_age' => 300, 'id_token.leeway' => 60]);
+    $identityProvider = FakeIdentityProvider::fake(configOverrides: ['mfa.max_age' => 300, 'id_token.leeway_seconds' => 60]);
     $login = fn () => stepUpLogin($identityProvider, claims: ['auth_time' => Date::now()->getTimestamp() - $secondsAgo]);
 
     if ($isAccepted) {
@@ -201,7 +201,7 @@ it('refuses to send a malformed max_age, which would leave auth_time unchecked',
 ]);
 
 it('requires a login in the very second the IdP sent when max_age is 0', function (): void {
-    $identityProvider = FakeIdentityProvider::fake(configOverrides: ['id_token.leeway' => 0]);
+    $identityProvider = FakeIdentityProvider::fake(configOverrides: ['id_token.leeway_seconds' => 0]);
 
     expect(fn () => stepUpLogin($identityProvider, ['max_age' => '0'], ['auth_time' => Date::now()->getTimestamp() - 1]))
         ->toThrow(InvalidTokenException::class, 'older than max_age')
@@ -238,7 +238,7 @@ it('signs in with an mfa config published before max_age and require_requested_a
 });
 
 it('reads a fractional auth_time in whole seconds, as NumericDate allows, and refuses one in the future', function (float|int $secondsFromNow, bool $isAccepted): void {
-    $identityProvider = FakeIdentityProvider::fake(configOverrides: ['mfa.max_age' => 300, 'id_token.leeway' => 60]);
+    $identityProvider = FakeIdentityProvider::fake(configOverrides: ['mfa.max_age' => 300, 'id_token.leeway_seconds' => 60]);
     $login = fn () => stepUpLogin($identityProvider, claims: ['auth_time' => Date::now()->getTimestamp() + $secondsFromNow]);
 
     if ($isAccepted) {
