@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
 use Illuminate\Auth\GenericUser;
+use Illuminate\Database\MySqlConnection;
+use Illuminate\Database\PostgresConnection;
+use Illuminate\Database\SQLiteConnection;
 use Illuminate\Support\Facades\Config;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
@@ -98,4 +101,16 @@ it('keeps the guarding and attributes an app subclass declares', function (): vo
         ->and($identityWithMetadata->metadata)->toBe(['source' => 'app'])
         ->and($identityWithMetadata->schema_version)->toBe(1)
         ->and((new OidcLogoutRevocation)->getGuarded())->toBe(['id']);
+});
+
+it('picks the NO PAD binary collation each engine of the MySQL family names', function (): void {
+    $mysql = Mockery::mock(MySqlConnection::class)->makePartial();
+    $mysql->shouldReceive('isMaria')->andReturn(false);
+    $mariadb = Mockery::mock(MySqlConnection::class)->makePartial();
+    $mariadb->shouldReceive('isMaria')->andReturn(true);
+
+    expect(UserIdentity::caseExactCollation($mysql))->toBe('utf8mb4_0900_bin')
+        ->and(UserIdentity::caseExactCollation($mariadb))->toBe('utf8mb4_nopad_bin')
+        ->and(UserIdentity::caseExactCollation(Mockery::mock(PostgresConnection::class)))->toBeNull()
+        ->and(UserIdentity::caseExactCollation(Mockery::mock(SQLiteConnection::class)))->toBeNull();
 });
