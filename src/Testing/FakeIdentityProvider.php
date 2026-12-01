@@ -118,7 +118,7 @@ final class FakeIdentityProvider
         $resolver = (new FakeHostResolver)->with($host, ['93.184.215.14']);
 
         // Scope the fake resolver to OIDC's private binding — never the shared
-        // outbound HostResolver / RemoteUrlGuard / PinnedHttpClient singletons.
+        // outbound HostResolverContract / RemoteUrlGuard / PinnedHttpClient singletons.
         app()->instance(OidcOutboundStackFactory::HostResolverBinding, $resolver);
 
         Http::fake([$identityProvider->baseUrl().'/*' => fn (HttpRequest $request): PromiseInterface => $identityProvider->handle($request)]);

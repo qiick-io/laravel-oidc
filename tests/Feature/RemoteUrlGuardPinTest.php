@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Http;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
 use Qiick\Oidc\Tests\Support\OidcSsrfTestGuard;
-use Qiick\Outbound\Contracts\HostResolver;
+use Qiick\Outbound\Contracts\HostResolverContract;
 use Qiick\Outbound\Http\OutboundHttpStackData;
 use Qiick\Outbound\Ssrf\UrlGuardOptions;
 
@@ -241,7 +241,7 @@ it('checks every record of a hostname, and pins one of them, ipv4 first', functi
  */
 function identityProviderHttpWithResolver(callable $resolve): IdentityProviderHttpService
 {
-    $resolver = new class($resolve) implements HostResolver
+    $resolver = new class($resolve) implements HostResolverContract
     {
         /**
          * @param  callable(string): list<string>  $resolve

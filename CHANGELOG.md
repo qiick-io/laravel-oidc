@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
+- **Requires `qiick/laravel-outbound` 0.2.0-beta.5 or later**, whose public classes carry their role suffix: the package now imports `HostResolverContract` and `UnsafeUrlException`. An app that rebinds `OidcOutboundStackFactory::HostResolverBinding` binds a `Qiick\Outbound\Contracts\HostResolverContract`.
 - **Recreate both package tables** before 1.0: the pre-RC schema freeze folds its changes into the `create_` migrations. Back up `user_identities` and end every session; see [UPGRADING.md](./UPGRADING.md#recreate-the-package-tables-pre-rc-schema-freeze).
 - **The beta config keys and environment variables are removed** (`only`, `jit`, `roles.organization`, the unit-less durations, `OIDC_ONLY`, `OIDC_JIT`). A published config that still sets a removed key, or an environment that still sets `OIDC_ONLY` or `OIDC_JIT`, stops the boot (and `oidc:check` and `config:cache`) with the current name; rename them before deploying, and rebuild or clear the config cache as part of the deploy.
 
