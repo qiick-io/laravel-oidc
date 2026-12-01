@@ -9,7 +9,7 @@ use Qiick\Outbound\Http\HttpRequestOptions;
 use Qiick\Outbound\Http\OutboundHttpException;
 use Qiick\Outbound\Http\OutboundRequest;
 use Qiick\Outbound\Http\PinnedHttpClient;
-use Qiick\Outbound\Ssrf\UnsafeUrl;
+use Qiick\Outbound\Ssrf\UnsafeUrlException;
 use Qiick\Outbound\Ssrf\UrlGuardOptions;
 
 /**
@@ -71,10 +71,10 @@ final readonly class IdentityProviderHttpService
     }
 
     /**
-     * Maps outbound {@see UnsafeUrl} reasons onto the package's public wording.
+     * Maps outbound {@see UnsafeUrlException} reasons onto the package's public wording.
      * Used by {@see DiscoveryService} for browser endpoints as well.
      */
-    public static function messageForUnsafeUrl(UnsafeUrl $exception, string $host): string
+    public static function messageForUnsafeUrl(UnsafeUrlException $exception, string $host): string
     {
         $reason = $exception->reason();
 
@@ -134,7 +134,7 @@ final readonly class IdentityProviderHttpService
                     urlOptions: $this->urlGuardOptions,
                 ),
             );
-        } catch (UnsafeUrl $exception) {
+        } catch (UnsafeUrlException $exception) {
             throw new IdentityProviderRequestException(
                 self::messageForUnsafeUrl($exception, $host),
                 previous: $exception,
