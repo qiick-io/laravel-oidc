@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require PHP 8.4 or later.
+
 - **Schema (pre-RC freeze):** `user_identities.format_version` is now `schema_version`; `provider_key` is never `NULL` (`'default'`) and joins the per-user unique key (`user_id`, `issuer`, `provider_key`) while (`issuer`, `subject`) stays unique; `created_at` / `updated_at` are never `NULL`; `issuer`, `subject`, `provider_key`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`); every date column is `DATETIME` instead of MySQL `TIMESTAMP` (2038).
 - Cache keys carry a format version segment (`oidc:v1:…`).
 - `docs/public-api.md` marks every `Contracts\*Contract` as implemented by the app: adding a method or parameter to one is a major change, and new capabilities come as new interfaces. The previous sentence said adding a method was not breaking.
