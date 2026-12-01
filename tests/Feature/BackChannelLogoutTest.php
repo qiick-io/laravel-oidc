@@ -183,6 +183,33 @@ it('accepts each jti once', function (): void {
         ->assertJson(['error_description' => 'logout_token [jti] was already used.']);
 });
 
+it('stores the jti replay key with its version and digest', function (): void {
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'versioned'])),
+    ])->assertOk();
+
+    expect(OidcLogoutRevocation::query()->sole()->replay_key)->toBe('v2:jti:sha256:'.hash('sha256', 'versioned'));
+});
+
+it('refuses a jti recorded under the legacy bare SHA-256 key, even after erasure cleared the raw jti', function (): void {
+    // A row written by beta.9 or earlier, restored across the upgrade, with its jti erased.
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'sub' => 'erased-subject',
+        'jti' => null,
+        'replay_key' => hash('sha256', 'legacy-jti'),
+        'channel' => 'backchannel',
+        'received_at' => Date::now(),
+        'expires_at' => Date::now()->addHour(),
+    ]);
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'legacy-jti'])),
+    ])->assertStatus(400)->assertJson(['error_description' => 'logout_token [jti] was already used.']);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(1);
+});
+
 it('answers 404 while SSO is off', function (): void {
     Config::set('oidc.enabled', false);
 

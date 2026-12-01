@@ -118,8 +118,9 @@ final readonly class IdentitySessionService
         $identity = IdentitySessionData::fromArray($session->get(self::SESSION_KEY));
 
         // Upgrade on read: a version 1 payload from beta.6 holds the raw
-        // id_token, so it is rewritten encrypted the first time it is read.
-        if ($identity?->formatVersion === 1) {
+        // id_token and a version 2 one does not name its cipher, so both are
+        // rewritten in the current format the first time they are read.
+        if ($identity !== null && $identity->formatVersion !== IdentitySessionData::FORMAT_VERSION) {
             $session->put(self::SESSION_KEY, $identity->toArray());
         }
 
