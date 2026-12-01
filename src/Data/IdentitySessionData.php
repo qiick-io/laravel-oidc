@@ -99,7 +99,9 @@ final readonly class IdentitySessionData
             return null;
         }
 
-        $formatVersion = $attributes['format_version'] ?? 1;
+        // Only an absent marker means version 1: an explicit null is malformed, and
+        // reading it as v1 would hand ciphertext out as the raw id_token.
+        $formatVersion = array_key_exists('format_version', $attributes) ? $attributes['format_version'] : 1;
 
         if (! in_array($formatVersion, [1, 2, self::FORMAT_VERSION], true)) {
             return null;

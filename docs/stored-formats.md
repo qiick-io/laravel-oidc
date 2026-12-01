@@ -12,9 +12,16 @@ Every hash or encrypted value the package stores names its algorithm and its for
 
 The column is `VARCHAR(255)`; the current form takes 78 characters, so a tagged SHA-512 (142) fits. `SessionRevocationService::replayKeys()` computes the current key and every legacy key of a logout. The current key is claimed through the unique (`issuer`, `replay_key`) index; in the same transaction, a row under any legacy key counts as the same claim. A signed token is refused as a replay (BCL §2.6) even when erasure cleared the row's raw `jti`, and a repeated front-channel notice is acknowledged without a second row (FCL §2). An expired legacy front-channel row is replaced by a current one.
 
-A mixed fleet during a rolling deploy stays safe: an old and a new server that both receive one signed token also collide on the unique (`issuer`, `jti`) index, and two rows for one front-channel `sid` only revoke the same session twice.
+A signed token is also refused while the table holds an active revocation whose raw `jti` was erased and whose replay key is in a version this release cannot compute (`v3:…` or later, left by a newer release): that row may be this very token, so the reader fails closed instead of treating it as a miss. A front-channel key only makes a repeated notice idempotent; erasure removes it with the `sid`, and a later notice for that `sid` only revokes it again.
 
-**Rotating the digest:** add the new form first in `replayKeys()` (`v3:…`), keep the current one as the first legacy key, and keep each legacy key until every row that can hold it has expired: `oidc.backchannel_logout.max_retention_seconds` after the last deploy that wrote it, or after the rows are pruned (`oidc:prune-logout-revocations`). A rollback to a release that does not know a newer form loses the replay check for rows written in that form unless their raw `jti` is still stored, so never roll back across a digest change inside that window.
+## Rolling out a format change
+
+This release writes only the current forms and reads every form listed on this page. Two rules follow:
+
+- **1.0 pre-releases (this change):** deploy every instance at once and never roll back across this release. A previous beta cannot read the new rows or sessions: its `replay_key` column is too short for the tagged keys, it would miss a replay whose raw `jti` was erased, and it ends every session already written as `format_version` 3.
+- **After 1.0:** a new format rolls out reader first. Release N reads the new form and still writes the current one; release N+1 writes the new form once no instance of an earlier release runs. Rolling back from N+1 to N is safe, and a rollback further back is not supported. A reader that meets a form newer than it knows fails closed: it refuses the signed token (above) or ends the session (below).
+
+**Rotating the digest:** add the new form to `replayKeys()` as a key the release reads (release N), make it the first key written (release N+1), and keep the old form among the read keys until every row that can hold it has expired: `oidc.backchannel_logout.max_retention_seconds` after the last deploy that wrote it, or once the rows are pruned (`oidc:prune-logout-revocations`).
 
 ## Session `id_token` (`oidc.identity`, `oidc.pending_identity`)
 
@@ -24,7 +31,7 @@ A mixed fleet during a rolling deploy stays safe: an old and a new server that b
 | 2 (beta.7 to beta.9) | the same payload without the cipher name | with the configured cipher |
 | 1 (beta.6 and earlier, or no version) | the raw JWT | as is |
 
-Versions 1 and 2 are rewritten as version 3 the first time they are read. Any other version, a missing or different cipher, or a payload that does not decrypt reads as no identity, and the session middleware ends the session (fail closed).
+Versions 1 and 2 are rewritten as version 3 the first time they are read. Any other version (an explicit `null` included; only an absent field means version 1), a missing or different cipher, or a payload that does not decrypt reads as no identity, and the session middleware ends the session (fail closed).
 
 **Rotating `APP_KEY`:** move the old key to `APP_PREVIOUS_KEYS`; sessions keep reading and are re-encrypted with the new key on their next write. Without the previous key every SSO session ends.
 

@@ -72,6 +72,10 @@ final readonly class SessionRevocationService
                     return false;
                 }
 
+                if ($logoutToken->tokenId !== null && $this->hasUnreadableReplayEvidence($logoutToken->issuer)) {
+                    throw new InvalidTokenException('logout_token [jti] cannot be checked against a replay key format this release does not know.');
+                }
+
                 OidcLogoutRevocation::query()->create([
                     'issuer' => $logoutToken->issuer,
                     'sid' => $logoutToken->sessionId,
@@ -135,6 +139,26 @@ final readonly class SessionRevocationService
         }
 
         return [];
+    }
+
+    /**
+     * Whether an active signed revocation of this issuer is only findable by a
+     * replay key in a version this release cannot compute (written by a newer
+     * release, with its raw `jti` erased). Such a row may hold this very token,
+     * so the token is refused rather than accepted as new (fail closed, BCL
+     * §2.6). Only an unsupported rollback leaves such rows behind
+     * (docs/stored-formats.md); a row that still holds its `jti` is covered by
+     * the unique (`issuer`, `jti`) index.
+     */
+    private function hasUnreadableReplayEvidence(string $issuer): bool
+    {
+        return OidcLogoutRevocation::query()
+            ->where('issuer', $issuer)
+            ->whereNull('jti')
+            ->where('replay_key', 'like', 'v%')
+            ->where('replay_key', 'not like', 'v2:%')
+            ->where('expires_at', '>', Date::now())
+            ->exists();
     }
 
     /**

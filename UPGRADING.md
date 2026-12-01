@@ -36,7 +36,7 @@ The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JW
 
 ### Versioned digests and session ciphertext
 
-Every stored digest and ciphertext now names its algorithm and version ([docs/stored-formats.md](./docs/stored-formats.md)). Nothing to do beyond recreating the tables above:
+Every stored digest and ciphertext now names its algorithm and version ([docs/stored-formats.md](./docs/stored-formats.md)). Nothing to do beyond recreating the tables above, but **deploy every instance at once and never roll back across this release**: a previous beta cannot read the new rows (its `replay_key` column is too short, and it would miss a replayed logout token whose `jti` was erased) and ends every session already written as `format_version` 3. Later format changes roll out reader first (see the docs page).
 
 - Logout replay keys written before the upgrade (bare SHA-256 of a `jti`, `front:` plus SHA-224 of a `sid`) are still checked, also on rows whose `jti` was erased.
 - Session identities are rewritten as `format_version` 3 on their first read, with the cipher that encrypted the `id_token`. From then on, **changing `app.cipher` ends every SSO session** (the users sign in again); rotating `APP_KEY` with `APP_PREVIOUS_KEYS` does not.

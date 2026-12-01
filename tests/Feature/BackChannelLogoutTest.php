@@ -210,6 +210,39 @@ it('refuses a jti recorded under the legacy bare SHA-256 key, even after erasure
     expect(OidcLogoutRevocation::query()->count())->toBe(1);
 });
 
+it('refuses a signed logout while an erased revocation holds a replay key version it cannot compute', function (): void {
+    // Left by a newer release after an unsupported rollback: the raw jti is erased.
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'jti' => null,
+        'replay_key' => 'v3:jti:sha512:'.hash('sha512', 'maybe-this-token'),
+        'channel' => 'backchannel',
+        'received_at' => Date::now(),
+        'expires_at' => Date::now()->addHour(),
+    ]);
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'maybe-this-token'])),
+    ])->assertStatus(400);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(1);
+});
+
+it('accepts a signed logout once that unknown replay evidence has expired', function (): void {
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'jti' => null,
+        'replay_key' => 'v3:jti:sha512:'.hash('sha512', 'old-token'),
+        'channel' => 'backchannel',
+        'received_at' => Date::now()->subHours(2),
+        'expires_at' => Date::now()->subHour(),
+    ]);
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'new-token'])),
+    ])->assertOk();
+});
+
 it('answers 404 while SSO is off', function (): void {
     Config::set('oidc.enabled', false);
 

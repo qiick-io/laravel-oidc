@@ -132,3 +132,13 @@ it('writes version 3 even for a value read from a version 1 payload', function (
     expect($legacyIdentity?->formatVersion)->toBe(1)
         ->and($legacyIdentity?->toArray()['format_version'])->toBe(3);
 });
+
+it('refuses an explicitly null format_version instead of reading it as version 1', function (): void {
+    expect(IdentitySessionData::fromArray([
+        'issuer' => 'https://idp.example.com/realms/test',
+        'subject' => 'user-42',
+        'id_token' => Crypt::encryptString('header.payload.signature'),
+        'authenticated_at' => 1_700_000_000,
+        'format_version' => null,
+    ]))->toBeNull();
+});
