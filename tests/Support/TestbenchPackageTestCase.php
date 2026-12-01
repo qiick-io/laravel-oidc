@@ -35,7 +35,11 @@ abstract class TestbenchPackageTestCase extends TestCase
      */
     protected function defineDatabaseMigrationsAfterDatabaseRefreshed(): void
     {
-        Schema::table('users', fn (Blueprint $table) => $table->boolean('is_active')->default(true));
+        Schema::table('users', function (Blueprint $table): void {
+            $table->boolean('is_active')->default(true);
+            // Only SoftDeletingUser uses it; the default test User hard-deletes.
+            $table->softDeletes();
+        });
     }
 
     /**

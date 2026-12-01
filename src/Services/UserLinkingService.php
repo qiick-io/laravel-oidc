@@ -8,6 +8,8 @@ use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -29,6 +31,9 @@ use Qiick\Oidc\Models\UserIdentity;
  *    users choose any email would turn it into an account takeover.
  * 3. Otherwise, with JIT on: a new user, if the email domain is allowed. An
  *    existing account with that email is never duplicated.
+ *
+ * A soft-deleted account with the email is refused (`DeletedUser`) in steps 2
+ * and 3: it is neither linked nor shadowed by a new account.
  * 4. Otherwise the login is refused.
  *
  * Inactive users are always refused.
@@ -111,6 +116,12 @@ final readonly class UserLinkingService
 
         $email = $this->verifiedEmail($identity);
         $existingUser = $this->findUserByEmail($email);
+
+        // A soft-deleted account still owns its address (the host's unique email covers it):
+        // never link to it, and never provision a second account for it (fail closed).
+        if ($existingUser !== null && $this->isTrashed($existingUser)) {
+            throw new LoginRefusedException(LoginRefusalReasonEnum::DeletedUser);
+        }
 
         if ($existingUser !== null) {
             return $this->linkExistingUser($existingUser, $identity, $email);
@@ -262,12 +273,32 @@ final readonly class UserLinkingService
      */
     private function findUserByEmail(string $email): (Model&Authenticatable)|null
     {
+        $userModel = UserIdentity::userModel();
+        $users = $userModel::query();
+
+        if ($this->usesSoftDeletes($userModel)) {
+            $users->withoutGlobalScope(SoftDeletingScope::class);
+        }
+
         /** @var (Model&Authenticatable)|null */
-        return UserIdentity::userModel()::query()
+        return $users
             ->whereLike($this->emailColumn, $email, caseSensitive: false)
             ->get()
             ->first(fn (Model $candidate): bool => is_string($candidateEmail = $candidate->getAttribute($this->emailColumn))
                 && mb_strtolower($candidateEmail) === $email);
+    }
+
+    /**
+     * @param  class-string<Model>  $userModel
+     */
+    private function usesSoftDeletes(string $userModel): bool
+    {
+        return in_array(SoftDeletes::class, class_uses_recursive($userModel), true);
+    }
+
+    private function isTrashed(Model $user): bool
+    {
+        return $this->usesSoftDeletes($user::class) && method_exists($user, 'trashed') && $user->trashed() === true;
     }
 
     /**
