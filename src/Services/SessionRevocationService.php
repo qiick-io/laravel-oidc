@@ -48,24 +48,32 @@ final readonly class SessionRevocationService
     {
         $receivedAt = Date::now();
         $expiresAt = $this->expiresAt($receivedAt->getTimestamp(), $logoutToken->expiresAt);
-        $replayKey = match (true) {
-            $logoutToken->tokenId !== null => hash('sha256', $logoutToken->tokenId),
-            // A non-hex prefix separates SID keys from every signed JTI digest
-            // and SHA-224 leaves room for it in the existing 64-character column.
-            $logoutToken->channel === LogoutTokenData::FrontChannel && $logoutToken->sessionId !== null => 'front:'.hash('sha224', $logoutToken->sessionId),
-            default => null,
-        };
+        $replayKeys = self::replayKeys($logoutToken);
+        $replayKey = $replayKeys[0] ?? null;
         $hasFrontChannelReplayKey = $logoutToken->tokenId === null && $replayKey !== null;
 
         try {
-            DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $hasFrontChannelReplayKey): void {
+            $isRecorded = DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $replayKeys, $hasFrontChannelReplayKey): bool {
                 if ($hasFrontChannelReplayKey) {
                     // Use a new row ID so an overlapping prune of the expired row
                     // cannot delete the renewed revocation.
                     OidcLogoutRevocation::query()->where('issuer', $logoutToken->issuer)
-                        ->where('replay_key', $replayKey)
+                        ->whereIn('replay_key', $replayKeys)
                         ->where('expires_at', '<=', $receivedAt)
                         ->delete();
+                }
+
+                // A row written in a legacy format holds the same claim under
+                // another key (and maybe no raw jti, after erasure), so the
+                // unique index alone cannot see it.
+                $legacyReplayKeys = array_slice($replayKeys, 1);
+
+                if ($legacyReplayKeys !== [] && OidcLogoutRevocation::query()->where('issuer', $logoutToken->issuer)->whereIn('replay_key', $legacyReplayKeys)->exists()) {
+                    return false;
+                }
+
+                if ($logoutToken->tokenId !== null && $this->hasUnreadableReplayEvidence($logoutToken->issuer)) {
+                    throw new InvalidTokenException('logout_token [jti] cannot be checked against a replay key format this release does not know.');
                 }
 
                 OidcLogoutRevocation::query()->create([
@@ -79,8 +87,14 @@ final readonly class SessionRevocationService
                     'received_at' => $receivedAt,
                     'expires_at' => Date::createFromTimestamp($expiresAt),
                 ]);
+
+                return true;
             }, attempts: 3);
         } catch (UniqueConstraintViolationException) {
+            $isRecorded = false;
+        }
+
+        if (! $isRecorded) {
             if ($hasFrontChannelReplayKey) {
                 return;
             }
@@ -96,6 +110,55 @@ final readonly class SessionRevocationService
         }
 
         $this->dispatchLogoutReceived($logoutToken);
+    }
+
+    /**
+     * The replay keys of a logout, current format first, then the legacy
+     * formats still read: a signed token's `jti` (BCL §2.6 replay check) or a
+     * front-channel `sid` (FCL §2 idempotence). An empty list means the
+     * logout has no replay key.
+     *
+     * The current format names its version, claim and digest
+     * (`v2:jti:sha256:<hex>`, `v2:sid:sha256:<hex>`), so a later digest is
+     * a new prefix in the same column, never a migration. The legacy
+     * formats are pinned here for as long as a row written by beta.9 or
+     * earlier can live (`oidc.backchannel_logout.max_retention_seconds`):
+     * bare SHA-256 hex of the `jti`, and `front:` plus SHA-224 hex of the
+     * `sid`. docs/stored-formats.md says when one can be dropped.
+     *
+     * @return list<string>
+     */
+    public static function replayKeys(LogoutTokenData $logoutToken): array
+    {
+        if ($logoutToken->tokenId !== null) {
+            return ['v2:jti:sha256:'.hash('sha256', $logoutToken->tokenId), hash('sha256', $logoutToken->tokenId)];
+        }
+
+        if ($logoutToken->channel === LogoutTokenData::FrontChannel && $logoutToken->sessionId !== null) {
+            return ['v2:sid:sha256:'.hash('sha256', $logoutToken->sessionId), 'front:'.hash('sha224', $logoutToken->sessionId)];
+        }
+
+        return [];
+    }
+
+    /**
+     * Whether an active signed revocation of this issuer is only findable by a
+     * replay key in a version this release cannot compute (written by a newer
+     * release, with its raw `jti` erased). Such a row may hold this very token,
+     * so the token is refused rather than accepted as new (fail closed, BCL
+     * §2.6). Only an unsupported rollback leaves such rows behind
+     * (docs/stored-formats.md); a row that still holds its `jti` is covered by
+     * the unique (`issuer`, `jti`) index.
+     */
+    private function hasUnreadableReplayEvidence(string $issuer): bool
+    {
+        return OidcLogoutRevocation::query()
+            ->where('issuer', $issuer)
+            ->whereNull('jti')
+            ->where('replay_key', 'like', 'v%')
+            ->where('replay_key', 'not like', 'v2:%')
+            ->where('expires_at', '>', Date::now())
+            ->exists();
     }
 
     /**

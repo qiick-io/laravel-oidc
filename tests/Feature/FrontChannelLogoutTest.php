@@ -145,8 +145,42 @@ it('keeps front-channel SID keys separate from signed back-channel JTI keys', fu
 
     $frontChannelRevocation = OidcLogoutRevocation::query()->where('channel', 'frontchannel')->sole();
 
-    expect($frontChannelRevocation->replay_key)->toStartWith('front:')
+    expect($frontChannelRevocation->replay_key)->toBe('v2:sid:sha256:'.hash('sha256', $sessionId))
         ->and(OidcLogoutRevocation::query()->distinct()->count('replay_key'))->toBe(2);
+});
+
+it('acknowledges a SID still revoked under the legacy front: key without a second row', function (): void {
+    Event::fake([OidcLogoutReceivedEvent::class]);
+    Config::set('oidc.frontchannel_logout.enabled', true);
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'sid' => 'legacy-sid',
+        'replay_key' => 'front:'.hash('sha224', 'legacy-sid'),
+        'channel' => 'frontchannel',
+        'received_at' => Date::now(),
+        'expires_at' => Date::now()->addHour(),
+    ]);
+
+    $this->get('/auth/oidc/frontchannel-logout?'.http_build_query(['iss' => $this->identityProvider->issuer, 'sid' => 'legacy-sid']))->assertOk();
+
+    expect(OidcLogoutRevocation::query()->sole()->replay_key)->toBe('front:'.hash('sha224', 'legacy-sid'));
+    Event::assertNotDispatched(OidcLogoutReceivedEvent::class);
+});
+
+it('replaces an expired legacy front: row with a current-format revocation', function (): void {
+    Config::set('oidc.frontchannel_logout.enabled', true);
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'sid' => 'legacy-sid',
+        'replay_key' => 'front:'.hash('sha224', 'legacy-sid'),
+        'channel' => 'frontchannel',
+        'received_at' => Date::now()->subHours(2),
+        'expires_at' => Date::now()->subHour(),
+    ]);
+
+    $this->get('/auth/oidc/frontchannel-logout?'.http_build_query(['iss' => $this->identityProvider->issuer, 'sid' => 'legacy-sid']))->assertOk();
+
+    expect(OidcLogoutRevocation::query()->sole()->replay_key)->toBe('v2:sid:sha256:'.hash('sha256', 'legacy-sid'));
 });
 
 it('refuses front-channel logout without both iss and sid', function (string $query): void {

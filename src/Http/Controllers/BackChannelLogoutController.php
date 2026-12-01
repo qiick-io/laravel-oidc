@@ -47,7 +47,8 @@ final class BackChannelLogoutController
     private function error(Request $request, Repository $config, string $description, bool $shouldLog = false): JsonResponse
     {
         $limit = $config->get('oidc.backchannel_logout.rejected_requests_per_minute');
-        $limiterKey = sprintf('oidc:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
+        // v1 names SHA-256 over the IP; a short-lived counter, so a new version just starts a new window.
+        $limiterKey = sprintf('oidc:v1:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
 
         if (is_int($limit) && RateLimiter::increment($limiterKey) > $limit) {
             return new JsonResponse(

@@ -13,6 +13,7 @@ The schema is final for 1.0; from the first 1.0 release candidate the migrations
 | `user_identities` | `format_version` is renamed `schema_version` (the fleet's name for a row-format version). |
 | `user_identities` | `provider_key` is `NOT NULL` with default `'default'`; the unique keys are (`issuer`, `subject`) and (`user_id`, `issuer`, `provider_key`). |
 | both | `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`) instead of `utf8mb4_bin`, so a trailing space no longer folds two identifiers into one. |
+| `oidc_logout_revocations` | `replay_key` is `VARCHAR(255)` instead of `CHAR(64)`; new rows store `v2:jti:sha256:<hex>` or `v2:sid:sha256:<hex>`. Restored rows keep their legacy keys, which are still enforced ([docs/stored-formats.md](./docs/stored-formats.md)). |
 | both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
 
 1. **Stop every writer first:** `php artisan down`, stop the queue workers (`php artisan queue:restart`, then make sure none is running) and the scheduler. From here until step 6 nothing may write to the two tables, or the backup misses a logout the IdP sent in between. Maintenance mode also answers the IdP's back-channel logout calls with 503, and an IdP may not retry them, so keep the window short.
@@ -32,6 +33,14 @@ The schema is final for 1.0; from the first 1.0 release candidate the migrations
 8. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
 
 The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JWKS are fetched again, logout revocations are read from the restored table (a cache miss never means "not revoked"), and a login started in the ten minutes before the deploy fails at the callback and has to be started again.
+
+### Versioned digests and session ciphertext
+
+Every stored digest and ciphertext now names its algorithm and version ([docs/stored-formats.md](./docs/stored-formats.md)). Nothing to do beyond recreating the tables above, but **deploy every instance at once and never roll back across this release**: a previous beta cannot read the new rows (its `replay_key` column is too short, and it would miss a replayed logout token whose `jti` was erased) and ends every session already written as `format_version` 3. Later format changes roll out reader first (see the docs page).
+
+- Logout replay keys written before the upgrade (bare SHA-256 of a `jti`, `front:` plus SHA-224 of a `sid`) are still checked, also on rows whose `jti` was erased.
+- Session identities are rewritten as `format_version` 3 on their first read, with the cipher that encrypted the `id_token`. From then on, **changing `app.cipher` ends every SSO session** (the users sign in again); rotating `APP_KEY` with `APP_PREVIOUS_KEYS` does not.
+- The back-channel rejection rate limiter key gains a version (`oidc:v1:backchannel-logout:…`): its one-minute counter starts again at the deploy.
 
 ### Personal data export
 

@@ -402,6 +402,12 @@ final readonly class AuthorizationCodeFlowService
      * either saved it would both find the pending login. An atomic cache add
      * decides; it lives as long as a pending login can.
      *
+     * The key is pinned: `v1` names SHA-256 over issuer, LF and state. A new
+     * digest must still add the v1 key in the same claim until every pending
+     * login of the old release is past PENDING_LOGIN_SECONDS, or a state
+     * claimed under one key could be claimed again under the other
+     * (docs/stored-formats.md).
+     *
      * Fails closed: a cache that cannot answer refuses the login, and the
      * per-request array store, which forgets the state at once, is refused
      * outside the app's tests.

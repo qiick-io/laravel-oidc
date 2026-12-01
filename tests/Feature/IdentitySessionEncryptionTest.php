@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
+use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Symfony\Component\HttpFoundation\Response;
@@ -45,7 +46,7 @@ it('stores the id_token encrypted and reads it back in clear', function (): void
 
     expect($idToken)->toStartWith('eyJ')
         ->and(substr_count($idToken, '.'))->toBe(2)
-        ->and($storedPayload['format_version'])->toBe(2)
+        ->and($storedPayload['format_version'])->toBe(3)
         ->and($storedPayload['id_token'])->not->toBe($idToken)
         ->and($storedPayload['id_token'])->not->toContain($idToken)
         ->and(Crypt::decryptString($storedPayload['id_token']))->toBe($idToken);
@@ -138,7 +139,7 @@ it('re-encrypts a version 1 pending identity from beta.6 when the challenge prom
     promoteParkedIdentity($session, 7);
     $storedPayload = $session->get(IdentitySessionService::SESSION_KEY);
 
-    expect($storedPayload['format_version'])->toBe(2)
+    expect($storedPayload['format_version'])->toBe(3)
         ->and(Crypt::decryptString($storedPayload['id_token']))->toBe('header.payload.signature')
         ->and(app(IdentitySessionService::class)->current($session)?->idToken)->toBe('header.payload.signature');
 });
@@ -156,7 +157,7 @@ it('reads no identity from a version 2 payload whose id_token is not a string', 
     expect(app(IdentitySessionService::class)->current($session))->toBeNull();
 });
 
-it('upgrades a version 1 session to version 2 the first time it is read', function (): void {
+it('upgrades a version 1 session to version 3 the first time it is read', function (): void {
     $session = session()->driver();
     $session->put(IdentitySessionService::SESSION_KEY, [
         'issuer' => 'https://idp.example.com/realms/test',
@@ -169,7 +170,7 @@ it('upgrades a version 1 session to version 2 the first time it is read', functi
     app(IdentitySessionService::class)->current($session);
     $storedPayload = $session->get(IdentitySessionService::SESSION_KEY);
 
-    expect($storedPayload['format_version'])->toBe(2)
+    expect($storedPayload['format_version'])->toBe(3)
         ->and(Crypt::decryptString($storedPayload['id_token']))->toBe('header.payload.signature');
 });
 
@@ -196,6 +197,61 @@ it('ends the session when the pending identity no longer reads at promotion', fu
 
     $this->actingAs(new GenericUser(['id' => 7, 'remember_token' => null]))
         ->withSession([IdentitySessionService::SESSION_KEY => $session->get(IdentitySessionService::SESSION_KEY)])
+        ->get('/probe')
+        ->assertSeeText('guest');
+});
+
+it('reads a version 2 session side by side and upgrades it to version 3 with its cipher', function (): void {
+    $session = session()->driver();
+    $session->put(IdentitySessionService::SESSION_KEY, [
+        'issuer' => 'https://idp.example.com/realms/test',
+        'subject' => 'user-42',
+        'id_token' => Crypt::encryptString('header.payload.signature'),
+        'authenticated_at' => time(),
+        'format_version' => 2,
+    ]);
+
+    expect(app(IdentitySessionService::class)->current($session)?->idToken)->toBe('header.payload.signature');
+
+    $storedPayload = $session->get(IdentitySessionService::SESSION_KEY);
+
+    expect($storedPayload['format_version'])->toBe(3)
+        ->and($storedPayload['id_token_cipher'])->toBe(strtolower((string) config('app.cipher')))
+        ->and(Crypt::decryptString($storedPayload['id_token']))->toBe('header.payload.signature');
+});
+
+it('fails closed on a version 3 id_token whose cipher is missing, unknown or no longer app.cipher', function (mixed $storedCipher): void {
+    $session = session()->driver();
+    $session->put(IdentitySessionService::SESSION_KEY, [
+        'issuer' => 'https://idp.example.com/realms/test',
+        'subject' => 'user-42',
+        'id_token' => Crypt::encryptString('header.payload.signature'),
+        'id_token_cipher' => $storedCipher,
+        'authenticated_at' => time(),
+        'format_version' => 3,
+    ]);
+
+    expect(app(IdentitySessionService::class)->current($session))->toBeNull();
+})->with([
+    'missing' => [null],
+    'unknown' => ['rot13'],
+    'another cipher than app.cipher' => ['aes-256-gcm'],
+]);
+
+it('ends the SSO session after an app.cipher change', function (): void {
+    Config::set('app.cipher', 'aes-256-cbc');
+    $storedPayload = (new IdentitySessionData(
+        issuer: 'https://idp.example.com/realms/test',
+        subject: 'user-42',
+        sessionId: 'sid-1',
+        idToken: 'header.payload.signature',
+        authenticatedAt: time(),
+    ))->toArray();
+
+    Config::set('app.cipher', 'aes-256-gcm');
+
+    $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
+        ->withSession([IdentitySessionService::SESSION_KEY => $storedPayload])
         ->get('/probe')
         ->assertSeeText('guest');
 });
