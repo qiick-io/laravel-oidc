@@ -10,7 +10,7 @@ Every hash or encrypted value the package stores names its algorithm and its for
 | legacy | `<64 hex>`: bare SHA-256 of the `jti` | beta.9 and earlier |
 | legacy | `front:<56 hex>`: SHA-224 of the `sid` | beta.9 and earlier |
 
-The column is `VARCHAR(128)`; the current form takes 78 characters, so a longer digest fits. `SessionRevocationService::replayKeys()` computes the current key and every legacy key of a logout. The current key is claimed through the unique (`issuer`, `replay_key`) index; in the same transaction, a row under any legacy key counts as the same claim. A signed token is refused as a replay (BCL §2.6) even when erasure cleared the row's raw `jti`, and a repeated front-channel notice is acknowledged without a second row (FCL §2). An expired legacy front-channel row is replaced by a current one.
+The column is `VARCHAR(255)`; the current form takes 78 characters, so a tagged SHA-512 (142) fits. `SessionRevocationService::replayKeys()` computes the current key and every legacy key of a logout. The current key is claimed through the unique (`issuer`, `replay_key`) index; in the same transaction, a row under any legacy key counts as the same claim. A signed token is refused as a replay (BCL §2.6) even when erasure cleared the row's raw `jti`, and a repeated front-channel notice is acknowledged without a second row (FCL §2). An expired legacy front-channel row is replaced by a current one.
 
 A mixed fleet during a rolling deploy stays safe: an old and a new server that both receive one signed token also collide on the unique (`issuer`, `jti`) index, and two rows for one front-channel `sid` only revoke the same session twice.
 

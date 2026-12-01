@@ -36,8 +36,8 @@ return new class extends Migration
             $table->string('jti')->nullable()->collation($caseExactCollation);
             // The digest survives scrubbing the raw token ID, preserving replay protection.
             // It names its version and digest (`v2:jti:sha256:<hex>`, 78 characters), so the
-            // width leaves room for a longer digest without a migration (docs/stored-formats.md).
-            $table->string('replay_key', 128)->nullable();
+            // width leaves room for a tagged SHA-512 (142) without a migration (docs/stored-formats.md).
+            $table->string('replay_key', 255)->nullable();
             $table->string('channel', 16)->default('backchannel');
             $table->dateTime('received_at');
             $table->dateTime('expires_at');
