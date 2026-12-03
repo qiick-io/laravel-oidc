@@ -3,10 +3,10 @@
 # (default 95) on its own. One pest --mutate invocation per class (pcov).
 # Never --covered-only, never || true, and no @pest-mutate-ignore in src/.
 #
-# CI splits the list into parallel shards: MUTATE_SHARD=i MUTATE_SHARDS=n runs
-# the classes at positions i, i+n, i+2n, ... (1-based). Without them, every
-# class runs, as locally. The shared PR plan can restrict the same list to
-# changed source paths through MUTATE_SCOPE=changed and MUTATE_CLASSES.
+# CI reserves the final shard for OidcServiceProvider and distributes the
+# remaining classes round-robin by list position. With one shard, every class
+# runs. The shared PR plan can restrict the same list to changed source paths
+# through MUTATE_SCOPE=changed and MUTATE_CLASSES.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -104,11 +104,18 @@ classes=(
 status=0
 
 for index in "${!classes[@]}"; do
-  if (( index % shards != shard - 1 )); then
-    continue
+  class="${classes[$index]}"
+  if (( shards > 1 )); then
+    class_shard=$(( index % (shards - 1) + 1 ))
+    if [[ "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
+      # Its mutants rerun most feature tests and take over 30 minutes in CI.
+      class_shard=$shards
+    fi
+    if (( class_shard != shard )); then
+      continue
+    fi
   fi
 
-  class="${classes[$index]}"
   relative_path="${class#Qiick\\Oidc\\}"
   source_path="src/${relative_path//\\//}.php"
   if [[ "$scope" == changed && $'\n'"$selected_paths"$'\n' != *$'\n'"$source_path"$'\n'* ]]; then
@@ -117,11 +124,6 @@ for index in "${!classes[@]}"; do
 
   class_paths="$paths"
   class_options=(--mutate --class="${class}" --min="${min}")
-  if [[ "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
-    # Most feature tests boot this provider. Run its mutants on two workers
-    # so their combined runtime leaves room for the rest of the shard.
-    class_options+=(--parallel --processes=2)
-  fi
   if [[ -z "${MUTATE_PATHS:-}" && "$class" == Qiick\\Oidc\\Erasure\\* ]]; then
     class_paths="tests/Feature/OidcEraserTest.php tests/Erasure"
   fi

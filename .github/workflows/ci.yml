@@ -191,10 +191,9 @@ jobs:
         run: vendor/bin/pest --group=real-transport --fail-on-empty-test-suite
 
   # Per-class mutation gate over every class with logic in src/ (packages 1.0
-  # checklist item 3): one pest --mutate per class, split round-robin across
-  # parallel shards so no job runs near its timeout. The shard count is the
-  # matrix length only (strategy.job-total): add a leg before the longest
-  # shard passes 30 minutes.
+  # checklist item 3): one pest --mutate per class. The last shard runs the
+  # service provider on its own. Other shards split the remaining classes
+  # round-robin. The matrix length (strategy.job-total) is the shard count.
   mutation-shards:
     name: Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: package-matrix
@@ -203,7 +202,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Checkout
         if: needs.package-matrix.outputs.mutate-scope == 'all' || needs.package-matrix.outputs.mutate-classes != '[]'
