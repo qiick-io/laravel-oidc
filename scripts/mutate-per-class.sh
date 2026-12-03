@@ -117,6 +117,11 @@ for index in "${!classes[@]}"; do
 
   class_paths="$paths"
   class_options=(--mutate --class="${class}" --min="${min}")
+  if [[ "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
+    # Most feature tests boot this provider. Run its mutants on two workers
+    # so their combined runtime leaves room for the rest of the shard.
+    class_options+=(--parallel --processes=2)
+  fi
   if [[ -z "${MUTATE_PATHS:-}" && "$class" == Qiick\\Oidc\\Erasure\\* ]]; then
     class_paths="tests/Feature/OidcEraserTest.php tests/Erasure"
   fi
