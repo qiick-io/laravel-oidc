@@ -21,6 +21,19 @@ use Qiick\Oidc\Tests\Support\User;
 pest()->extend(PackageTestCase::class)->in('Feature', 'Unit', 'Integration', 'Erasure');
 pest()->extend(ConcurrencyTestCase::class)->in('Concurrency');
 
+// Both commands reach oidc:configure. A mutant can bypass its --write-env
+// guard, so each test needs a file that later Testbench processes cannot load.
+pest()->in('Feature/CheckOidcSchemaTest.php', 'Feature/ConfigureCommandTest.php')
+    ->beforeEach(function (): void {
+        $this->environmentDirectory = sys_get_temp_dir().'/oidc-configure-'.bin2hex(random_bytes(4));
+        mkdir($this->environmentDirectory);
+        app()->useEnvironmentPath($this->environmentDirectory);
+    })
+    ->afterEach(function (): void {
+        @unlink($this->environmentDirectory.'/.env');
+        rmdir($this->environmentDirectory);
+    });
+
 /**
  * A request on the app with the given session, as the browser would send it.
  */
