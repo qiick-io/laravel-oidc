@@ -28,14 +28,13 @@ it('rejects both live tables from beta.9', function (): void {
             ->expectsOutputToContain('Missing unique on [user_identities (user_id, issuer, provider_key)]')
             ->expectsOutputToContain('Obsolete unique key on [user_identities (user_id, issuer)]')
             ->expectsOutputToContain('Column [oidc_logout_revocations.created_at] must be NOT NULL')
-            ->expectsOutputToContain('UPGRADING.md (Upgrading from a beta)')
-            ->assertFailed();
+            ->expectsOutputToContain('UPGRADING.md (Upgrading from a beta)');
 
         if (Schema::getConnection()->getDriverName() !== 'sqlite') {
             $check->expectsOutputToContain('Column [oidc_logout_revocations.replay_key] must use varchar(255)');
         }
 
-        $check->run();
+        $check->assertFailed()->run();
     } finally {
         // Restore the migration fixture for subsequent tests on persistent engines.
         foreach (glob(__DIR__.'/../../database/migrations/*.php') ?: [] as $fixture) {

@@ -178,7 +178,7 @@ final readonly class DiscoveryService
     }
 
     /**
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      *
      * @throws IdentityProviderRequestException
      */
@@ -189,7 +189,7 @@ final readonly class DiscoveryService
     }
 
     /**
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      */
     private function optionalUrl(array $metadata, string $key): ?string
     {
@@ -203,7 +203,7 @@ final readonly class DiscoveryService
      * malformed value is the spec default `false` (DISC §3, FCL §3, BCL §2.1,
      * RFC 9207 §3).
      *
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      */
     private function flag(array $metadata, string $key): bool
     {
@@ -211,7 +211,7 @@ final readonly class DiscoveryService
     }
 
     /**
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      * @return list<string>|null null when the key is absent
      */
     private function stringList(array $metadata, string $key): ?array
