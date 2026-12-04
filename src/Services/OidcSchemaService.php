@@ -1,0 +1,153 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Qiick\Oidc\Services;
+
+use Illuminate\Database\QueryException;
+use Illuminate\Database\Schema\Builder;
+use Illuminate\Support\Facades\Config;
+
+/**
+ * Compares the live deployment schema with the package's storage contract.
+ *
+ * @internal Not part of the public API.
+ */
+final class OidcSchemaService
+{
+    /** @return list<string> Schema mismatches; a disabled, uninstalled package may have no tables. */
+    public function problems(Builder $schema, bool $isEnabled): array
+    {
+        /** @var array{tables: array<string, array{columns: array<string, array{string, bool}>, indexes: array<string, list<string>>, case_exact: list<string>}>, types: array<string, array<string, string>>, collations: array<string, list<string|null>>} $contract */
+        $contract = require __DIR__.'/../../database/schema/oidc.php';
+        $driver = $schema->getConnection()->getDriverName();
+        $types = $contract['types'][$driver] ?? $contract['types']['mysql'];
+        $collations = $contract['collations'][$driver] ?? [];
+        $missingTables = [];
+        $problems = [];
+
+        foreach ($contract['tables'] as $table => $expected) {
+            try {
+                // Laravel's schema metadata methods read from the writer.
+                $columns = array_column($schema->getColumns($table), null, 'name');
+
+                if ($columns === []) {
+                    $missingTables[] = "Table [{$table}] is missing or not visible.";
+
+                    continue;
+                }
+
+                $problems = [
+                    ...$problems,
+                    ...$this->columnProblems($table, $columns, $expected['columns'], $types, $expected['case_exact'], $collations),
+                    ...$this->indexProblems($schema, $table, $expected['indexes']),
+                ];
+
+                if ($table === 'user_identities') {
+                    $users = Config::string('oidc.users.table', 'users');
+                    $problems = [...$problems, ...$this->foreignKeyProblems($schema, $table, ['user_id' => [$users, 'cascade']])];
+                }
+            } catch (QueryException) {
+                $problems[] = "Unable to inspect table [{$table}] on the write connection.";
+            }
+        }
+
+        if (! $isEnabled && count($missingTables) === count($contract['tables'])) {
+            return [];
+        }
+
+        return [...$missingTables, ...$problems];
+    }
+
+    /**
+     * @param  array<string, array{type: string, nullable: bool, collation: ?string}>  $columns
+     * @param  array<string, array{string, bool}>  $expectedColumns
+     * @param  array<string, string>  $types
+     * @param  list<string>  $caseExactColumns
+     * @param  list<string|null>  $collations
+     * @return list<string>
+     */
+    private function columnProblems(string $table, array $columns, array $expectedColumns, array $types, array $caseExactColumns, array $collations): array
+    {
+        $problems = [];
+
+        foreach ($expectedColumns as $column => [$type, $isNullable]) {
+            $name = "{$table}.{$column}";
+            $actual = $columns[$column] ?? null;
+
+            if ($actual === null) {
+                $problems[] = "Column [{$name}] is missing.";
+
+                continue;
+            }
+
+            if (preg_match('~\A(?:'.$types[$type].')\z~', $actual['type']) !== 1) {
+                $problems[] = "Column [{$name}] must use {$type}; found {$actual['type']}.";
+            }
+
+            if ($actual['nullable'] !== $isNullable) {
+                $nullability = $isNullable ? 'allow NULL' : 'be NOT NULL';
+                $problems[] = "Column [{$name}] must {$nullability}.";
+            }
+
+            if (in_array($column, $caseExactColumns, true) && ! in_array($actual['collation'], $collations, true)) {
+                $problems[] = "Column [{$name}] must use a case-exact collation.";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * @param  array<string, list<string>>  $expectedIndexes
+     * @return list<string>
+     */
+    private function indexProblems(Builder $schema, string $table, array $expectedIndexes): array
+    {
+        $actualIndexes = [];
+
+        foreach ($schema->getIndexes($table) as $index) {
+            $kind = $index['primary'] ? 'primary' : ($index['unique'] ? 'unique' : 'index');
+            $actualIndexes[$kind][] = implode(', ', $index['columns']);
+        }
+
+        $problems = [];
+
+        foreach ($expectedIndexes as $kind => $indexColumns) {
+            foreach (array_diff($indexColumns, $actualIndexes[$kind] ?? []) as $missingColumns) {
+                $problems[] = "Missing {$kind} on [{$table} ({$missingColumns})].";
+            }
+        }
+
+        if ($table === 'user_identities' && in_array('user_id, issuer', $actualIndexes['unique'] ?? [], true)) {
+            $problems[] = 'Obsolete unique key on [user_identities (user_id, issuer)] prevents linking multiple providers.';
+        }
+
+        return $problems;
+    }
+
+    /**
+     * @param  array<string, array{string, string}>  $expectedForeignKeys
+     * @return list<string>
+     */
+    private function foreignKeyProblems(Builder $schema, string $table, array $expectedForeignKeys): array
+    {
+        $actualForeignKeys = [];
+
+        foreach ($schema->getForeignKeys($table) as $foreignKey) {
+            $actualForeignKeys[] = [$foreignKey['columns'], $foreignKey['foreign_table'], $foreignKey['foreign_columns'], $foreignKey['on_delete']];
+        }
+
+        $problems = [];
+
+        foreach ($expectedForeignKeys as $column => [$reference, $deleteAction]) {
+            $prefixedReference = $schema->getConnection()->getTablePrefix().$reference;
+
+            if (! in_array([[$column], $prefixedReference, ['id'], $deleteAction], $actualForeignKeys, true)) {
+                $problems[] = "Foreign key [{$table}.{$column}] must reference [{$reference}.id] with ON DELETE {$deleteAction}.";
+            }
+        }
+
+        return $problems;
+    }
+}

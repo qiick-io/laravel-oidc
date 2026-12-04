@@ -128,7 +128,7 @@ final readonly class BackChannelLogoutService
     }
 
     /**
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      */
     private function optionalString(array $claims, string $name): ?string
     {

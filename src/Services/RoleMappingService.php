@@ -90,7 +90,7 @@ final readonly class RoleMappingService
      * The IdP role names in the login, or null when the claim is absent or
      * not the expected shape (then local roles stay as they are).
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      * @return list<string>|null
      */
     private function identityProviderRoles(array $claims): ?array

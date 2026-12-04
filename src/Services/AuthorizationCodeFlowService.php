@@ -294,7 +294,7 @@ final readonly class AuthorizationCodeFlowService
      * required (3.1.2.1) and must not be older than max_age, with the
      * configured clock leeway.
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      *
      * @throws InvalidTokenException
      */
@@ -329,7 +329,7 @@ final readonly class AuthorizationCodeFlowService
      * only means "MFA not proven", unless oidc.mfa.require_requested_acr
      * makes it a refusal.
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      * @param  list<string>|null  $requestedAcrValues  empty: any `acr` will do
      *
      * @throws InvalidTokenException when the requested acr is required and missing

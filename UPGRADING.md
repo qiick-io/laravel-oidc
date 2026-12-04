@@ -4,9 +4,9 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
-### Recreate the package tables (pre-RC schema freeze)
+### Upgrading from a beta
 
-The schema is final for 1.0; from the first 1.0 release candidate the migrations only move forward. The changes are folded into the two `create_` migrations, so a beta install, and an install of any `v0.x` tag (they predate the 1.0 line, see [the decision](./docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md)), recreates both tables instead of running a new migration:
+Published betas are disposable. The changes are folded into the two create migrations, so `migrate` on its own leaves an existing beta schema in place. `php artisan oidc:check` reports live schema drift and exits non-zero. Recreate both tables on the verified beta connection. The same applies to the older `v0.x` tags, which predate the 1.0 line. See [the migration freeze decision](./docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md).
 
 | Table | Change |
 | --- | --- |
@@ -16,11 +16,11 @@ The schema is final for 1.0; from the first 1.0 release candidate the migrations
 | `oidc_logout_revocations` | `replay_key` is `VARCHAR(255)` instead of `CHAR(64)`; new rows store `v2:jti:sha256:<hex>` or `v2:sid:sha256:<hex>`. Restored rows keep their legacy keys, which are still enforced ([docs/stored-formats.md](./docs/stored-formats.md)). |
 | both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
 
-1. **Stop every writer first:** `php artisan down`, stop the queue workers (`php artisan queue:restart`, then make sure none is running) and the scheduler. From here until step 6 nothing may write to the two tables, or the backup misses a logout the IdP sent in between. Maintenance mode also answers the IdP's back-channel logout calls with 503, and an IdP may not retry them, so keep the window short.
+1. **Stop every writer first:** `php artisan down`, stop the queue workers (`php artisan queue:restart`, then make sure none is running) and the scheduler. Keep writers stopped until the replacement tables pass the deploy check. Maintenance mode answers the IdP's back-channel logout calls with 503, and an IdP may not retry them, so keep the window short.
 2. **Back up both tables, data only** (for example `mysqldump --no-create-info <db> user_identities oidc_logout_revocations`, or `pg_dump --data-only -t user_identities -t oidc_logout_revocations`). Keep `oidc_logout_revocations`: it holds which sessions the IdP logged out and the replay evidence of signed logout tokens.
 3. **Adapt the dump to the new columns:** rename `format_version` to `schema_version` in `user_identities`, write `'default'` where `provider_key` is `NULL`, and write the current UTC time where `created_at` or `updated_at` is `NULL` in either table (both are now `NOT NULL`).
 4. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
-5. Drop both tables, delete their two rows from `migrations`, and run `php artisan migrate`. On a disposable local database, `php artisan migrate:fresh --seed` does all of this.
+5. Drop only these two tables and delete only their `2026_11_05_000000_create_user_identities_table` and `2026_11_22_000000_create_oidc_logout_revocations_table` rows from `migrations`. Run `php artisan migrate --path=vendor/qiick/laravel-oidc/database/migrations` if the package loads its migrations. If you publish them, pass each `database/migrations/<file>.php` as a separate `--path` option. On a wholly disposable local database, `php artisan migrate:fresh --seed` recreates every table.
 6. **Restore both tables.** On PostgreSQL the restored ids leave the new `bigserial` sequences at 1, so reset them before any insert:
 
    ```sql
@@ -31,6 +31,11 @@ The schema is final for 1.0; from the first 1.0 release candidate the migrations
    MySQL and MariaDB move `AUTO_INCREMENT` past the restored ids themselves.
 7. **If you cannot restore `oidc_logout_revocations`,** a session the IdP logged out could resume, and a signed logout token could be replayed until it expires. End every SSO session before reopening traffic: clear the session store (or truncate `sessions`), clear the users' `remember_token` column (`UPDATE users SET remember_token = NULL`), and with the `cookie` session driver rotate `APP_KEY` without keeping the old key in `APP_PREVIOUS_KEYS`. Keep maintenance mode on until every logout token the IdP issued before the upgrade has expired (its `exp`, plus `oidc.id_token.leeway_seconds`): until then such a token could be replayed.
 8. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
+9. Run `php artisan oidc:check` before reopening traffic.
+
+Recreating the tables without restoring data removes linked OIDC identities,
+link snapshots, logout revocations and replay history. Local user accounts
+remain in their own table. Users need to sign in and link again where required.
 
 The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JWKS are fetched again, logout revocations are read from the restored table (a cache miss never means "not revoked"), and a login started in the ten minutes before the deploy fails at the callback and has to be started again.
 

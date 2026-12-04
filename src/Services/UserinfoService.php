@@ -28,7 +28,7 @@ final readonly class UserinfoService
     ) {}
 
     /**
-     * @return array<string, mixed> the userinfo claims; empty when the IdP has no userinfo endpoint
+     * @return array<array-key, mixed> the userinfo claims; empty when the IdP has no userinfo endpoint
      *
      * @throws IdentityProviderRequestException when the request fails
      * @throws InvalidTokenException when `sub` does not match the id_token

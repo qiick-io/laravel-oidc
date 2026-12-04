@@ -21,7 +21,9 @@ use Throwable;
 final readonly class AuthenticatedIdentityData
 {
     /**
-     * @param  array<string, mixed>  $claims  the validated id_token claims
+     * PHP decodes numeric JSON claim names as integer array keys.
+     *
+     * @param  array<array-key, mixed>  $claims  verified claims plus permitted UserInfo claims
      * @param  bool  $isRequestedAuthenticationContextMet  false when the login asked for an `acr` and the
      *                                                     id_token has none of the requested values
      */

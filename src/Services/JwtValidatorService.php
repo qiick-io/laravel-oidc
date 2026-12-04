@@ -65,7 +65,7 @@ final readonly class JwtValidatorService
     }
 
     /**
-     * @return array<string, mixed> the verified claims
+     * @return array<array-key, mixed> the verified claims
      *
      * @throws InvalidTokenException when the token fails any check
      * @throws IdentityProviderRequestException when the JWKS cannot be fetched
@@ -139,7 +139,7 @@ final readonly class JwtValidatorService
      * set from Laravel's clock (so `Date::setTestNow()` works) and restored
      * afterwards, so other users of php-jwt in the app are not affected.
      *
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws InvalidTokenException
      */
@@ -192,12 +192,11 @@ final readonly class JwtValidatorService
             throw new InvalidTokenException('Token payload is not a JSON object.');
         }
 
-        /** @var array<string, mixed> $claims */
         return $claims;
     }
 
     /**
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      *
      * @throws InvalidTokenException
      */
@@ -235,7 +234,7 @@ final readonly class JwtValidatorService
      * php-jwt checks `exp` and `iat` only when present, and skips `iat` when
      * `nbf` is set. Both are required by OIDC, so they are checked here too.
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      *
      * @throws InvalidTokenException
      */

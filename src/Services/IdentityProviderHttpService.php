@@ -35,7 +35,7 @@ final readonly class IdentityProviderHttpService
 
     /**
      * @param  array<string, string>  $headers
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws IdentityProviderRequestException
      */
@@ -55,7 +55,7 @@ final readonly class IdentityProviderHttpService
      *
      * @param  array<string, string>  $form
      * @param  array<string, string>  $headers
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws IdentityProviderRequestException
      */
@@ -107,7 +107,7 @@ final readonly class IdentityProviderHttpService
 
     /**
      * @param  callable(OutboundRequest): void  $configure
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws IdentityProviderRequestException
      */
@@ -160,7 +160,6 @@ final readonly class IdentityProviderHttpService
             throw new IdentityProviderRequestException("OIDC response from [{$host}] is not a JSON object.");
         }
 
-        /** @var array<string, mixed> $payload */
         return $payload;
     }
 }
