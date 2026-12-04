@@ -29,6 +29,11 @@ final class OidcSchemaService
         foreach ($contract['tables'] as $table => $expected) {
             try {
                 // Laravel's schema metadata methods read from the writer.
+                /**
+                 * Laravel 12's builder PHPDoc omits the collation supplied by its query processors.
+                 *
+                 * @var array<string, array{type: string, nullable: bool, collation: ?string}> $columns
+                 */
                 $columns = array_column($schema->getColumns($table), null, 'name');
 
                 if ($columns === []) {
@@ -134,7 +139,14 @@ final class OidcSchemaService
     {
         $actualForeignKeys = [];
 
-        foreach ($schema->getForeignKeys($table) as $foreignKey) {
+        /**
+         * Laravel 12's builder PHPDoc leaves the foreign key rows untyped.
+         *
+         * @var list<array{columns: list<string>, foreign_table: string, foreign_columns: list<string>, on_delete: ?string}> $foreignKeys
+         */
+        $foreignKeys = $schema->getForeignKeys($table);
+
+        foreach ($foreignKeys as $foreignKey) {
             $actualForeignKeys[] = [$foreignKey['columns'], $foreignKey['foreign_table'], $foreignKey['foreign_columns'], $foreignKey['on_delete']];
         }
 
