@@ -6,10 +6,12 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
 
-it('passes the deploy check after a fresh migration', function (): void {
+it('passes the deploy check after a fresh migration without writing the environment file', function (): void {
     fakeProvider();
 
     $this->artisan('oidc:check')->assertSuccessful();
+
+    expect(app()->environmentFilePath())->not->toBeFile();
 });
 
 it('rejects both live tables from beta.9', function (): void {

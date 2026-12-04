@@ -42,17 +42,6 @@ function statusesByCheck(array $report): array
     return array_column($report['checks'], 'status', 'check');
 }
 
-beforeEach(function (): void {
-    $this->environmentDirectory = sys_get_temp_dir().'/oidc-configure-'.bin2hex(random_bytes(4));
-    mkdir($this->environmentDirectory);
-    app()->useEnvironmentPath($this->environmentDirectory);
-});
-
-afterEach(function (): void {
-    @unlink($this->environmentDirectory.'/.env');
-    @rmdir($this->environmentDirectory);
-});
-
 it('passes for a working IdP and lists the URIs to register', function (): void {
     FakeIdentityProvider::fake();
 
