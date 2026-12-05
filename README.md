@@ -13,7 +13,7 @@
 PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Actions and JavaScript/TypeScript.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
-[![PHP](https://img.shields.io/badge/PHP-%5E8.3-777BB4?logo=php&logoColor=white)](./composer.json)
+[![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4?logo=php&logoColor=white)](./composer.json)
 [![Laravel](https://img.shields.io/badge/Laravel-12%20%7C%2013-FF2D20?logo=laravel&logoColor=white)](./composer.json)
 [![Version](https://img.shields.io/badge/version-1.0.0--beta.9-orange.svg)](./CHANGELOG.md)
 
@@ -25,15 +25,22 @@ SSO is optional. An app that installs the package keeps its local login (email a
 
 ## Requirements
 
-- PHP 8.3, 8.4 or 8.5 (`^8.3` in `composer.json`)
+- PHP 8.4 or later in the 8.x series (`^8.4` in `composer.json`)
 - Laravel 12 or 13 (`illuminate/*` `^12.0 || ^13.0`)
+- `qiick/laravel-outbound` `^0.2.0-beta.5 || ^1.0` on `develop`
 
-CI runs Pest on every cell of PHP 8.3/8.4/8.5 × Laravel 12/13 × lowest/stable, plus end-to-end jobs against Keycloak 26, Signaculum and Zitadel.
+CI runs Pest on every cell of PHP 8.4/8.5 × Laravel 12/13 × lowest/stable, plus end-to-end jobs against Keycloak 26, Signaculum and Zitadel.
 
 ## Installation
 
+**1.0 release blocker.** The first release candidate and stable 1.0 require
+stable `qiick/laravel-outbound:^1.0`. Outbound 1.0 must ship first. See
+[OIDC issue #82](https://github.com/qiick-io/laravel-oidc/issues/82).
+
+To install the latest tagged beta with a compatible Outbound beta:
+
 ```bash
-composer require qiick/laravel-oidc
+composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.5@beta'
 php artisan vendor:publish --tag=oidc-config
 php artisan migrate   # user_identities and oidc_logout_revocations
 php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client-id=my-app --client-secret=...
@@ -421,6 +428,11 @@ What the package defends against, and what it leaves to the app and the IdP. Dec
 ## Migrating Externa and Excubia App
 
 [`docs/MIGRATION.md`](./docs/MIGRATION.md) replaces the copied Socialite client step by step. It covers the behaviour changes to announce, `oidc:import-legacy-subjects` for `users.oidc_sub`, settings from the database, provisioning, 2FA, SSO-only mode, the login page, logout, the files to delete and the tests.
+
+## Documentation
+
+- [Upgrade guide](./UPGRADING.md)
+- [Dependency register](./docs/dependencies.md)
 
 ## Development
 
