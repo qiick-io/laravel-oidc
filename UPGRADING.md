@@ -120,10 +120,14 @@ The package migrations still load by default. An app that publishes them
 
 ## From any beta to 1.0.0-beta.9, in one pass
 
+Before adopting the first release candidate or stable 1.0, move the host to
+stable `qiick/laravel-outbound:^1.0`. The commands below target the beta line.
+See [OIDC issue #82](https://github.com/qiick-io/laravel-oidc/issues/82).
+
 1. Update OIDC and Outbound together. If the app still uses the Outbound beta, require it explicitly in the root project.
 
    ```bash
-   composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.4' --with-all-dependencies
+   composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.5@beta' --with-all-dependencies
    ```
 
    A compatible Outbound `^1.0` release also satisfies OIDC. Follow Outbound's upgrade notes for any webhook tables you use.
@@ -199,8 +203,7 @@ RP-initiated logout now sends a `state` and, by default, asks the IdP to return 
 #### Composer
 
 ```bash
-composer require qiick/laravel-oidc:^1.0@beta
-# pulls qiick/laravel-outbound:^0.1 transitively
+composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.5@beta'
 ```
 
 No separate outbound publish is required for OIDC. Keep using the OIDC config keys below.
