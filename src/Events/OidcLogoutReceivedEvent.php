@@ -9,8 +9,8 @@ namespace Qiick\Oidc\Events;
  * the revocation is stored. Products listen to it to
  * write their activity log without a package table.
  *
- * `channel` is `backchannel` or `frontchannel`. It carries no token: `sessionIdHash` is the SHA-256 of the IdP session id
- * (`sid`), enough to correlate entries without storing the identifier itself.
+ * `channel` is `backchannel` or `frontchannel`. When the logout names a sid,
+ * `sessionIdHash` is its versioned `v1:sha256:<hex>` digest for log correlation.
  */
 final readonly class OidcLogoutReceivedEvent
 {

@@ -21,6 +21,7 @@ Workspace or Signaculum) and is the shared SSO login of the qiick apps.
 
 - [Public API](public-api.md) — the `@api` surface and the deprecation policy.
 - [Dependencies](dependencies.md) — the `composer.json` require tree.
+- [Cryptography](cryptography.md) — the algorithm policy, key rotation and stored formats.
 
 ## Explanation
 

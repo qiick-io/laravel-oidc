@@ -113,13 +113,13 @@ source "${RUN_STATE_DIR}/env.sh"
 
 CLIENT_ID="$(php -r 'echo json_decode(file_get_contents(getenv("SIGNACULUM_CREDENTIALS")), true, 512, JSON_THROW_ON_ERROR)["client_id"];')"
 CLIENT_SECRET="$(php -r 'echo json_decode(file_get_contents(getenv("SIGNACULUM_CREDENTIALS")), true, 512, JSON_THROW_ON_ERROR)["client_secret"];')"
-ORG_SLUG="$(php -r 'echo json_decode(file_get_contents(getenv("SIGNACULUM_CREDENTIALS")), true, 512, JSON_THROW_ON_ERROR)["organization_slug"];')"
+ORGANISATION_ID="$(php -r 'echo json_decode(file_get_contents(getenv("SIGNACULUM_CREDENTIALS")), true, 512, JSON_THROW_ON_ERROR)["organisation_id"];')"
 TOTP_SECRET="$(php -r 'echo json_decode(file_get_contents(getenv("SIGNACULUM_CREDENTIALS")), true, 512, JSON_THROW_ON_ERROR)["users"]["mfa"]["totp_secret"];')"
 
 cat >> "${RUN_STATE_DIR}/env.sh" <<EOF
 export SIGNACULUM_CLIENT_ID='${CLIENT_ID}'
 export SIGNACULUM_CLIENT_SECRET='${CLIENT_SECRET}'
-export SIGNACULUM_ORG_SLUG='${ORG_SLUG}'
+export SIGNACULUM_ORGANISATION_ID='${ORGANISATION_ID}'
 export SIGNACULUM_TOTP_SECRET='${TOTP_SECRET}'
 EOF
 

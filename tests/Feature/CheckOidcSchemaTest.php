@@ -26,6 +26,7 @@ it('rejects both live tables from beta.9', function (): void {
     try {
         $check = $this->artisan('oidc:check')
             ->expectsOutputToContain('Column [user_identities.schema_version] is missing')
+            ->expectsOutputToContain('Column [user_identities.last_id_token_alg] must use text')
             ->expectsOutputToContain('Column [user_identities.provider_key] must be NOT NULL')
             ->expectsOutputToContain('Missing unique on [user_identities (user_id, issuer, provider_key)]')
             ->expectsOutputToContain('Obsolete unique key on [user_identities (user_id, issuer)]')

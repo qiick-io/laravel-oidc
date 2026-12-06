@@ -12,13 +12,14 @@ Published betas are disposable. The changes are folded into the two create migra
 | --- | --- |
 | `user_identities` | `format_version` is renamed `schema_version` (the fleet's name for a row-format version). |
 | `user_identities` | `provider_key` is `NOT NULL` with default `'default'`; the unique keys are (`issuer`, `subject`) and (`user_id`, `issuer`, `provider_key`). |
+| `user_identities` | `last_id_token_alg` is nullable `TEXT` with room for longer signing algorithm identifiers. |
 | both | `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`) instead of `utf8mb4_bin`, so a trailing space no longer folds two identifiers into one. |
 | `oidc_logout_revocations` | `replay_key` is `VARCHAR(255)` instead of `CHAR(64)`; new rows store `v2:jti:sha256:<hex>` or `v2:sid:sha256:<hex>`. Restored rows keep their legacy keys, which are still enforced ([docs/stored-formats.md](./docs/stored-formats.md)). |
 | both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
 
 1. **Stop every writer first:** `php artisan down`, stop the queue workers (`php artisan queue:restart`, then make sure none is running) and the scheduler. Keep writers stopped until the replacement tables pass the deploy check. Maintenance mode answers the IdP's back-channel logout calls with 503, and an IdP may not retry them, so keep the window short.
 2. **Back up both tables, data only** (for example `mysqldump --no-create-info <db> user_identities oidc_logout_revocations`, or `pg_dump --data-only -t user_identities -t oidc_logout_revocations`). Keep `oidc_logout_revocations`: it holds which sessions the IdP logged out and the replay evidence of signed logout tokens.
-3. **Adapt the dump to the new columns:** rename `format_version` to `schema_version` in `user_identities`, write `'default'` where `provider_key` is `NULL`, and write the current UTC time where `created_at` or `updated_at` is `NULL` in either table (both are now `NOT NULL`).
+3. **Adapt the dump to the new columns.** Rename `format_version` to `schema_version` in `user_identities`, write `'default'` where `provider_key` is `NULL`, and write the current UTC time where `created_at` or `updated_at` is `NULL` in either table (both are now `NOT NULL`). If the beta used a non-UTC app time zone, review the timestamps before restoring. Beta `last_auth_time_at` and revocation `expires_at` were already written in UTC, while `last_login_at`, `received_at`, and automatic `created_at` and `updated_at` used local wall time. Convert the local values using the time zone in effect when they were written. If you cannot establish which instants the revocation rows represent, reset the ledger and follow step 7 before reopening traffic.
 4. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
 5. Drop only these two tables and delete only their `2026_11_05_000000_create_user_identities_table` and `2026_11_22_000000_create_oidc_logout_revocations_table` rows from `migrations`. Run `php artisan migrate --path=vendor/qiick/laravel-oidc/database/migrations` if the package loads its migrations. If you publish them, pass each `database/migrations/<file>.php` as a separate `--path` option. On a wholly disposable local database, `php artisan migrate:fresh --seed` recreates every table.
 6. **Restore both tables.** On PostgreSQL the restored ids leave the new `bigserial` sequences at 1, so reset them before any insert:
@@ -46,6 +47,13 @@ Every stored digest and ciphertext now names its algorithm and version ([docs/st
 - Logout replay keys written before the upgrade (bare SHA-256 of a `jti`, `front:` plus SHA-224 of a `sid`) are still checked, also on rows whose `jti` was erased.
 - Session identities are rewritten as `format_version` 3 on their first read, with the cipher that encrypted the `id_token`. From then on, **changing `app.cipher` ends every SSO session** (the users sign in again); rotating `APP_KEY` with `APP_PREVIOUS_KEYS` does not.
 - The back-channel rejection rate limiter key gains a version (`oidc:v1:backchannel-logout:…`): its one-minute counter starts again at the deploy.
+- `OidcLogoutReceivedEvent::$sessionIdHash` now carries a `v1:sha256:` prefix. For correlation across the upgrade, treat a bare 64-character hexadecimal hash in existing activity logs as legacy SHA-256. Store the tagged value on new entries.
+
+### Login events, roles, and session routes
+
+- Update listeners for `OidcIdentityLinkedEvent`, `OidcLoginSucceededEvent` and `OidcUserProvisionedEvent` and drain or retire any queued jobs carrying the earlier event payloads before deploying. The new payload contains `identityPublicId`. Resolve the identity by `UserIdentity::where('public_id', $event->identityPublicId)->first()` when needed. Use `UserClaimSynchronizationContract` for request-time access to the validated claims.
+- Replace any slug in `oidc.roles.organisation` with the immutable `id` from the IdP's organisation membership claim. If a slug was used, review existing assignments of mapped roles before deploying.
+- Register `EnsureOidcSessionIsActiveMiddleware` on each route group that uses session authentication outside `web`, after session startup and before authentication. See the [Sanctum example](./README.md#back-channel-logout).
 
 ### Personal data export
 

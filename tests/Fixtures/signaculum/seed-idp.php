@@ -135,8 +135,7 @@ $credentials = [
     'issuer' => $issuer,
     'client_id' => (string) $client->getKey(),
     'client_secret' => (string) $plainSecret,
-    'organization_id' => (string) $organization->getKey(),
-    'organization_slug' => 'acme',
+    'organisation_id' => (string) $organization->getKey(),
     'redirect_uri' => $redirectUri,
     'post_logout_redirect_uri' => $postLogoutRedirectUri,
     'backchannel_logout_uri' => $backchannelUri,
@@ -161,5 +160,5 @@ file_put_contents(
 fwrite(STDOUT, json_encode([
     'credentials_path' => $credentialsPath,
     'client_id' => $credentials['client_id'],
-    'organization_slug' => $credentials['organization_slug'],
+    'organisation_id' => $credentials['organisation_id'],
 ], JSON_UNESCAPED_SLASHES).PHP_EOL);

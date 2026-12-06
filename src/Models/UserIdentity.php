@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\MySqlConnection;
 use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
+use Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait;
 
 /**
  * An SSO identity (issuer, subject) linked to a local user.
@@ -46,6 +47,7 @@ class UserIdentity extends Model
 {
     use GuardsIdByDefaultTrait;
     use HasUuids;
+    use StoresUtcDatesTrait;
 
     /**
      * The provider key of the one configured OpenID Provider. The multi-provider

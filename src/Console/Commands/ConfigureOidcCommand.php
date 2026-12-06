@@ -32,8 +32,8 @@ use Qiick\Oidc\Services\JwtValidatorService;
  *
  * It reads the current settings, overridden by the options, then checks the
  * discovery document and the capabilities it advertises, the JWKS, the
- * signing algorithms, the redirect and logout URIs, that `app.timezone` is
- * UTC, that the cache store can make each login state single-use, the
+ * signing algorithms, the redirect and logout URIs, the app time zone,
+ * whether the cache store can make each login state single-use, the
  * front-channel logout setup when it is on, MFA and, in SSO-only mode,
  * that a break-glass account exists. It
  * prints the URIs to register at the IdP. With `--write-env` it writes the
@@ -312,10 +312,7 @@ final class ConfigureOidcCommand extends Command
     }
 
     /**
-     * The package stores `last_login_at`, `last_auth_time_at` and the logout
-     * revocation times as plain `timestamp` columns, which carry no zone, and
-     * reads them back in `app.timezone`. Only
-     * UTC keeps them comparable across apps and with the IdP's epoch claims.
+     * Keep reporting the host time zone for existing JSON consumers.
      */
     private function checkTimezone(): void
     {
@@ -327,7 +324,7 @@ final class ConfigureOidcCommand extends Command
             return;
         }
 
-        $this->record('timezone', 'warning', "app.timezone is {$timezone}; the package expects UTC in its timestamp columns, so set it to UTC.");
+        $this->record('timezone', 'ok', "app.timezone is {$timezone}. OIDC tables use UTC.");
     }
 
     /**

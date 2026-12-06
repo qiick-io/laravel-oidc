@@ -46,7 +46,7 @@ final readonly class SessionRevocationService
      */
     public function revoke(LogoutTokenData $logoutToken): void
     {
-        $receivedAt = Date::now();
+        $receivedAt = Date::now('UTC');
         $expiresAt = $this->expiresAt($receivedAt->getTimestamp(), $logoutToken->expiresAt);
         $replayKeys = self::replayKeys($logoutToken);
         $replayKey = $replayKeys[0] ?? null;
@@ -85,7 +85,7 @@ final readonly class SessionRevocationService
                     // Callers set backchannel or frontchannel; the DB default is backchannel.
                     'channel' => $logoutToken->channel,
                     'received_at' => $receivedAt,
-                    'expires_at' => Date::createFromTimestamp($expiresAt),
+                    'expires_at' => Date::createFromTimestamp($expiresAt, 'UTC'),
                 ]);
 
                 return true;
@@ -157,7 +157,7 @@ final readonly class SessionRevocationService
             ->whereNull('jti')
             ->where('replay_key', 'like', 'v%')
             ->where('replay_key', 'not like', 'v2:%')
-            ->where('expires_at', '>', Date::now())
+            ->where('expires_at', '>', Date::now('UTC'))
             ->exists();
     }
 
@@ -175,7 +175,7 @@ final readonly class SessionRevocationService
                 channel: $logoutToken->channel,
                 issuer: $logoutToken->issuer,
                 subject: $logoutToken->subject,
-                sessionIdHash: $logoutToken->sessionId !== null ? hash('sha256', $logoutToken->sessionId) : null,
+                sessionIdHash: $logoutToken->sessionId !== null ? 'v1:sha256:'.hash('sha256', $logoutToken->sessionId) : null,
             ));
         } catch (Throwable $throwable) {
             Log::error('OidcLogoutReceivedEvent listener failed; the logout itself is stored.', [
@@ -224,7 +224,7 @@ final readonly class SessionRevocationService
      */
     private function isRevokedInTable(IdentitySessionData $identity): bool
     {
-        $now = Date::now();
+        $now = Date::now('UTC');
 
         if ($identity->sessionId !== null) {
             $sessionRevocation = OidcLogoutRevocation::query()
@@ -250,7 +250,7 @@ final readonly class SessionRevocationService
             ->where('sub', $identity->subject)
             ->whereNull('sid')
             ->where('expires_at', '>', $now)
-            ->where('received_at', '>=', Date::createFromTimestamp($identity->authenticatedAt))
+            ->where('received_at', '>=', Date::createFromTimestamp($identity->authenticatedAt, 'UTC'))
             ->orderByDesc('received_at')
             ->first();
 

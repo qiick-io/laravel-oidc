@@ -39,7 +39,7 @@ it('reports a back-channel logout with the subject and a hash of the sid', funct
     Event::assertDispatched(OidcLogoutReceivedEvent::class, fn (OidcLogoutReceivedEvent $event): bool => $event->channel === 'backchannel'
         && $event->issuer === $this->identityProvider->issuer
         && $event->subject === 'fake-subject-1'
-        && $event->sessionIdHash === hash('sha256', 'fake-session-1'));
+        && $event->sessionIdHash === 'v1:sha256:'.hash('sha256', 'fake-session-1'));
 });
 
 it('reports a sub-only back-channel logout without a sid hash', function (): void {
@@ -55,7 +55,7 @@ it('reports a front-channel logout without a subject', function (): void {
     Event::assertDispatched(OidcLogoutReceivedEvent::class, fn (OidcLogoutReceivedEvent $event): bool => $event->channel === 'frontchannel'
         && $event->issuer === $this->identityProvider->issuer
         && $event->subject === null
-        && $event->sessionIdHash === hash('sha256', 'fake-session-1'));
+        && $event->sessionIdHash === 'v1:sha256:'.hash('sha256', 'fake-session-1'));
 });
 
 it('reports nothing for a refused or replayed logout', function (): void {

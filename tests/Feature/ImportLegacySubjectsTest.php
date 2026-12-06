@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -73,6 +74,25 @@ it('imports legacy subjects with the configured issuer and is idempotent', funct
     $this->artisan('oidc:import-legacy-subjects')
         ->expectsOutputToContain('Imported 0 identities for issuer https://idp.example.com/realms/externa; 1 already linked, 0 conflicts.')
         ->assertSuccessful();
+});
+
+it('imports timestamps in UTC in a non-UTC app', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    Config::set('app.timezone', 'Europe/Rome');
+    date_default_timezone_set('Europe/Rome');
+
+    try {
+        Date::setTestNow(Date::parse('2026-12-06T14:00:00Z'));
+        localUser('ada@example.com', ['oidc_sub' => 'sub-ada']);
+
+        $this->artisan('oidc:import-legacy-subjects')->assertSuccessful();
+
+        $identity = UserIdentity::query()->sole();
+        expect($identity->getRawOriginal('created_at'))->toBe('2026-12-06 14:00:00')
+            ->and($identity->getRawOriginal('updated_at'))->toBe('2026-12-06 14:00:00');
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
 });
 
 it('lets the imported identity sign in through SSO', function (): void {

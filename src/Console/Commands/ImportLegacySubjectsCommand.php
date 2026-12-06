@@ -149,14 +149,15 @@ final class ImportLegacySubjectsCommand extends Command
         // insertOrIgnore is atomic on every database: a login that
         // linked the user or this sub after the checks above makes it
         // insert nothing, and the row it wrote is reported instead.
+        $now = Date::now('UTC');
         $isInserted = $isDryRun || UserIdentity::query()->insertOrIgnore([
             'public_id' => (new UserIdentity)->newUniqueId(),
             'user_id' => $user->getKey(),
             'issuer' => $issuer,
             'subject' => $subject,
             'link_method' => 'legacy_import',
-            'created_at' => Date::now(),
-            'updated_at' => Date::now(),
+            'created_at' => $now,
+            'updated_at' => $now,
         ]) === 1;
 
         if ($isInserted) {

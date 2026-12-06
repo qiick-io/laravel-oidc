@@ -72,7 +72,7 @@ return new class extends Migration
             $table->dateTime('last_auth_time_at')->nullable();
             $table->string('last_acr')->nullable();
             $table->json('last_amr')->nullable();
-            $table->string('last_id_token_alg', 16)->nullable();
+            $table->text('last_id_token_alg')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);
             $table->json('metadata')->nullable();
             $table->dateTime('created_at');

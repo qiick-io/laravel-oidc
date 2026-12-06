@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Data\LogoutTokenData;
@@ -102,6 +103,32 @@ it('preserves the anonymised identity and revocation rows without any link back 
         ->and($identity->fresh()->public_id)->not->toBe($identity->public_id)
         ->and($identity->fresh()->user_id)->toBeNull()
         ->and($user->fresh())->not->toBeNull();
+});
+
+it('keeps the unlinkable identity marker when pruning old revocations', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    Config::set('app.timezone', 'Europe/Rome');
+    date_default_timezone_set('Europe/Rome');
+
+    try {
+        Date::setTestNow(Date::parse('2026-12-06T14:00:00Z'));
+        $user = localUser();
+        $identity = linkIdentity($user);
+        app(SessionRevocationService::class)->revoke(new LogoutTokenData($identity->issuer, $identity->subject, null));
+        app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), OidcEraser::ANONYMISE);
+
+        $this->travel(10)->years();
+        $this->artisan('oidc:prune-logout-revocations')->assertSuccessful();
+
+        $marker = UserIdentity::query()->sole();
+        expect(OidcLogoutRevocation::query()->count())->toBe(0)
+            ->and($marker->issuer)->toBe('erased')
+            ->and($marker->user_id)->toBeNull()
+            ->and($marker->getRawOriginal('created_at'))->toBe('2026-12-06 14:00:00')
+            ->and($marker->getRawOriginal('updated_at'))->toBe('2026-12-06 14:00:00');
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
 });
 
 it('erases the front-channel replay key for a corroborated SID while keeping the signed JTI key', function (string $mode): void {

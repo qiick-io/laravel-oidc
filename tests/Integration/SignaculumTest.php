@@ -47,7 +47,7 @@ pest()->group('signaculum');
  *   issuer: string,
  *   client_id: string,
  *   client_secret: string,
- *   organization_slug: string,
+ *   organisation_id: string,
  *   users: array{ada: array{email: string, password: string}, mfa: array{email: string, password: string, totp_secret: string}}
  * }
  */
@@ -56,7 +56,7 @@ function signaculumCredentials(): array
     $path = getenv('SIGNACULUM_CREDENTIALS');
 
     if (is_string($path) && $path !== '' && is_file($path)) {
-        /** @var array{issuer: string, client_id: string, client_secret: string, organization_slug: string, users: array{ada: array{email: string, password: string}, mfa: array{email: string, password: string, totp_secret: string}}} $credentials */
+        /** @var array{issuer: string, client_id: string, client_secret: string, organisation_id: string, users: array{ada: array{email: string, password: string}, mfa: array{email: string, password: string, totp_secret: string}}} $credentials */
         $credentials = json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
 
         return $credentials;
@@ -65,18 +65,18 @@ function signaculumCredentials(): array
     $issuer = getenv('SIGNACULUM_URL');
     $clientId = getenv('SIGNACULUM_CLIENT_ID');
     $clientSecret = getenv('SIGNACULUM_CLIENT_SECRET');
-    $organizationSlug = getenv('SIGNACULUM_ORG_SLUG') ?: 'acme';
+    $organisationId = getenv('SIGNACULUM_ORGANISATION_ID');
     $totpSecret = getenv('SIGNACULUM_TOTP_SECRET');
 
-    if (! is_string($issuer) || $issuer === '' || ! is_string($clientId) || $clientId === '' || ! is_string($clientSecret) || $clientSecret === '') {
-        throw new RuntimeException('Signaculum credentials are missing (SIGNACULUM_CREDENTIALS or SIGNACULUM_URL/CLIENT_ID/CLIENT_SECRET).');
+    if (! is_string($issuer) || $issuer === '' || ! is_string($clientId) || $clientId === '' || ! is_string($clientSecret) || $clientSecret === '' || ! is_string($organisationId) || $organisationId === '') {
+        throw new RuntimeException('Signaculum credentials are missing (SIGNACULUM_CREDENTIALS or SIGNACULUM_URL/CLIENT_ID/CLIENT_SECRET/ORGANISATION_ID).');
     }
 
     return [
         'issuer' => rtrim($issuer, '/'),
         'client_id' => $clientId,
         'client_secret' => $clientSecret,
-        'organization_slug' => is_string($organizationSlug) ? $organizationSlug : 'acme',
+        'organisation_id' => $organisationId,
         'users' => [
             'ada' => ['email' => 'ada@example.com', 'password' => 'password'],
             'mfa' => [
@@ -371,7 +371,7 @@ beforeEach(function (): void {
     Config::set('oidc.roles', [
         'enabled' => true,
         'claim' => 'orgs',
-        'organisation' => $credentials['organization_slug'],
+        'organisation' => $credentials['organisation_id'],
         'map' => [
             'admin' => 'admin',
             'member' => 'editor',

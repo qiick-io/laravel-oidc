@@ -14,6 +14,14 @@ The column is `VARCHAR(255)`; the current form takes 78 characters, so a tagged 
 
 A signed token is also refused while the table holds an active revocation whose raw `jti` was erased and whose replay key is in a version this release cannot compute (`v3:…` or later, left by a newer release): that row may be this very token, so the reader fails closed instead of treating it as a miss. A front-channel key only makes a repeated notice idempotent; erasure removes it with the `sid`, and a later notice for that `sid` only revokes it again.
 
+## Logout event session digest
+
+`OidcLogoutReceivedEvent::$sessionIdHash` is `v1:sha256:<64 hex>` over the IdP's `sid`, or `null` when the logout has no `sid`. If you persist it in an activity log, store the complete value in a field with room for longer digest names and outputs. Earlier betas emitted bare SHA-256 hex. Consumers that correlate across this upgrade can interpret that older value as SHA-256.
+
+## Last login signature algorithm
+
+`user_identities.last_id_token_alg` is nullable `TEXT` and stores the JWT `alg` header of the validated ID token. The column has room for longer algorithm names. The JWT validator's algorithm policy determines which tokens the package accepts. See [the crypto inventory](./cryptography.md).
+
 ## Rolling out a format change
 
 This release writes only the current forms and reads every form listed on this page. Two rules follow:

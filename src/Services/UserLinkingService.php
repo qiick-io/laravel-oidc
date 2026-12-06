@@ -165,7 +165,7 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::LinkedToAnotherIdentity);
         }
 
-        $this->events->dispatch(new OidcIdentityLinkedEvent($user, $identity));
+        $this->events->dispatch(new OidcIdentityLinkedEvent($linkedIdentity->public_id));
 
         return $linkedIdentity;
     }
@@ -183,16 +183,16 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::DomainNotAllowed);
         }
 
-        [$user, $linkedIdentity] = DB::transaction(function () use ($identity, $email, $acceptProvisionedUser): array {
+        $linkedIdentity = DB::transaction(function () use ($identity, $email, $acceptProvisionedUser): UserIdentity {
             $user = $this->userProvisioning->provision($identity, $email);
             $this->assertActive($user);
             $linkedIdentity = $this->createIdentity($user, $identity, $email, 'jit');
             $acceptProvisionedUser?->__invoke($linkedIdentity, $user);
 
-            return [$user, $linkedIdentity];
+            return $linkedIdentity;
         });
 
-        $this->events->dispatch(new OidcUserProvisionedEvent($user, $identity));
+        $this->events->dispatch(new OidcUserProvisionedEvent($linkedIdentity->public_id));
 
         return $linkedIdentity;
     }
