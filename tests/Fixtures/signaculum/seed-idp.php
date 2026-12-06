@@ -8,17 +8,17 @@ declare(strict_types=1);
  * Run from the Signaculum tree after migrate + Passport keys + a signing key:
  *
  *   SIGNACULUM_URL=http://127.0.0.1:8090 \
- *   SIGNACULUM_BACKCHANNEL_URI=http://127.0.0.1:8091/backchannel-logout \
+ *   SIGNACULUM_BACKCHANNEL_URI=https://127.0.0.1/backchannel-logout \
  *   php /path/to/laravel-oidc/tests/Fixtures/signaculum/seed-idp.php
  *
  * Writes credentials.json next to this script (gitignored via the directory
  * convention: only committed fixtures live beside it; credentials are runtime).
  */
 
-use App\Enums\OrganizationRoleEnum;
+use App\Enums\OrganisationRoleEnum;
 use App\Models\Client;
-use App\Models\Organization;
-use App\Models\OrganizationMembership;
+use App\Models\Organisation;
+use App\Models\OrganisationMembership;
 use App\Models\User;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Application;
@@ -34,7 +34,7 @@ if (! is_string($signaculumRoot) || $signaculumRoot === '' || ! is_file($signacu
 }
 
 $issuer = rtrim((string) (getenv('SIGNACULUM_URL') ?: 'http://127.0.0.1:8090'), '/');
-$backchannelUri = (string) (getenv('SIGNACULUM_BACKCHANNEL_URI') ?: 'http://127.0.0.1:8091/backchannel-logout');
+$backchannelUri = (string) (getenv('SIGNACULUM_BACKCHANNEL_URI') ?: 'https://127.0.0.1/backchannel-logout');
 $redirectUri = (string) (getenv('SIGNACULUM_REDIRECT_URI') ?: 'http://localhost/auth/oidc/callback');
 $postLogoutRedirectUri = (string) (getenv('SIGNACULUM_POST_LOGOUT_REDIRECT_URI') ?: 'http://localhost/');
 $credentialsPath = getenv('SIGNACULUM_CREDENTIALS') ?: (__DIR__.'/credentials.json');
@@ -81,21 +81,21 @@ $mfaUser->forceFill([
     'two_factor_confirmed_at' => now(),
 ])->save();
 
-$organization = Organization::query()->updateOrCreate(
+$organisation = Organisation::query()->updateOrCreate(
     ['slug' => 'acme'],
     ['name' => 'Acme'],
 );
 
 foreach ([$ada, $mfaUser] as $member) {
-    OrganizationMembership::query()->updateOrCreate(
+    OrganisationMembership::query()->updateOrCreate(
         [
-            'organization_id' => $organization->getKey(),
+            'organisation_id' => $organisation->getKey(),
             'user_id' => $member->getKey(),
         ],
         [
             'roles' => [
-                OrganizationRoleEnum::Member->value,
-                OrganizationRoleEnum::Admin->value,
+                OrganisationRoleEnum::Member->value,
+                OrganisationRoleEnum::Admin->value,
             ],
         ],
     );
@@ -135,7 +135,7 @@ $credentials = [
     'issuer' => $issuer,
     'client_id' => (string) $client->getKey(),
     'client_secret' => (string) $plainSecret,
-    'organisation_id' => (string) $organization->getKey(),
+    'organisation_id' => (string) $organisation->getKey(),
     'redirect_uri' => $redirectUri,
     'post_logout_redirect_uri' => $postLogoutRedirectUri,
     'backchannel_logout_uri' => $backchannelUri,

@@ -391,7 +391,6 @@ jobs:
           SIGNACULUM_DIR: ${{ github.workspace }}/.signaculum
           SIGNACULUM_URL: http://127.0.0.1:8090
           SIGNACULUM_PORT: '8090'
-          BACKCHANNEL_PORT: '8091'
           SIGNACULUM_RUN_STATE_DIR: ${{ runner.temp }}/laravel-oidc-signaculum-run
           SIGNACULUM_CREDENTIALS: ${{ runner.temp }}/laravel-oidc-signaculum-run/credentials.json
           SIGNACULUM_BACKCHANNEL_CAPTURE: ${{ runner.temp }}/laravel-oidc-signaculum-logout-token.txt
@@ -403,16 +402,19 @@ jobs:
         run: |
           # shellcheck disable=SC1090
           source "${SIGNACULUM_RUN_STATE_DIR}/env.sh"
-          php -S "127.0.0.1:${BACKCHANNEL_PORT}" tests/Fixtures/signaculum/backchannel-receiver.php > "${RUNNER_TEMP}/backchannel-receiver.log" 2>&1 &
-          (cd "${SIGNACULUM_DIR}" && php artisan serve --host=127.0.0.1 --port="${SIGNACULUM_PORT}") > "${RUNNER_TEMP}/signaculum-serve.log" 2>&1 &
+          # Signaculum only delivers to HTTPS port 443. Let the unprivileged receiver bind on this runner.
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+          node tests/Fixtures/signaculum/backchannel-receiver.mjs > "${RUNNER_TEMP}/backchannel-receiver.log" 2>&1 &
+          (cd "${SIGNACULUM_DIR}" && PHP_INI_SCAN_DIR="${SIGNACULUM_PHP_INI_SCAN_DIR}" php artisan serve --no-reload --host=127.0.0.1 --port="${SIGNACULUM_PORT}") > "${RUNNER_TEMP}/signaculum-serve.log" 2>&1 &
           for _attempt in $(seq 1 60); do
             discovery_status="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' "${SIGNACULUM_URL}/.well-known/openid-configuration" || true)"
-            if [[ "${discovery_status}" == 200 ]]; then
+            receiver_status="$(curl --silent --max-time 2 --cacert "${SIGNACULUM_BACKCHANNEL_CERTIFICATE}" --output /dev/null --write-out '%{http_code}' https://127.0.0.1/health || true)"
+            if [[ "${discovery_status}" == 200 && "${receiver_status}" == 204 ]]; then
               exit 0
             fi
             sleep 2
           done
-          printf 'Signaculum discovery did not become ready (HTTP %s).\n' "${discovery_status}" >&2
+          printf 'Signaculum discovery (HTTP %s) or back-channel receiver (HTTP %s) did not become ready.\n' "${discovery_status}" "${receiver_status}" >&2
           exit 1
 
       - name: Pest (Signaculum)

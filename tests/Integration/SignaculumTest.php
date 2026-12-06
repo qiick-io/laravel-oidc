@@ -32,10 +32,12 @@ use Symfony\Component\HttpFoundation\Response;
  *   git -C ../signaculum-core worktree add /tmp/signaculum-oidc-e2e origin/develop
  *   SIGNACULUM_DIR=/tmp/signaculum-oidc-e2e bash tests/Fixtures/signaculum/prepare.sh
  *   source "${TMPDIR:-/tmp}/laravel-oidc-signaculum-run/env.sh"
- *   php -S 127.0.0.1:${BACKCHANNEL_PORT} tests/Fixtures/signaculum/backchannel-receiver.php &
- *   (cd "${SIGNACULUM_DIR}" && php artisan serve --host=127.0.0.1 --port="${SIGNACULUM_PORT}") &
+ *   node tests/Fixtures/signaculum/backchannel-receiver.mjs &
+ *   (cd "${SIGNACULUM_DIR}" && PHP_INI_SCAN_DIR="${SIGNACULUM_PHP_INI_SCAN_DIR}" php artisan serve --no-reload --host=127.0.0.1 --port="${SIGNACULUM_PORT}") &
  *   vendor/bin/pest --group=signaculum
  *
+ * The receiver binds to loopback HTTPS port 443 with a throwaway certificate.
+ * Local runs need permission to bind that port.
  * The browser step is Guzzle: Fortify login (+ optional TOTP), then the
  * first-party authorize redirect back to the package callback.
  */
