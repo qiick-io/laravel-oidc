@@ -22,6 +22,7 @@ use Qiick\Oidc\Data\AuthenticatedIdentityData;
  *
  * The claim is either a flat list of role names, or (with `organisation`)
  * Signaculum's `orgs` list, matched against the configured immutable organisation ID.
+ * Integer claim IDs are converted to strings so they can match string configuration.
  * A login without that organisation in `orgs` revokes the managed roles: the
  * user is no longer a member.
  *
@@ -106,10 +107,14 @@ final readonly class RoleMappingService
         }
 
         foreach ($claim as $organisationMembership) {
-            $isThisOrganisation = is_array($organisationMembership)
-                && ($organisationMembership['id'] ?? null) === $this->organisation;
+            if (! is_array($organisationMembership)) {
+                continue;
+            }
 
-            if ($isThisOrganisation) {
+            $organisationId = $organisationMembership['id'] ?? null;
+            $organisationId = is_int($organisationId) ? (string) $organisationId : $organisationId;
+
+            if ($organisationId === $this->organisation) {
                 return is_array($organisationMembership['roles'] ?? null) ? $this->stringList($organisationMembership['roles']) : [];
             }
         }

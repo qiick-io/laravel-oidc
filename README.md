@@ -91,6 +91,8 @@ The environment variables below configure common settings. The [public API inven
 
 The package reads, writes and compares dates in `user_identities` and `oidc_logout_revocations` in UTC, regardless of `app.timezone`. Package columns use `dateTime` so they can hold dates past the MySQL `TIMESTAMP` limit of 2038. Exports render these dates in RFC 3339 UTC. For beta data written in another time zone, follow the [upgrade instructions](./UPGRADING.md#upgrading-from-a-beta).
 
+Use UTC bounds in app queries against these columns, for example `UserIdentity::where('last_login_at', '>', now('UTC'))`.
+
 ## Protocol profile
 
 What the package implements, from the accepted Signaculum SSO design (2026-11-05):
@@ -154,7 +156,7 @@ Off by default (`oidc.roles.enabled`). At every SSO login, before the user is si
 
 - Only the app roles that appear as values of `map` are ever granted or revoked. Every other local role is left alone.
 - `super-admin`, the `forbidden` roles and the `oidc.break_glass.roles` are never granted, even when mapped, and never revoked, so the break-glass admin stays local and the IdP cannot open SSO-only mode.
-- The organisation ID must exactly match a membership's `id` in the claim. A user missing from the configured organisation loses the mapped roles. Without the claim in the login, local roles stay as they are.
+- The organisation ID must exactly match a membership's `id` after converting integer claim IDs to strings. A user missing from the configured organisation loses the mapped roles. Without the claim in the login, local roles stay as they are.
 - For an IdP with a flat role or group list, set `claim` to its path (Keycloak `realm_access.roles`, Entra ID `roles`) and leave `organisation` null. Zitadel's `urn:zitadel:iam:org:project:roles` map (role name → org ids) is also accepted: the map keys are the role names. When Zitadel asserts project roles it also puts the project id in the id_token `aud`; add that project id to `oidc.id_token.trusted_audiences`.
 
 The default `RoleSynchronizationContract` calls spatie/laravel-permission's `hasRole` / `assignRole` / `removeRole`. A mapped role missing in the app is skipped with a warning. Apps using Spatie teams must establish the correct team context before role synchronization or bind their own `RoleSynchronizationContract` to scope role changes.
