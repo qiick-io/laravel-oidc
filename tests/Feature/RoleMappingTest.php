@@ -59,10 +59,10 @@ it('matches the organisation by id even when its slug differs', function (): voi
 });
 
 it('matches a numeric organisation claim by its exact string representation', function (int|string $organisationId): void {
-    ssoLogin($this, roleMappedProvider(['organisation' => '42']), ['orgs' => [[
-        'id' => $organisationId,
-        'roles' => ['member'],
-    ]]])->assertRedirect('/');
+    ssoLogin($this, roleMappedProvider(['organisation' => '42']), ['orgs' => [
+        'malformed membership',
+        ['id' => $organisationId, 'roles' => ['member']],
+    ]])->assertRedirect('/');
 
     expect($this->roleSynchronization->calls)->toBe([[
         'granted' => ['editor'],
