@@ -55,6 +55,33 @@ it('assigns a UUID v7 public_id and defaults schema_version to 1 on create', fun
         ->and($identity->provider_key)->toBe('default');
 });
 
+it('stores long signing algorithm names without truncation', function (): void {
+    $algorithmName = 'SLH-DSA-SHAKE-256f';
+    $identity = linkIdentity(localUser());
+    $identity->update(['last_id_token_alg' => $algorithmName]);
+
+    expect($identity->refresh()->last_id_token_alg)->toBe($algorithmName);
+});
+
+it('preserves the instant of an offset date or numeric timestamp when saving identity dates', function (string $value): void {
+    $previousTimezone = date_default_timezone_get();
+    date_default_timezone_set('Europe/Rome');
+
+    try {
+        $identity = linkIdentity(localUser());
+        $identity->update(['last_login_at' => $value]);
+
+        $identity->refresh();
+        expect($identity->getRawOriginal('last_login_at'))->toBe('2026-12-06 14:00:00')
+            ->and($identity->last_login_at?->toIso8601String())->toBe('2026-12-06T14:00:00+00:00');
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
+})->with([
+    'offset' => '2026-12-06T19:30:00+05:30',
+    'numeric string' => (string) strtotime('2026-12-06T14:00:00Z'),
+]);
+
 it('casts link snapshots, last login auth metadata and timestamps', function (): void {
     $identity = linkIdentity(localUser());
     $identity->forceFill([

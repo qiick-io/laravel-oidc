@@ -89,7 +89,7 @@ final readonly class OidcLoginService
         $session->regenerate();
         $this->identitySession->remember($session, $identity);
 
-        $this->events->dispatch(new OidcLoginSucceededEvent($user, $identity));
+        $this->events->dispatch(new OidcLoginSucceededEvent($linkedIdentity->public_id));
 
         return null;
     }

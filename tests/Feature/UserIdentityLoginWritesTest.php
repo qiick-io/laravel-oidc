@@ -5,10 +5,13 @@ declare(strict_types=1);
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
+use Qiick\Oidc\Export\OidcExporter;
 use Qiick\Oidc\Models\UserIdentity;
 
 /*
@@ -36,6 +39,35 @@ it('writes last login auth metadata from the validated id_token on every login',
         ->and($identity->last_acr)->toBe('urn:mace:incommon:iap:silver')
         ->and($identity->last_amr)->toBe(['pwd', 'mfa'])
         ->and($identity->last_id_token_alg)->toBe('RS256');
+});
+
+it('stores and exports identity timestamps in UTC in a non-UTC app', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    Config::set('app.timezone', 'Europe/Rome');
+    date_default_timezone_set('Europe/Rome');
+
+    try {
+        Date::setTestNow(Date::parse('2026-12-06T14:00:00Z'));
+        $user = localUser();
+        linkIdentity($user);
+
+        Date::setTestNow(Date::parse('2026-12-06T15:00:00Z'));
+        ssoLogin($this, fakeProvider(), ['auth_time' => Date::now()->getTimestamp()])->assertRedirect('/');
+
+        $identity = UserIdentity::query()->sole();
+        expect($identity->getRawOriginal('created_at'))->toBe('2026-12-06 14:00:00')
+            ->and($identity->getRawOriginal('updated_at'))->toBe('2026-12-06 15:00:00')
+            ->and($identity->getRawOriginal('last_login_at'))->toBe('2026-12-06 15:00:00')
+            ->and($identity->getRawOriginal('last_auth_time_at'))->toBe('2026-12-06 15:00:00');
+
+        $export = app(OidcExporter::class)->export((string) $user->id, (string) Str::uuid());
+        $exportedIdentity = $export['user_identities']['rows'][0];
+
+        expect($exportedIdentity['last_login_at'])->toBe('2026-12-06T15:00:00Z')
+            ->and($exportedIdentity['last_auth_time_at'])->toBe('2026-12-06T15:00:00Z');
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
 });
 
 it('snapshots link-time profile claims and link_method on auto-link', function (): void {

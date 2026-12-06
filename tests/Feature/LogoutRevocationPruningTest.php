@@ -58,6 +58,27 @@ it('keeps an expired row younger than the longest configured lifetime', function
     expect(OidcLogoutRevocation::query()->count())->toBe(1);
 });
 
+it('compares both pruning boundaries in UTC in a non-UTC app', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    Config::set('app.timezone', 'Europe/Rome');
+    date_default_timezone_set('Europe/Rome');
+
+    try {
+        Date::setTestNow(Date::parse('2026-11-24T12:00:00Z'));
+        revocationRow('expired', '2026-11-24T09:00:00Z', '2026-11-24T11:00:00Z');
+        revocationRow('live', '2026-11-24T09:00:00Z', '2026-11-24T12:30:00Z');
+        revocationRow('recent', '2026-11-24T10:30:00Z', '2026-11-24T11:30:00Z');
+
+        $this->artisan('oidc:prune-logout-revocations')
+            ->expectsOutput('Deleted 1 expired logout revocation(s).')
+            ->assertSuccessful();
+
+        expect(OidcLogoutRevocation::query()->orderBy('jti')->pluck('jti')->all())->toBe(['live', 'recent']);
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
+});
+
 it('reports the same count as real pruning without deleting any rows in a dry run', function (): void {
     revocationRow('expired-first', '2026-11-24 08:00:00', '2026-11-24 10:00:00');
     revocationRow('expired-second', '2026-11-24 09:00:00', '2026-11-24 11:00:00');

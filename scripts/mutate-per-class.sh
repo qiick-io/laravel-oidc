@@ -67,6 +67,7 @@ classes=(
   'Qiick\Oidc\Listeners\PromotePendingIdentityListener'
   'Qiick\Oidc\Listeners\RecordFortifySecondFactorListener'
   'Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait'
+  'Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait'
   'Qiick\Oidc\Models\OidcLogoutRevocation'
   'Qiick\Oidc\Models\UserIdentity'
   'Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository'

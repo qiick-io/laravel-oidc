@@ -9,7 +9,9 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
+use Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait;
 
 /**
  * One validated OIDC logout revocation (back-channel or front-channel).
@@ -35,6 +37,7 @@ class OidcLogoutRevocation extends Model
 {
     use GuardsIdByDefaultTrait;
     use MassPrunable;
+    use StoresUtcDatesTrait;
 
     protected $table = 'oidc_logout_revocations';
 
@@ -97,9 +100,11 @@ class OidcLogoutRevocation extends Model
      */
     public function prunable(): Builder
     {
+        $now = Date::now('UTC');
+
         return static::query()
-            ->where('expires_at', '<', now())
-            ->where('received_at', '<', now()->subSeconds(self::maximumConfiguredLifetimeSeconds()));
+            ->where('expires_at', '<', $now)
+            ->where('received_at', '<', $now->avoidMutation()->subSeconds(self::maximumConfiguredLifetimeSeconds()));
     }
 
     /**

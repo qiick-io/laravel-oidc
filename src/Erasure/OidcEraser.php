@@ -233,6 +233,7 @@ final readonly class OidcEraser
 
         // The sentinel is not a valid issuer. Fresh UUIDs satisfy the existing
         // unique keys without keeping a join back to the person's original IDs.
+        $now = Date::now('UTC');
         $row->update([
             'public_id' => (string) Str::uuid(),
             'user_id' => null,
@@ -252,8 +253,8 @@ final readonly class OidcEraser
             'last_id_token_alg' => null,
             'metadata' => null,
             // Never NULL: the link's own dates give way to the erasure time.
-            'created_at' => Date::now(),
-            'updated_at' => Date::now(),
+            'created_at' => $now,
+            'updated_at' => $now,
         ]);
     }
 

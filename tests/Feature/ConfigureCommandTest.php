@@ -265,7 +265,7 @@ it('warns that a file cache store is per server', function (): void {
         ->and($cacheCheck['detail'])->toContain('file driver');
 });
 
-it('warns when app.timezone is not UTC', function (): void {
+it('reports a non-UTC app time zone as supported', function (): void {
     FakeIdentityProvider::fake();
     Config::set('app.timezone', 'Europe/Rome');
 
@@ -273,8 +273,8 @@ it('warns when app.timezone is not UTC', function (): void {
     $timezoneCheck = collect($report['checks'])->firstWhere('check', 'timezone');
 
     expect($exitCode)->toBe(0)
-        ->and($timezoneCheck['status'])->toBe('warning')
-        ->and($timezoneCheck['detail'])->toBe('app.timezone is Europe/Rome; the package expects UTC in its timestamp columns, so set it to UTC.');
+        ->and($timezoneCheck['status'])->toBe('ok')
+        ->and($timezoneCheck['detail'])->toBe('app.timezone is Europe/Rome. OIDC tables use UTC.');
 });
 
 it('fails in SSO-only mode without a break-glass account', function (bool $hasBreakGlassAccount): void {

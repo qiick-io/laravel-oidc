@@ -27,6 +27,7 @@ SSO is optional. An app that installs the package keeps its local login (email a
 
 - PHP 8.4 or later in the 8.x series (`^8.4` in `composer.json`)
 - Laravel 12 or 13 (`illuminate/*` `^12.0 || ^13.0`)
+- A host user table with a bigint `id` for the identity foreign key
 - `qiick/laravel-outbound` `^0.2.0-beta.5 || ^1.0` on `develop`
 
 CI runs Pest on every cell of PHP 8.4/8.5 × Laravel 12/13 × lowest/stable, plus end-to-end jobs against Keycloak 26, Signaculum and Zitadel.
@@ -50,7 +51,7 @@ php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client
 - settings, discovery (exact issuer, code flow, PKCE `S256`), end-session support;
 - the capabilities the IdP advertises: back-channel logout with `sid`, front-channel logout with `iss` and `sid` (when it is on), and the requested `acr` values against `acr_values_supported`. These are warnings only; `--json` lists them under `identity_provider_capabilities` (`frontchannel_logout_supported`, `frontchannel_logout_session_supported`, `backchannel_logout_supported`, `backchannel_logout_session_supported`, `acr_values_supported`, `claims_parameter_supported`) for a settings UI;
 - signing algorithms and JWKS keys, client type, redirect URI;
-- that `app.timezone` is `UTC` (a warning otherwise, see "Timestamps are UTC");
+- the configured app time zone (the OIDC tables use UTC);
 - that the cache store can make each login `state` single-use (a failure for the array driver outside tests);
 - that IdP MFA allowlists have an explicit trust setting, and that required MFA has trusted claims or usable local Fortify enrollment when using the default challenge;
 - when front-channel logout is on, that its route is registered;
@@ -88,7 +89,7 @@ The environment variables below configure common settings. The [public API inven
 
 ### Timestamps are UTC
 
-The package's tables store times without a time zone, in `dateTime` columns (never MySQL `TIMESTAMP`, which ends on 2038-01-19): past events (`user_identities.last_login_at`, `last_auth_time_at`, `oidc_logout_revocations.received_at` and every `created_at` / `updated_at`) and the future pruning date (`oidc_logout_revocations.expires_at`). Laravel writes and reads them in `app.timezone`, so the package expects `app.timezone` to be `UTC`, as in Externa and Excubia App. With another time zone the stored values are local times, and comparisons with the IdP's epoch claims (`auth_time`, `exp`) and between app servers become ambiguous. `oidc:configure` warns when `app.timezone` is not `UTC`.
+The package reads, writes and compares dates in `user_identities` and `oidc_logout_revocations` in UTC, regardless of `app.timezone`. Package columns use `dateTime` so they can hold dates past the MySQL `TIMESTAMP` limit of 2038. Exports render these dates in RFC 3339 UTC. For beta data written in another time zone, follow the [upgrade instructions](./UPGRADING.md#upgrading-from-a-beta).
 
 ## Protocol profile
 
@@ -135,7 +136,7 @@ Users with `false` in `oidc.users.active_column` (for example `is_active`) are a
 $this->app->bind(UserProvisioningContract::class, ProvisionSsoUserService::class);
 ```
 
-The events `OidcIdentityLinkedEvent`, `OidcUserProvisionedEvent` and `OidcLoginSucceededEvent` carry the user and the identity, for activity logs and role mapping.
+`OidcIdentityLinkedEvent`, `OidcUserProvisionedEvent` and `OidcLoginSucceededEvent` each carry one UUID, `identityPublicId`. Synchronous or queued listeners can look up `UserIdentity` by `public_id` and load its `user` relation as needed. A queued listener should handle a missing link, since it can be erased before the job runs. Use `UserClaimSynchronizationContract` for request-time access to the claims.
 
 ### Role mapping
 
@@ -145,7 +146,7 @@ Off by default (`oidc.roles.enabled`). At every SSO login, before the user is si
 'roles' => [
     'enabled' => true,
     'claim' => 'orgs',            // Signaculum with the qiick.orgs scope
-    'organisation' => 'acme',     // id or slug of the org this app belongs to
+    'organisation' => '0193a5b2-7c3e-7d4f-9a1b-2c3d4e5f6a7b', // immutable organisation ID
     'map' => ['owner' => 'admin', 'admin' => 'admin', 'member' => 'editor'],
     'forbidden' => [],
 ],
@@ -153,10 +154,10 @@ Off by default (`oidc.roles.enabled`). At every SSO login, before the user is si
 
 - Only the app roles that appear as values of `map` are ever granted or revoked. Every other local role is left alone.
 - `super-admin`, the `forbidden` roles and the `oidc.break_glass.roles` are never granted, even when mapped, and never revoked, so the break-glass admin stays local and the IdP cannot open SSO-only mode.
-- Without the claim in the login, local roles stay as they are. A user missing from the configured organisation loses the mapped roles.
+- The organisation ID must exactly match a membership's `id` in the claim. A user missing from the configured organisation loses the mapped roles. Without the claim in the login, local roles stay as they are.
 - For an IdP with a flat role or group list, set `claim` to its path (Keycloak `realm_access.roles`, Entra ID `roles`) and leave `organisation` null. Zitadel's `urn:zitadel:iam:org:project:roles` map (role name → org ids) is also accepted: the map keys are the role names. When Zitadel asserts project roles it also puts the project id in the id_token `aud`; add that project id to `oidc.id_token.trusted_audiences`.
 
-The default `RoleSynchronizationContract` calls spatie/laravel-permission's `hasRole` / `assignRole` / `removeRole`. A mapped role missing in the app is skipped with a warning.
+The default `RoleSynchronizationContract` calls spatie/laravel-permission's `hasRole` / `assignRole` / `removeRole`. A mapped role missing in the app is skipped with a warning. Apps using Spatie teams must establish the correct team context before role synchronization or bind their own `RoleSynchronizationContract` to scope role changes.
 
 ### Second factor (MFA)
 
@@ -231,9 +232,13 @@ The package registers `POST /auth/oidc/backchannel-logout` (route `oidc.backchan
 - with `sid`, only the sessions that came from that IdP session;
 - with `sub` alone, every session of the user authenticated at or before the logout.
 
+Add `Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware` to every other middleware group that authenticates using the Laravel session. Run it after the session starts and before `auth`. For a Sanctum SPA with `$middleware->statefulApi()` in `bootstrap/app.php`, add `$middleware->api(append: [EnsureOidcSessionIsActiveMiddleware::class])` in the same middleware configuration callback.
+
 Rejected requests count toward `oidc.backchannel_logout.rejected_requests_per_minute` (600 per minute per sender IP by default, `null` disables it). Further rejections from that IP return `429` with `Retry-After` and omit the diagnostic log message. Every valid logout still runs during a burst. Behind a reverse proxy, configure Laravel's `TrustProxies` with the actual proxy addresses so rejected requests are counted against the sender's IP.
 
 **The table is the source of truth; the cache is only an accelerator.** A cache hit ends the session at once, but a cache miss is never read as "not revoked": only the table answers that, so `cache:clear`, eviction or a cache per server never loses a logout. If the table cannot be read, the session is treated as revoked (fail closed) and the error is logged.
+
+An OIDC session request without a cache hit performs one or two indexed lookups in the revocation table.
 
 A logout row, including one with only a session ID, stays active for at least the Laravel `session.lifetime` in effect when it is written. The row can live longer to satisfy `oidc.backchannel_logout.revocation_ttl_seconds` or to cover the logout token's expiry plus the greater of 120 seconds and the JWT clock leeway. The application chooses its database retention ceiling through `oidc.backchannel_logout.max_retention_seconds`. It defaults to 30 days. Increase it only to cover longer sessions or replay windows required by the application. With `oidc.enabled=true`, the package refuses to boot if `session.lifetime` exceeds the ceiling. The runtime session check also ends OIDC sessions if their configured lifetime exceeds the ceiling, including when a custom provider repository enables SSO. The logout endpoint refuses tokens whose replay window exceeds the ceiling. Each cache entry expires within 24 hours, and the database can still revoke a session after its cache entry expires.
 
@@ -241,7 +246,7 @@ When `oidc.enabled` is true, the package schedules `oidc:prune-logout-revocation
 
 The model is also `MassPrunable`, so `model:prune` uses the same eligibility rules. A missed run only leaves extra rows.
 
-Every stored logout, back-channel or front-channel, dispatches `OidcLogoutReceivedEvent` after its row is committed: `channel` (`backchannel` or `frontchannel`), `issuer`, `subject` (null for front-channel) and `sessionIdHash` (the SHA-256 of `sid`, or null). Listen to it to write the logout into the app's activity log; a refused or replayed logout dispatches nothing. A listener that throws is logged and does not fail the logout, which is already stored; a queued listener is still the better choice for slow work.
+Every stored logout, back-channel or front-channel, dispatches `OidcLogoutReceivedEvent` after its row is committed. It carries `channel` (`backchannel` or `frontchannel`), `issuer`, `subject` (null for front-channel) and `sessionIdHash` (`v1:sha256:<hex>` of `sid`, or null). Listen to it to write the logout into the app's activity log. A refused or replayed logout dispatches no event. A listener that throws is logged after the logout has been stored. Queue listeners that perform slow work.
 
 ### Front-channel logout
 
@@ -423,7 +428,7 @@ What the package defends against, and what it leaves to the app and the IdP. Dec
 - The app's own login, second factor and session hardening (cookie flags, session lifetime, `APP_KEY` rotation with `APP_PREVIOUS_KEYS`).
 - Rate limiting of the login redirect and callback routes: add `throttle` to `oidc.routes.middleware` or the app's route group if needed.
 - Run Laravel's scheduler so the hourly prune can remove expired logout revocations.
-- Clock drift beyond `oidc.id_token.leeway_seconds` and an `app.timezone` other than `UTC`.
+- Clock drift beyond `oidc.id_token.leeway_seconds`.
 
 ## Migrating Externa and Excubia App
 

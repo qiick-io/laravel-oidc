@@ -160,7 +160,7 @@ return [
      * `super-admin` can never be granted (break-glass stays local).
      *
      * Signaculum (`qiick.orgs` scope) sends `orgs: [{id, slug, roles: [...]}]`:
-     * set `claim` to `orgs` and `organisation` to the id or slug of the org
+     * set `claim` to `orgs` and `organisation` to the immutable id of the org
      * this app belongs to. Other IdPs send a flat list of role or group names,
      * for example Keycloak `realm_access.roles` or Entra ID `roles`: set
      * `claim` to that path and leave `organisation` null.

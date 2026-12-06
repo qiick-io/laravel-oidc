@@ -21,6 +21,12 @@ beforeEach(function (): void {
     Event::fake([OidcLoginSucceededEvent::class, OidcIdentityLinkedEvent::class, OidcUserProvisionedEvent::class]);
 });
 
+/** @return array<string, mixed> */
+function queuedOidcEventProperties(object $event): array
+{
+    return (array) unserialize(serialize($event), ['allowed_classes' => [$event::class]]);
+}
+
 it('signs in the user linked to (issuer, sub), whatever the email says', function (): void {
     $identityProvider = fakeProvider();
     $user = localUser();
@@ -32,7 +38,7 @@ it('signs in the user linked to (issuer, sub), whatever the email says', functio
         ->and($identity->refresh()->last_login_at)->not->toBeNull()
         ->and(app(IdentitySessionService::class)->current(session()->driver())?->subject)->toBe('user-42');
 
-    Event::assertDispatched(OidcLoginSucceededEvent::class, fn (OidcLoginSucceededEvent $event): bool => $event->user->is($user));
+    Event::assertDispatched(OidcLoginSucceededEvent::class, fn (OidcLoginSucceededEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => $identity->public_id]);
 });
 
 it('regenerates the session and sets no remember cookie by default', function (): void {
@@ -72,7 +78,7 @@ it('auto-links an existing user by verified email, case-insensitively', function
         ->and(UserIdentity::query()->sole()->only(['user_id', 'subject', 'email_at_link']))
         ->toBe(['user_id' => $user->id, 'subject' => 'user-42', 'email_at_link' => 'ada@example.com']);
 
-    Event::assertDispatched(OidcIdentityLinkedEvent::class);
+    Event::assertDispatched(OidcIdentityLinkedEvent::class, fn (OidcIdentityLinkedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
 });
 
 it('never auto-links or provisions from an unverified email', function (array $configOverrides, mixed $emailVerified): void {
@@ -229,7 +235,7 @@ it('provisions a new user just in time and reuses it on the next login', functio
     expect($user->only(['name', 'email']))->toBe(['name' => 'New User', 'email' => 'new.user@example.com'])
         ->and($user->email_verified_at)->not->toBeNull()
         ->and(auth()->id())->toBe($user->id);
-    Event::assertDispatched(OidcUserProvisionedEvent::class);
+    Event::assertDispatched(OidcUserProvisionedEvent::class, fn (OidcUserProvisionedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
 
     auth()->logout();
     ssoLogin($this, $identityProvider, ['email' => 'new.user@example.com'])->assertRedirect('/');

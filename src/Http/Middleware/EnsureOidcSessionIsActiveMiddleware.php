@@ -13,7 +13,7 @@ use Qiick\Oidc\Services\SessionRevocationService;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Ends a local session whose IdP session was closed by a back-channel logout.
+ * Ends a local session whose IdP session was closed by an OIDC logout.
  *
  * The package pushes it onto the `web` group. It does nothing for local
  * logins (no SSO identity in the session). When the session was revoked it
@@ -21,7 +21,10 @@ use Symfony\Component\HttpFoundation\Response;
  * token), invalidates the session and lets the request continue as a guest,
  * so the app's own `auth` middleware decides where to send the user.
  *
- * @internal Not part of the public API (docs/public-api.md); it can change in any release.
+ * Apps add it to any other route group that uses session authentication.
+ * Place it after session startup and before authentication.
+ *
+ * @api
  */
 final readonly class EnsureOidcSessionIsActiveMiddleware
 {
