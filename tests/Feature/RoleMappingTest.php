@@ -58,6 +58,41 @@ it('matches the organisation by id even when its slug differs', function (): voi
     expect($this->roleSynchronization->calls[0]['granted'])->toBe(['admin']);
 });
 
+it('matches a numeric organisation claim by its exact string representation', function (int|string $organisationId): void {
+    ssoLogin($this, roleMappedProvider(['organisation' => '42']), ['orgs' => [
+        'malformed membership',
+        ['id' => $organisationId, 'roles' => ['member']],
+    ]])->assertRedirect('/');
+
+    expect($this->roleSynchronization->calls)->toBe([[
+        'granted' => ['editor'],
+        'managed' => ['admin', 'billing-viewer', 'editor'],
+    ]]);
+})->with([
+    'integer id' => [42],
+    'string id' => ['42'],
+]);
+
+it('revokes managed roles for organisation claim ids that do not exactly match', function (mixed $organisationId, string $configuredId): void {
+    ssoLogin($this, roleMappedProvider(['organisation' => $configuredId]), ['orgs' => [[
+        'id' => $organisationId,
+        'roles' => ['member'],
+    ]]])->assertRedirect('/');
+
+    expect($this->roleSynchronization->calls)->toBe([[
+        'granted' => [],
+        'managed' => ['admin', 'billing-viewer', 'editor'],
+    ]]);
+})->with([
+    'another integer' => [43, '42'],
+    'zero-padded string' => ['042', '42'],
+    'whitespace' => ['42 ', '42'],
+    'decimal' => [42.5, '42.5'],
+    'boolean' => [true, '1'],
+    'null' => [null, '42'],
+    'array' => [[42], '42'],
+]);
+
 it('revokes managed roles when only another organisation has the configured id as its slug', function (): void {
     $configuredOrganisationId = '0193a5b2-7c3e-7d4f-9a1b-2c3d4e5f6a7b';
 
