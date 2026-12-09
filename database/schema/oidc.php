@@ -83,7 +83,7 @@ return [
             'text' => 'text',
             'boolean' => 'tinyint\(1\)',
             'datetime' => 'datetime',
-            'json' => 'longtext',
+            'json' => 'json',
             'smallint unsigned' => 'smallint(?:\(\d+\))? unsigned',
         ],
         'pgsql' => [
