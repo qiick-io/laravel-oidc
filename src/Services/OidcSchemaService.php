@@ -42,6 +42,10 @@ final class OidcSchemaService
                     continue;
                 }
 
+                if ($driver === 'mariadb' && in_array('longtext', array_column($columns, 'type'), true)) {
+                    $columns = $this->normaliseMariaDbJsonColumns($schema, $table, $columns);
+                }
+
                 $problems = [
                     ...$problems,
                     ...$this->columnProblems($table, $columns, $expected['columns'], $types, $expected['case_exact'], $collations),
@@ -62,6 +66,39 @@ final class OidcSchemaService
         }
 
         return [...$missingTables, ...$problems];
+    }
+
+    /**
+     * Laravel before 13.46 reports MariaDB JSON as longtext. Recover the type
+     * only when the server enforces JSON validity for that column.
+     *
+     * @param  array<string, array{type: string, nullable: bool, collation: ?string}>  $columns
+     * @return array<string, array{type: string, nullable: bool, collation: ?string}>
+     */
+    private function normaliseMariaDbJsonColumns(Builder $schema, string $table, array $columns): array
+    {
+        $connection = $schema->getConnection();
+        /** @var list<object{column_name: string}> $jsonColumns */
+        $jsonColumns = $connection->selectFromWriteConnection(<<<'SQL'
+            select column_metadata.column_name
+            from information_schema.columns as column_metadata
+            where column_metadata.table_schema = schema()
+                and column_metadata.table_name = ? and column_metadata.data_type = 'longtext'
+                and exists (
+                    select 1 from information_schema.check_constraints as constraint_metadata
+                    where constraint_metadata.constraint_schema = column_metadata.table_schema
+                        and constraint_metadata.table_name = column_metadata.table_name
+                        and constraint_metadata.check_clause = concat('json_valid(`', replace(column_metadata.column_name, '`', '``'), '`)')
+                )
+            SQL, [$connection->getTablePrefix().$table]);
+
+        foreach ($jsonColumns as $column) {
+            if (($columns[$column->column_name]['type'] ?? null) === 'longtext') {
+                $columns[$column->column_name]['type'] = 'json';
+            }
+        }
+
+        return $columns;
     }
 
     /**

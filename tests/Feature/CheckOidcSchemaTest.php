@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Connection;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\Schema\Builder;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
+use Qiick\Oidc\Services\OidcSchemaService;
 
 it('passes the deploy check after a fresh migration without writing the environment file', function (): void {
     fakeProvider();
@@ -13,6 +16,64 @@ it('passes the deploy check after a fresh migration without writing the environm
 
     expect(app()->environmentFilePath())->not->toBeFile();
 });
+
+it('rejects a MariaDB JSON column replaced with unchecked longtext', function (): void {
+    fakeProvider();
+
+    Schema::table('user_identities', static function (Blueprint $table): void {
+        $table->dropColumn('last_amr');
+    });
+
+    try {
+        Schema::table('user_identities', static function (Blueprint $table): void {
+            $table->longText('last_amr')->nullable()->collation('utf8mb4_bin');
+        });
+
+        $this->artisan('oidc:check')
+            ->expectsOutputToContain('Column [user_identities.last_amr] must use json; found longtext.')
+            ->assertFailed()->run();
+    } finally {
+        Schema::table('user_identities', static function (Blueprint $table): void {
+            $table->dropColumn('last_amr');
+        });
+        Schema::table('user_identities', static function (Blueprint $table): void {
+            $table->json('last_amr')->nullable();
+        });
+    }
+})->skip(fn (): bool => getenv('DB_CONNECTION') !== 'mariadb', 'MariaDB stores JSON as longtext.');
+
+it('checks MariaDB JSON using the selected write connection metadata', function (string $driver, string $type, ?array $checkedColumns, array $expectedProblems): void {
+    $connection = Mockery::mock(Connection::class);
+    $connection->allows('getDriverName')->andReturn($driver);
+    $connection->allows('getTablePrefix')->andReturn('app_');
+
+    if ($checkedColumns === null) {
+        $connection->shouldNotReceive('selectFromWriteConnection');
+    } else {
+        $connection->expects('selectFromWriteConnection')
+            ->with(Mockery::type('string'), ['app_user_identities'])
+            ->andReturn($checkedColumns);
+    }
+
+    $schema = Mockery::mock(Builder::class);
+    $schema->allows('getConnection')->andReturn($connection);
+    $schema->allows('getColumns')->with('user_identities')->andReturn([
+        ['name' => 'last_amr', 'type' => $type, 'nullable' => true, 'collation' => 'utf8mb4_bin'],
+    ]);
+    $schema->allows('getColumns')->with('oidc_logout_revocations')->andReturn([]);
+    $schema->allows('getIndexes')->with('user_identities')->andReturn([]);
+    $schema->allows('getForeignKeys')->with('user_identities')->andReturn([]);
+
+    $problems = (new OidcSchemaService)->problems($schema, isEnabled: true);
+
+    expect(array_values(array_filter($problems, fn (string $problem): bool => str_contains($problem, '[user_identities.last_amr]'))))
+        ->toBe($expectedProblems);
+})->with([
+    'legacy MariaDB JSON' => ['mariadb', 'longtext', [(object) ['column_name' => 'last_amr'], (object) ['column_name' => 'added_after_first_inspection']], []],
+    'legacy MariaDB plain longtext' => ['mariadb', 'longtext', [], ['Column [user_identities.last_amr] must use json; found longtext.']],
+    'current MariaDB JSON' => ['mariadb', 'json', null, []],
+    'non-MariaDB longtext' => ['sqlite', 'longtext', null, ['Column [user_identities.last_amr] must use json; found longtext.']],
+]);
 
 it('rejects both live tables from beta.9', function (): void {
     fakeProvider();
