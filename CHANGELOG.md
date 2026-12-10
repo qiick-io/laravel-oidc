@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Require Guzzle `^7.17.4 || ^8.6.4` to include the fix for [PKSA-3vmw-783p-b41f](https://github.com/guzzle/guzzle/security/advisories/GHSA-q8xj-qg45-4pvq).
 - OIDC identity and revocation timestamps use UTC across database writes, reads, and comparisons. Logout notices continue to revoke sessions after a cache clear in apps with non-UTC time zones.
 - The three login and linking events carry the linked identity's public UUID, keeping credentials and user attributes out of queued listener payloads. Logout activity correlation uses a versioned digest.
 - Organisation role mapping checks the immutable membership ID. The session revocation middleware is supported for session-authenticated routes outside `web`, including Sanctum SPA routes.
