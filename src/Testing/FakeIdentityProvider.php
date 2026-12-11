@@ -170,9 +170,11 @@ final class FakeIdentityProvider
     /**
      * Signs arbitrary claims, for tests of tokens the IdP should never issue.
      * Signs with the current key unless $keyId or $privateKey says otherwise.
+     * The header has `typ: JWT` unless $header sets another value (null writes
+     * JSON null) or $isTypeOmitted leaves the member out entirely.
      *
      * @param  array<string, mixed>  $claims
-     * @param  array<string, string|list<string>>  $header  extra JOSE header fields
+     * @param  array<string, string|list<string>|null>  $header  extra JOSE header fields
      */
     public function sign(
         array $claims,
@@ -181,11 +183,27 @@ final class FakeIdentityProvider
         ?OpenSSLAsymmetricKey $privateKey = null,
         bool $isKeyIdOmitted = false,
         string $algorithm = 'RS256',
+        bool $isTypeOmitted = false,
     ): string {
         $keyId ??= $this->currentKeyId;
         $privateKey ??= $this->signingKeys[$keyId];
+        $encodableHeader = array_filter($header, fn (mixed $value): bool => $value !== null);
 
-        return JWT::encode($claims, $privateKey, $algorithm, $isKeyIdOmitted ? null : $keyId, $header);
+        // php-jwt keeps its encode-time checks (numeric `exp`, `iat`, `nbf`); it cannot omit `typ` or write a null.
+        if (! $isTypeOmitted && $encodableHeader === $header) {
+            return JWT::encode($claims, $privateKey, $algorithm, $isKeyIdOmitted ? null : $keyId, $encodableHeader);
+        }
+
+        $header = ['typ' => 'JWT', ...$header, 'alg' => $algorithm, ...($isKeyIdOmitted ? [] : ['kid' => $keyId])];
+
+        if ($isTypeOmitted) {
+            unset($header['typ']);
+        }
+
+        $signingInput = JWT::urlsafeB64Encode(json_encode($header, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR))
+            .'.'.JWT::urlsafeB64Encode(json_encode($claims, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+
+        return $signingInput.'.'.JWT::urlsafeB64Encode(JWT::sign($signingInput, $privateKey, $algorithm));
     }
 
     /**

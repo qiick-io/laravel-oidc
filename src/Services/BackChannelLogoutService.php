@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Services;
 
+use Firebase\JWT\JWT;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\LogoutTokenData;
@@ -11,6 +12,7 @@ use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 use Qiick\Oidc\Models\UserIdentity;
+use stdClass;
 
 /**
  * Handles a back-channel logout request (OpenID Connect Back-Channel Logout
@@ -18,7 +20,11 @@ use Qiick\Oidc\Models\UserIdentity;
  *
  * Validation (section 2.6), on top of the shared JWT checks (signature, `iss`,
  * `aud`, `exp`, `iat`):
- * - `events` has the back-channel logout member, so an id_token or another
+ * - the header `typ` is `logout+jwt` (section 2.4, RFC 8725 §3.11). The spec
+ *   only RECOMMENDS it, but Keycloak 25+, Duende IdentityServer and Signaculum
+ *   send it, so a token without it, or typed as another JWT (`JWT`, `at+jwt`),
+ *   is refused rather than trusted on its claims alone;
+ * - `events` has the back-channel logout member, a JSON object, so an id_token or another
  *   JWT for this client cannot be replayed as a logout;
  * - `nonce` is absent, for the same reason;
  * - `sub`, `sid` or both are present;
@@ -33,6 +39,9 @@ use Qiick\Oidc\Models\UserIdentity;
 final readonly class BackChannelLogoutService
 {
     public const string LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
+
+    /** Back-Channel Logout 1.0 §2.4, in JwtValidatorService::headerType() form. */
+    public const string LOGOUT_TOKEN_TYPE = 'logout+jwt';
 
     public function __construct(
         private ProviderConfigurationRepositoryContract $configurationRepository,
@@ -52,9 +61,13 @@ final readonly class BackChannelLogoutService
         $discovery = $this->discovery->discover($configuration);
         $claims = $this->jwtValidator->validate($logoutToken, $discovery, $configuration);
 
+        if ($this->jwtValidator->headerType($logoutToken) !== self::LOGOUT_TOKEN_TYPE) {
+            throw new InvalidTokenException('logout_token header [typ] is not logout+jwt.');
+        }
+
         $events = $claims['events'] ?? null;
 
-        if (! is_array($events) || ! array_key_exists(self::LOGOUT_EVENT, $events) || ! is_array($events[self::LOGOUT_EVENT])) {
+        if (! is_array($events) || ! array_key_exists(self::LOGOUT_EVENT, $events) || ! $this->isLogoutEventAnObject($logoutToken)) {
             throw new InvalidTokenException('logout_token has no back-channel logout event.');
         }
 
@@ -125,6 +138,21 @@ final readonly class BackChannelLogoutService
         $user->setRememberToken(Str::random(60));
         $user->timestamps = false;
         $user->save();
+    }
+
+    /**
+     * BCL §2.4: the logout event member's value is a JSON object. The validated
+     * claims are PHP arrays, where `{}` and `[]` look the same, so the already
+     * verified payload is read again with objects kept.
+     */
+    private function isLogoutEventAnObject(#[\SensitiveParameter] string $logoutToken): bool
+    {
+        // The signature check already decoded this segment, and the caller found `events` to be an object.
+        $payload = json_decode(JWT::urlsafeB64Decode(explode('.', $logoutToken)[1]));
+
+        $events = $payload instanceof stdClass ? ($payload->events ?? null) : null;
+
+        return $events instanceof stdClass && ($events->{self::LOGOUT_EVENT} ?? null) instanceof stdClass;
     }
 
     /**

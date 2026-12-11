@@ -6,6 +6,22 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.17.4 on the 7.x line or 8.6.4 on the 8.x line.
 
+### Logout token type
+
+The back-channel endpoint now accepts a `logout_token` only when its header `typ` is `logout+jwt` (OIDC Back-Channel Logout 1.0 §2.4). There is no setting to relax this. An IdP that sends `typ: JWT` or no `typ` has its logouts refused: the endpoint answers `400 invalid_request`, stores no revocation, and **local sessions stay active after the user signs out at the IdP**.
+
+Known senders of a generic `JWT` type are Keycloak 24 and earlier (25 and later send `logout+jwt`) and possibly Auth0, whose back-channel logout documentation shows `typ: JWT`. Duende IdentityServer and Signaculum send `logout+jwt`.
+
+Before deploying to production, test the new release against your IdP on staging. Do not change the production client's back-channel logout URI for this check: while it points elsewhere, users who sign out at the IdP keep their app sessions.
+
+1. Deploy the new release to a staging app that has its own client at the IdP, with the back-channel logout URI set to the staging app.
+2. Sign in to the staging app through SSO, then sign out at the IdP so that it sends a back-channel logout.
+3. Check the result. The staging app's next request must show the user signed out, and its log must not contain the warning below. The IdP's delivery log, where it has one, must show HTTP 200 and not 400.
+
+If the check fails and you need to see the header, register a separate test client whose back-channel logout URI points to a request inspector you control. Never use the production or staging client for this. Decode only the first segment of the captured `logout_token` (base64url JSON) and note its `typ`, which must be `logout+jwt` (case and an `application/` prefix do not matter). Then delete the captured token: it is signed and names a user and a session.
+
+After deploying, a refused logout logs a warning `OIDC back-channel logout refused: logout_token header [typ] is not logout+jwt.` and the IdP sees HTTP 400 (Auth0 shows it in the tenant logs). If you see it, upgrade or configure the IdP to send `logout+jwt`; until then, back-channel logout from that IdP does not end local sessions.
+
 ### Upgrading from a beta
 
 Published betas are disposable. The changes are folded into the two create migrations, so `migrate` on its own leaves an existing beta schema in place. `php artisan oidc:check` reports live schema drift and exits non-zero. Recreate both tables on the verified beta connection. The same applies to the older `v0.x` tags, which predate the 1.0 line. See [the migration freeze decision](./docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md).
