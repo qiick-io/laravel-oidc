@@ -187,6 +187,13 @@ final class FakeIdentityProvider
     ): string {
         $keyId ??= $this->currentKeyId;
         $privateKey ??= $this->signingKeys[$keyId];
+        $encodableHeader = array_filter($header, fn (mixed $value): bool => $value !== null);
+
+        // php-jwt keeps its encode-time checks (numeric `exp`, `iat`, `nbf`); it cannot omit `typ` or write a null.
+        if (! $isTypeOmitted && $encodableHeader === $header) {
+            return JWT::encode($claims, $privateKey, $algorithm, $isKeyIdOmitted ? null : $keyId, $encodableHeader);
+        }
+
         $header = ['typ' => 'JWT', ...$header, 'alg' => $algorithm, ...($isKeyIdOmitted ? [] : ['kid' => $keyId])];
 
         if ($isTypeOmitted) {

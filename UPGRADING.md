@@ -12,11 +12,13 @@ The back-channel endpoint now accepts a `logout_token` only when its header `typ
 
 Known senders of a generic `JWT` type are Keycloak 24 and earlier (25 and later send `logout+jwt`) and possibly Auth0, whose back-channel logout documentation shows `typ: JWT`. Duende IdentityServer and Signaculum send `logout+jwt`.
 
-Before deploying, check what your IdP sends:
+Before deploying to production, test the new release against your IdP on staging. Do not change the production client's back-channel logout URI for this check: while it points elsewhere, users who sign out at the IdP keep their app sessions.
 
-1. Sign in to the app through SSO, then sign out at the IdP, so it sends a back-channel logout.
-2. With the current release, the logout succeeds either way. To see the header, temporarily point the IdP's back-channel logout URI at a request inspector you control. Alternatively, deploy to a staging app first and check its log.
-3. Decode the first segment of the `logout_token` (base64url JSON). It must contain `"typ":"logout+jwt"` (case and an `application/` prefix do not matter).
+1. Deploy the new release to a staging app that has its own client at the IdP, with the back-channel logout URI set to the staging app.
+2. Sign in to the staging app through SSO, then sign out at the IdP so that it sends a back-channel logout.
+3. Check the result. The staging app's next request must show the user signed out, and its log must not contain the warning below. The IdP's delivery log, where it has one, must show HTTP 200 and not 400.
+
+If the check fails and you need to see the header, register a separate test client whose back-channel logout URI points to a request inspector you control. Never use the production or staging client for this. Decode only the first segment of the captured `logout_token` (base64url JSON) and note its `typ`, which must be `logout+jwt` (case and an `application/` prefix do not matter). Then delete the captured token: it is signed and names a user and a session.
 
 After deploying, a refused logout logs a warning `OIDC back-channel logout refused: logout_token header [typ] is not logout+jwt.` and the IdP sees HTTP 400 (Auth0 shows it in the tenant logs). If you see it, upgrade or configure the IdP to send `logout+jwt`; until then, back-channel logout from that IdP does not end local sessions.
 

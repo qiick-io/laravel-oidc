@@ -330,3 +330,7 @@ it('refuses an override that uses a config name removed in 1.0, flat or nested',
     'dotted' => [['id_token.leeway' => 0], 'oidc.id_token.leeway was renamed to oidc.id_token.leeway_seconds'],
     'nested' => [['roles' => ['organization' => 'acme']], 'oidc.roles.organization was renamed to oidc.roles.organisation'],
 ]);
+
+it('keeps php-jwt\'s check for a non-numeric exp when signing', function (): void {
+    $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['exp' => 'soon']), ['typ' => 'logout+jwt']);
+})->throws(UnexpectedValueException::class, 'exp must be a number');
