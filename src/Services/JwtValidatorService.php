@@ -111,20 +111,24 @@ final readonly class JwtValidatorService
     /**
      * The JOSE `typ` header in canonical form, for explicit typing (RFC 8725
      * §3.11): lowercased and without the `application/` prefix, which RFC 7515
-     * §4.1.9 lets a sender omit and makes case-insensitive. Null when absent.
+     * §4.1.9 lets a sender omit and makes case-insensitive. Null only when the
+     * member is absent.
      *
      * @throws InvalidTokenException when the header is malformed or `typ` is not a string
      */
     public function headerType(#[\SensitiveParameter] string $token): ?string
     {
-        $type = $this->decodeHeader($token)['typ'] ?? null;
+        $header = $this->decodeHeader($token);
 
-        if ($type !== null && ! is_string($type)) {
-            throw new InvalidTokenException('Token header [typ] is not a string.');
+        if (! array_key_exists('typ', $header)) {
+            return null;
         }
 
-        if ($type === null) {
-            return null;
+        // A present member must be a string (RFC 7515 §4.1.9); JSON null is malformed, not absent.
+        $type = $header['typ'];
+
+        if (! is_string($type)) {
+            throw new InvalidTokenException('Token header [typ] is not a string.');
         }
 
         $type = strtolower($type);

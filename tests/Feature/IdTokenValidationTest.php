@@ -160,19 +160,27 @@ it('refuses a token without exp or iat', function (string $claim): void {
     validateIdToken($this->identityProvider->sign($claims));
 })->throws(InvalidTokenException::class, 'no numeric')->with(['exp', 'iat']);
 
-it('accepts an id_token without typ or typed JWT', function (array $header): void {
-    $idToken = $this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), $header);
+it('accepts an id_token whose header has no typ member', function (): void {
+    $idToken = $this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), isTypeOmitted: true);
+    $header = json_decode(JWT::urlsafeB64Decode(explode('.', $idToken)[0]), true);
+
+    expect($header)->not->toHaveKey('typ')
+        ->and(validateIdToken($idToken)['sub'])->toBe('fake-subject-1');
+});
+
+it('accepts an id_token typed JWT', function (): void {
+    $idToken = $this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), ['typ' => 'JWT']);
 
     expect(validateIdToken($idToken)['sub'])->toBe('fake-subject-1');
-})->with(['no typ' => [[]], 'JWT' => [['typ' => 'JWT']]]);
+});
 
 it('refuses an id_token typed as an access or logout token', function (string $type): void {
     validateIdToken($this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), ['typ' => $type]));
 })->throws(InvalidTokenException::class, '[typ]')->with(['at+jwt', 'AT+JWT', 'application/at+jwt', 'logout+jwt', 'Application/Logout+JWT']);
 
-it('refuses an id_token whose typ is not a string', function (): void {
-    validateIdToken($this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), ['typ' => ['JWT']]));
-})->throws(InvalidTokenException::class, '[typ] is not a string');
+it('refuses an id_token whose typ is present but not a string', function (mixed $type): void {
+    validateIdToken($this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), ['typ' => $type]));
+})->throws(InvalidTokenException::class, '[typ] is not a string')->with(['null' => [null], 'list' => [['JWT']]]);
 
 it('refuses an id_token carrying the back-channel logout event', function (): void {
     validateIdToken(signedIdToken($this->identityProvider, ['events' => [BackChannelLogoutService::LOGOUT_EVENT => new stdClass]]));
