@@ -13,7 +13,6 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 use Qiick\Oidc\Models\UserIdentity;
 use stdClass;
-use Throwable;
 
 /**
  * Handles a back-channel logout request (OpenID Connect Back-Channel Logout
@@ -148,11 +147,8 @@ final readonly class BackChannelLogoutService
      */
     private function isLogoutEventAnObject(#[\SensitiveParameter] string $logoutToken): bool
     {
-        try {
-            $payload = json_decode(JWT::urlsafeB64Decode(explode('.', $logoutToken)[1] ?? ''), false, 512, JSON_THROW_ON_ERROR);
-        } catch (Throwable) {
-            return false;
-        }
+        // The signature check already decoded this segment, and the caller found `events` to be an object.
+        $payload = json_decode(JWT::urlsafeB64Decode(explode('.', $logoutToken)[1]));
 
         $events = $payload instanceof stdClass ? ($payload->events ?? null) : null;
 

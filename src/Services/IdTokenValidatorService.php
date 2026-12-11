@@ -32,9 +32,6 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
  */
 final readonly class IdTokenValidatorService
 {
-    /** JwtValidatorService::headerType() values of JWTs that are never id_tokens. */
-    private const array REFUSED_TYPES = ['at+jwt', BackChannelLogoutService::LOGOUT_TOKEN_TYPE];
-
     public function __construct(
         private JwtValidatorService $jwtValidator,
     ) {}
@@ -72,7 +69,8 @@ final readonly class IdTokenValidatorService
     ): array {
         $claims = $this->jwtValidator->validate($idToken, $discovery, $configuration);
 
-        if (in_array($this->jwtValidator->headerType($idToken), self::REFUSED_TYPES, true)) {
+        // JwtValidatorService::headerType() values of JWTs that are never id_tokens.
+        if (in_array($this->jwtValidator->headerType($idToken), ['at+jwt', BackChannelLogoutService::LOGOUT_TOKEN_TYPE], true)) {
             throw new InvalidTokenException('id_token header [typ] names another kind of JWT.');
         }
 
