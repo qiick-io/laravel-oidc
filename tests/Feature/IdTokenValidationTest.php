@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
+use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\IdTokenValidatorService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
@@ -158,6 +159,24 @@ it('refuses a token without exp or iat', function (string $claim): void {
 
     validateIdToken($this->identityProvider->sign($claims));
 })->throws(InvalidTokenException::class, 'no numeric')->with(['exp', 'iat']);
+
+it('accepts an id_token without typ or typed JWT', function (array $header): void {
+    $idToken = $this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), $header);
+
+    expect(validateIdToken($idToken)['sub'])->toBe('fake-subject-1');
+})->with(['no typ' => [[]], 'JWT' => [['typ' => 'JWT']]]);
+
+it('refuses an id_token typed as an access or logout token', function (string $type): void {
+    validateIdToken($this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), ['typ' => $type]));
+})->throws(InvalidTokenException::class, '[typ]')->with(['at+jwt', 'AT+JWT', 'application/at+jwt', 'logout+jwt', 'Application/Logout+JWT']);
+
+it('refuses an id_token whose typ is not a string', function (): void {
+    validateIdToken($this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => EXPECTED_NONCE]), ['typ' => ['JWT']]));
+})->throws(InvalidTokenException::class, '[typ] is not a string');
+
+it('refuses an id_token carrying the back-channel logout event', function (): void {
+    validateIdToken(signedIdToken($this->identityProvider, ['events' => [BackChannelLogoutService::LOGOUT_EVENT => new stdClass]]));
+})->throws(InvalidTokenException::class, 'back-channel logout event');
 
 it('refuses a wrong or missing nonce', function (mixed $nonce): void {
     $claims = $this->identityProvider->idTokenClaims(['nonce' => $nonce]);

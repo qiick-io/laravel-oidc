@@ -340,7 +340,7 @@ it('cycles the remember token of the linked user on a back-channel logout', func
     linkIdentity($user);
 
     $this->post('/auth/oidc/backchannel-logout', [
-        'logout_token' => $identityProvider->sign($identityProvider->logoutTokenClaims(['sid' => null])),
+        'logout_token' => $identityProvider->sign($identityProvider->logoutTokenClaims(['sid' => null]), ['typ' => 'logout+jwt']),
     ])->assertOk();
 
     expect($user->refresh()->remember_token)->not->toBe('old-remember-token')->toHaveLength(60);

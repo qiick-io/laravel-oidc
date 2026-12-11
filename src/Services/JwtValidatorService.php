@@ -34,7 +34,8 @@ use Throwable;
  * - `exp` and `iat` are required; `exp`, `iat` and `nbf` are checked with the
  *   configured leeway.
  *
- * Token-specific claims (`nonce`, `sub`, `events`, ...) are the caller's job.
+ * Token-specific claims (`nonce`, `sub`, `events`, ...) and the explicit type
+ * (`typ`, read with headerType()) are the caller's job.
  *
  * @internal Not part of the public API (docs/public-api.md); it can change in any release.
  */
@@ -105,6 +106,30 @@ final readonly class JwtValidatorService
         $this->assertTimestamps($claims);
 
         return $claims;
+    }
+
+    /**
+     * The JOSE `typ` header in canonical form, for explicit typing (RFC 8725
+     * §3.11): lowercased and without the `application/` prefix, which RFC 7515
+     * §4.1.9 lets a sender omit and makes case-insensitive. Null when absent.
+     *
+     * @throws InvalidTokenException when the header is malformed or `typ` is not a string
+     */
+    public function headerType(#[\SensitiveParameter] string $token): ?string
+    {
+        $type = $this->decodeHeader($token)['typ'] ?? null;
+
+        if ($type !== null && ! is_string($type)) {
+            throw new InvalidTokenException('Token header [typ] is not a string.');
+        }
+
+        if ($type === null) {
+            return null;
+        }
+
+        $type = strtolower($type);
+
+        return str_starts_with($type, 'application/') ? substr($type, strlen('application/')) : $type;
     }
 
     /**

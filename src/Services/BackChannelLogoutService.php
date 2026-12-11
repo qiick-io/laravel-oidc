@@ -18,6 +18,10 @@ use Qiick\Oidc\Models\UserIdentity;
  *
  * Validation (section 2.6), on top of the shared JWT checks (signature, `iss`,
  * `aud`, `exp`, `iat`):
+ * - the header `typ` is `logout+jwt` (section 2.4, RFC 8725 §3.11). The spec
+ *   only RECOMMENDS it, but Keycloak 25+, Duende IdentityServer and Signaculum
+ *   send it, so a token without it, or typed as another JWT (`JWT`, `at+jwt`),
+ *   is refused rather than trusted on its claims alone;
  * - `events` has the back-channel logout member, so an id_token or another
  *   JWT for this client cannot be replayed as a logout;
  * - `nonce` is absent, for the same reason;
@@ -33,6 +37,9 @@ use Qiick\Oidc\Models\UserIdentity;
 final readonly class BackChannelLogoutService
 {
     public const string LOGOUT_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
+
+    /** Back-Channel Logout 1.0 §2.4, in JwtValidatorService::headerType() form. */
+    public const string LOGOUT_TOKEN_TYPE = 'logout+jwt';
 
     public function __construct(
         private ProviderConfigurationRepositoryContract $configurationRepository,
@@ -51,6 +58,10 @@ final readonly class BackChannelLogoutService
         $configuration = $this->configurationRepository->configuration();
         $discovery = $this->discovery->discover($configuration);
         $claims = $this->jwtValidator->validate($logoutToken, $discovery, $configuration);
+
+        if ($this->jwtValidator->headerType($logoutToken) !== self::LOGOUT_TOKEN_TYPE) {
+            throw new InvalidTokenException('logout_token header [typ] is not logout+jwt.');
+        }
 
         $events = $claims['events'] ?? null;
 

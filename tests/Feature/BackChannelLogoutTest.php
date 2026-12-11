@@ -157,6 +157,28 @@ it('refuses invalid logout tokens with 400', function (array $overrides): void {
     'expired' => [['iat' => 1, 'exp' => 2]],
 ]);
 
+it('accepts the logout+jwt type case-insensitively and with the application/ prefix', function (string $type): void {
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), ['typ' => $type]),
+    ])->assertOk();
+})->with(['Logout+JWT', 'application/logout+jwt', 'Application/Logout+Jwt']);
+
+it('refuses a logout_token whose typ is missing or names another kind of JWT', function (array $header): void {
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), $header),
+    ])->assertStatus(400);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+})->with([
+    'no typ' => [[]],
+    'JWT' => [['typ' => 'JWT']],
+    'at+jwt' => [['typ' => 'at+jwt']],
+    'application/at+jwt' => [['typ' => 'application/at+jwt']],
+    'empty' => [['typ' => '']],
+    'suffixed' => [['typ' => 'logout+jwt+extra']],
+    'not a string' => [['typ' => ['logout+jwt']]],
+]);
+
 it('refuses an id_token posted as a logout_token', function (): void {
     $this->post('/auth/oidc/backchannel-logout', [
         'logout_token' => $this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => 'n'])),
@@ -175,7 +197,7 @@ it('refuses a forged signature and a missing token', function (): void {
 });
 
 it('accepts each jti once', function (): void {
-    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'only-once']));
+    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'only-once']), ['typ' => 'logout+jwt']);
 
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])->assertOk();
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])
@@ -185,7 +207,7 @@ it('accepts each jti once', function (): void {
 
 it('stores the jti replay key with its version and digest', function (): void {
     $this->post('/auth/oidc/backchannel-logout', [
-        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'versioned'])),
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'versioned']), ['typ' => 'logout+jwt']),
     ])->assertOk();
 
     expect(OidcLogoutRevocation::query()->sole()->replay_key)->toBe('v2:jti:sha256:'.hash('sha256', 'versioned'));
@@ -204,7 +226,7 @@ it('refuses a jti recorded under the legacy bare SHA-256 key, even after erasure
     ]);
 
     $this->post('/auth/oidc/backchannel-logout', [
-        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'legacy-jti'])),
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'legacy-jti']), ['typ' => 'logout+jwt']),
     ])->assertStatus(400)->assertJson(['error_description' => 'logout_token [jti] was already used.']);
 
     expect(OidcLogoutRevocation::query()->count())->toBe(1);
@@ -222,7 +244,7 @@ it('refuses a signed logout while an erased revocation holds a replay key versio
     ]);
 
     $this->post('/auth/oidc/backchannel-logout', [
-        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'maybe-this-token'])),
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'maybe-this-token']), ['typ' => 'logout+jwt']),
     ])->assertStatus(400);
 
     expect(OidcLogoutRevocation::query()->count())->toBe(1);
@@ -239,7 +261,7 @@ it('accepts a signed logout once that unknown replay evidence has expired', func
     ]);
 
     $this->post('/auth/oidc/backchannel-logout', [
-        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'new-token'])),
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'new-token']), ['typ' => 'logout+jwt']),
     ])->assertOk();
 });
 

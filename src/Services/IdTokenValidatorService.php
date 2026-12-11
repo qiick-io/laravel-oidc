@@ -19,6 +19,12 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
  * 3.1.3.8 / 3.2.2.9). Absent `at_hash` is allowed in the
  * code flow.
  *
+ * Explicit typing (RFC 8725 §3.11): a token typed `at+jwt` (RFC 9068) or
+ * `logout+jwt` (Back-Channel Logout 1.0 §2.4), or carrying the back-channel
+ * logout event, is another kind of JWT and is refused, even if the IdP signed
+ * it for this client. OIDC Core defines no `typ` for the id_token, so an
+ * absent `typ` or `JWT` stays accepted.
+ *
  * The nonce binds the token to the browser session that started the login,
  * so a token captured elsewhere cannot be replayed into another session.
  *
@@ -26,6 +32,9 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
  */
 final readonly class IdTokenValidatorService
 {
+    /** JwtValidatorService::headerType() values of JWTs that are never id_tokens. */
+    private const array REFUSED_TYPES = ['at+jwt', BackChannelLogoutService::LOGOUT_TOKEN_TYPE];
+
     public function __construct(
         private JwtValidatorService $jwtValidator,
     ) {}
@@ -62,6 +71,17 @@ final readonly class IdTokenValidatorService
         #[\SensitiveParameter] ?string $accessToken = null,
     ): array {
         $claims = $this->jwtValidator->validate($idToken, $discovery, $configuration);
+
+        if (in_array($this->jwtValidator->headerType($idToken), self::REFUSED_TYPES, true)) {
+            throw new InvalidTokenException('id_token header [typ] names another kind of JWT.');
+        }
+
+        $events = $claims['events'] ?? null;
+
+        if (is_array($events) && array_key_exists(BackChannelLogoutService::LOGOUT_EVENT, $events)) {
+            throw new InvalidTokenException('id_token carries the back-channel logout event.');
+        }
+
         $subject = $claims['sub'] ?? null;
 
         // OIDC Core 2: `sub` is at most 255 ASCII characters.
