@@ -4,6 +4,8 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
+Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.17.4 on the 7.x line or 8.6.4 on the 8.x line.
+
 ### Upgrading from a beta
 
 Published betas are disposable. The changes are folded into the two create migrations, so `migrate` on its own leaves an existing beta schema in place. `php artisan oidc:check` reports live schema drift and exits non-zero. Recreate both tables on the verified beta connection. The same applies to the older `v0.x` tags, which predate the 1.0 line. See [the migration freeze decision](./docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md).

@@ -28,7 +28,7 @@
     "require": {
         "php": "^8.4",
         "firebase/php-jwt": "^7.1.1",
-        "guzzlehttp/guzzle": "^7.8 || ^8.0",
+        "guzzlehttp/guzzle": "^7.17.4 || ^8.6.4",
         "illuminate/auth": "^12.0 || ^13.0",
         "illuminate/cache": "^12.0 || ^13.0",
         "illuminate/config": "^12.0 || ^13.0",

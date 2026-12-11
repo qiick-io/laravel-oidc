@@ -152,9 +152,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - guzzle: '7.8'
+          - guzzle: '7.17.4'
             prefer: lowest
-          - guzzle: '8.5'
+          - guzzle: '8.6.4'
             prefer: stable
     steps:
       - name: Checkout
@@ -173,12 +173,9 @@ jobs:
       - name: Install dependencies
         if: needs.package-matrix.outputs.docs-only != 'true'
         run: |
-          # Packagist advisories block older Guzzle 7 installs; this job exists
-          # to exercise that line under real curl, so advisory blocking is off here only.
-          composer config audit.block-insecure false
           composer require --dev --no-interaction --no-update "orchestra/testbench:^11.0"
           composer require --no-interaction --no-update "illuminate/support:^13.0" "illuminate/http:^13.0" "illuminate/cache:^13.0"
-          composer require --no-interaction --no-update "guzzlehttp/guzzle:^${{ matrix.guzzle }}"
+          composer require --no-interaction --no-update "guzzlehttp/guzzle:${{ matrix.guzzle }}"
           if [ "${{ matrix.prefer }}" = "lowest" ]; then
             composer update --no-interaction --prefer-dist --prefer-lowest --with-all-dependencies
           else
