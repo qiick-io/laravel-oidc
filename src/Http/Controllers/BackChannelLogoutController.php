@@ -20,6 +20,11 @@ use Qiick\Oidc\Services\BackChannelLogoutService;
  */
 final class BackChannelLogoutController
 {
+    private const int REJECTION_WINDOW_SECONDS = 60;
+
+    /** The identifier in the RateLimit fields; never the sender's IP or its hash (draft-ietf-httpapi-ratelimit-headers-12 §10). */
+    private const string RATE_LIMIT_POLICY = 'oidc-backchannel-logout';
+
     public function __invoke(
         Request $request,
         ProviderConfigurationRepositoryContract $configurationRepository,
@@ -50,11 +55,19 @@ final class BackChannelLogoutController
         // v1 names SHA-256 over the IP; a short-lived counter, so a new version just starts a new window.
         $limiterKey = sprintf('oidc:v1:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
 
-        if (is_int($limit) && RateLimiter::increment($limiterKey) > $limit) {
+        if (is_int($limit) && RateLimiter::increment($limiterKey, self::REJECTION_WINDOW_SECONDS) > $limit) {
+            $retryAfter = RateLimiter::availableIn($limiterKey);
+
+            // Draft §2, §3 and §5: the rejection budget is exhausted, so `a` is 0 and `w` equals Retry-After.
             return new JsonResponse(
                 ['error' => 'too_many_requests'],
                 429,
-                ['Cache-Control' => 'no-store', 'Retry-After' => sprintf('%d', RateLimiter::availableIn($limiterKey))],
+                [
+                    'Cache-Control' => 'no-store',
+                    'Retry-After' => sprintf('%d', $retryAfter),
+                    'RateLimit-Policy' => sprintf('"%s";q=%d;w=%d', self::RATE_LIMIT_POLICY, $limit, self::REJECTION_WINDOW_SECONDS),
+                    'RateLimit' => sprintf('"%s";a=0;w=%d', self::RATE_LIMIT_POLICY, $retryAfter),
+                ],
             );
         }
 
