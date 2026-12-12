@@ -16,10 +16,13 @@ use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\OidcException;
+use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
+use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
@@ -48,7 +51,7 @@ final class ConfigureOidcCommand extends Command
         {--issuer= : Issuer URL, exactly as the IdP publishes it}
         {--client-id= : Client id registered at the IdP}
         {--client-secret= : Client secret (omit for a public client)}
-        {--write-env : Write OIDC_ENABLED, OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to .env when every check passes}
+        {--write-env : Write OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to .env when every check passes}
         {--json : Print the report as JSON}';
 
     protected $description = 'Check the OpenID Connect setup against the IdP and print the URIs to register there';
@@ -67,7 +70,6 @@ final class ConfigureOidcCommand extends Command
     private ?array $capabilities = null;
 
     public function handle(
-        ProviderConfigurationRepositoryContract $configurationRepository,
         DiscoveryService $discovery,
         IdentityProviderHttpService $identityProviderHttp,
         BreakGlassPolicyContract $breakGlassPolicy,
@@ -76,7 +78,18 @@ final class ConfigureOidcCommand extends Command
         $this->results = [];
         $this->capabilities = null;
         $this->applyOptions();
-        $configuration = $this->resolveConfiguration($configurationRepository);
+
+        return $this->runChecks($discovery, $identityProviderHttp, $breakGlassPolicy, $secondFactorChallenge, $this->laravel->make(SsoSettingsContract::class));
+    }
+
+    private function runChecks(
+        DiscoveryService $discovery,
+        IdentityProviderHttpService $identityProviderHttp,
+        BreakGlassPolicyContract $breakGlassPolicy,
+        SecondFactorChallengeContract $secondFactorChallenge,
+        SsoSettingsContract $settings,
+    ): int {
+        $configuration = $this->resolveConfiguration($this->configurationRepository($settings));
 
         if ($configuration !== null) {
             $discoveryDocument = $this->checkDiscovery($discovery, $configuration);
@@ -92,7 +105,8 @@ final class ConfigureOidcCommand extends Command
             $this->checkCacheStore();
             $this->checkFrontChannelLogout();
             $this->checkMultiFactor($secondFactorChallenge);
-            $this->checkBreakGlass($breakGlassPolicy);
+            $this->checkBreakGlass($breakGlassPolicy, $settings);
+            $this->checkSessionLifetime();
         }
 
         if (! $this->hasFailure() && $this->option('write-env')) {
@@ -140,7 +154,7 @@ final class ConfigureOidcCommand extends Command
 
     /**
      * Options override the current settings for this run only (and for
-     * `--write-env`). SSO is treated as enabled while checking.
+     * `--write-env`).
      */
     private function applyOptions(): void
     {
@@ -151,8 +165,62 @@ final class ConfigureOidcCommand extends Command
                 Config::set($configKey, $value);
             }
         }
+    }
 
-        Config::set('oidc.enabled', true);
+    /**
+     * SSO is treated as on while checking, whatever the administrator's setting says, so the
+     * setup can be checked before it is turned on. Only this run's copy of the default
+     * repository sees it; the container and the other switches are left alone. An app's own
+     * repository decides for itself.
+     */
+    private function configurationRepository(SsoSettingsContract $settings): ProviderConfigurationRepositoryContract
+    {
+        $repository = $this->laravel->make(ProviderConfigurationRepositoryContract::class);
+
+        if (! $repository instanceof ConfigProviderConfigurationRepository) {
+            return $repository;
+        }
+
+        return $this->laravel->make(ConfigProviderConfigurationRepository::class, ['settings' => new readonly class($settings) implements SsoSettingsContract
+        {
+            public function __construct(private SsoSettingsContract $settings) {}
+
+            public function isEnabled(): bool
+            {
+                return true;
+            }
+
+            public function isUserProvisioningEnabled(): bool
+            {
+                return $this->settings->isUserProvisioningEnabled();
+            }
+
+            public function isAutoLinkEnabled(): bool
+            {
+                return $this->settings->isAutoLinkEnabled();
+            }
+
+            public function isSsoOnlyEnabled(): bool
+            {
+                return $this->settings->isSsoOnlyEnabled();
+            }
+
+            public function isFrontChannelLogoutEnabled(): bool
+            {
+                return $this->settings->isFrontChannelLogoutEnabled();
+            }
+        }]);
+    }
+
+    /**
+     * Back-channel logout keeps a revocation only up to its retention ceiling. A longer session
+     * could outlive it, so SessionRevocationService ends such sessions instead.
+     */
+    private function checkSessionLifetime(): void
+    {
+        if (! OidcLogoutRevocation::isSessionLifetimeCovered()) {
+            $this->record('session lifetime', 'failure', 'session.lifetime exceeds oidc.backchannel_logout.max_retention_seconds: every SSO session would be treated as logged out. Lower session.lifetime or raise the retention ceiling.');
+        }
     }
 
     private function resolveConfiguration(ProviderConfigurationRepositoryContract $configurationRepository): ?ProviderConfigurationData
@@ -249,7 +317,7 @@ final class ConfigureOidcCommand extends Command
             $this->record('back-channel logout', 'ok', 'The IdP sends back-channel logout tokens with sid.');
         }
 
-        if (Config::boolean('oidc.frontchannel_logout.enabled')) {
+        if ($this->laravel->make(SsoSettingsContract::class)->isFrontChannelLogoutEnabled()) {
             $isFrontChannelUsable = $discoveryDocument->isFrontChannelLogoutSupported && $discoveryDocument->isFrontChannelLogoutSessionSupported;
 
             $this->record(
@@ -362,9 +430,9 @@ final class ConfigureOidcCommand extends Command
      * In SSO-only mode at least one account must still be able to sign in
      * locally, or a broken IdP locks everyone out.
      */
-    private function checkBreakGlass(BreakGlassPolicyContract $breakGlassPolicy): void
+    private function checkBreakGlass(BreakGlassPolicyContract $breakGlassPolicy, SsoSettingsContract $settings): void
     {
-        if (! Config::boolean('oidc.sso_only')) {
+        if (! $settings->isSsoOnlyEnabled()) {
             return;
         }
 
@@ -376,7 +444,7 @@ final class ConfigureOidcCommand extends Command
             }
         }
 
-        $this->record('break-glass', 'failure', 'OIDC_SSO_ONLY is on but no account qualifies as break-glass ('
+        $this->record('break-glass', 'failure', 'SSO-only mode is on but no account qualifies as break-glass ('
             .implode(', ', $this->configuredStrings('oidc.break_glass.roles')).' with a confirmed second factor).');
     }
 
@@ -387,7 +455,7 @@ final class ConfigureOidcCommand extends Command
      */
     private function checkFrontChannelLogout(): void
     {
-        if (! Config::boolean('oidc.frontchannel_logout.enabled')) {
+        if (! $this->laravel->make(SsoSettingsContract::class)->isFrontChannelLogoutEnabled()) {
             return;
         }
 
@@ -403,7 +471,7 @@ final class ConfigureOidcCommand extends Command
 
     private function isFrontChannelLogoutReady(): bool
     {
-        return Config::boolean('oidc.frontchannel_logout.enabled') && Route::has('oidc.frontchannel-logout');
+        return $this->laravel->make(SsoSettingsContract::class)->isFrontChannelLogoutEnabled() && Route::has('oidc.frontchannel-logout');
     }
 
     /**
@@ -420,7 +488,7 @@ final class ConfigureOidcCommand extends Command
     }
 
     /**
-     * Sets or replaces the four keys in `.env`; other lines stay untouched.
+     * Sets or replaces the three keys in `.env`; other lines stay untouched.
      * Values with special characters are single-quoted, which phpdotenv reads
      * literally (no escapes, no `${...}` interpolation). A value containing a
      * single quote or a line break cannot be written that way and is refused.
@@ -430,7 +498,6 @@ final class ConfigureOidcCommand extends Command
         $environmentPath = $this->laravel->environmentFilePath();
         $contents = is_file($environmentPath) ? (string) file_get_contents($environmentPath) : '';
         $values = [
-            'OIDC_ENABLED' => 'true',
             'OIDC_ISSUER' => Config::string('oidc.issuer'),
             'OIDC_CLIENT_ID' => Config::string('oidc.client_id'),
             'OIDC_CLIENT_SECRET' => is_string(Config::get('oidc.client_secret')) ? Config::string('oidc.client_secret') : '',
@@ -454,7 +521,7 @@ final class ConfigureOidcCommand extends Command
         }
 
         file_put_contents($environmentPath, $contents);
-        $this->record('env', 'ok', "Wrote OIDC_ENABLED, OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to {$environmentPath}.");
+        $this->record('env', 'ok', "Wrote OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to {$environmentPath}. Turn SSO on in the application's settings.");
     }
 
     private function hasFailure(): bool

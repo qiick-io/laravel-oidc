@@ -10,7 +10,7 @@ Read this first. The first four points are deliberate behaviour changes from the
 
 | Today | With the package | Why |
 | --- | --- | --- |
-| A matching verified email always links an unknown SSO identity to the local user. | Only with auto-link on (`OIDC_AUTO_LINK`, **off by default**, Decision Luca 2026-11-13). | An IdP that lets users choose their email could take over accounts. Existing SSO installs that still need email linking must turn auto-link on (or run `oidc:import-legacy-subjects`; see step 4). |
+| A matching verified email always links an unknown SSO identity to the local user. | Only with auto-link on (`SsoSettingsContract::isAutoLinkEnabled()`, **off by default**, Decision Luca 2026-11-13). | An IdP that lets users choose their email could take over accounts. Existing SSO installs that still need email linking must turn auto-link on (or run `oidc:import-legacy-subjects`; see step 4). |
 | An SSO login skips the app's 2FA, even with `two_factor_required`. | With `two_factor_required`, an SSO login counts only if the `id_token` shows MFA (`amr` in `oidc.mfa.amr_values` or `acr` in `oidc.mfa.acr_values`); otherwise the app's TOTP challenge runs. | Closes the documented gap. Release notes: SSO does not skip the app's 2FA. |
 | SSO logins set the remember-me cookie (Externa: `Auth::login($user, remember: true)`). | No remember-me cookie (`oidc.remember` is off). | A remember cookie would outlive the IdP session and a back-channel logout. |
 | Identity data comes from userinfo only, without `id_token` validation, PKCE or `nonce`. | Authorization code flow with PKCE `S256`, `state` and `nonce`; the `id_token` is validated; userinfo is added on top. | Protocol profile, design section 3. |
@@ -80,7 +80,7 @@ $this->app->bind(ProviderConfigurationRepositoryContract::class, OidcSettingsRep
 
 ## 4. Linking and JIT
 
-- **Auto-link.** Package default `oidc.auto_link` / `OIDC_AUTO_LINK` is **`false`** (Decision Luca, 2026-11-13): opt in per provider for a trusted IdP. Today Externa/Excubia always auto-link by email; after migration keep logins working for users who have never signed in through SSO only by turning auto-link on (or by running `oidc:import-legacy-subjects` so identities already exist). Show the switch next to JIT with the warning from the README.
+- **Auto-link.** Package default `oidc.auto_link` (bound through `SsoSettingsContract`) is **`false`** (Decision Luca, 2026-11-13): opt in per provider for a trusted IdP. Today Externa/Excubia always auto-link by email; after migration keep logins working for users who have never signed in through SSO only by turning auto-link on (or by running `oidc:import-legacy-subjects` so identities already exist). Show the switch next to JIT with the warning from the README.
 - **Provisioning.** Bind `UserProvisioningContract` with the user creation each app does today. Take the names from `$identity->personName()`: it returns `given_name` → `first_name` and `family_name` → `last_name`, the rule agreed with Signaculum (its `profile` scope sends both). For IdPs without `given_name` it splits `name`, with the **last** word as the last name.
   - **Externa:** first and last name from `personName()`, `password = null`, `email_verified_at = now()`, `is_active = true`, then `default_user_role()` if it exists and `is_assignable`;
   - **Excubia App:** the same fields, plus the `reader` role (`RoleEnum::Reader`).
@@ -209,7 +209,7 @@ Add tests for:
 - [ ] `composer require qiick/laravel-oidc`, `migrate`, `oidc:import-legacy-subjects`
 - [ ] `ProviderConfigurationRepositoryContract` reads the `oidc_*` settings
 - [ ] `oidc.users.active_column = is_active`, `jit`, `allowed_domains`
-- [ ] Auto-link default applied (`OIDC_AUTO_LINK=false`; opt in only for a trusted IdP)
+- [ ] Auto-link default applied (auto-link setting off; opt in only for a trusted IdP)
 - [ ] `UserProvisioningContract` (names, password `null`, default role)
 - [ ] `SecondFactorChallengeContract` reads `two_factor_required`
 - [ ] `canUseLocalLogin()` in `authenticateUsing` / `authorizeLoginUsing`

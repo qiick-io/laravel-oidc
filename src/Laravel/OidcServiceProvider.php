@@ -29,6 +29,7 @@ use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
 use Qiick\Oidc\Contracts\UserProvisioningContract;
 use Qiick\Oidc\Enums\TokenEndpointAuthMethodEnum;
@@ -40,6 +41,7 @@ use Qiick\Oidc\Listeners\PromotePendingIdentityListener;
 use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
+use Qiick\Oidc\Repositories\ConfigSsoSettingsRepository;
 use Qiick\Oidc\Services\AuthorizationCodeFlowService;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
@@ -84,6 +86,7 @@ final class OidcServiceProvider extends ServiceProvider
         $this->mergeConfigDefaults();
 
         $this->app->bind(ProviderConfigurationRepositoryContract::class, ConfigProviderConfigurationRepository::class);
+        $this->app->bind(SsoSettingsContract::class, ConfigSsoSettingsRepository::class);
 
         $this->registerIdentityProviderClients();
         $this->registerLogin();
@@ -169,8 +172,8 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(UserLinkingService::class, fn (Application $app): UserLinkingService => new UserLinkingService(
             userProvisioning: $app->make(UserProvisioningContract::class),
             events: $app->make(Dispatcher::class),
-            isAutoLinkEnabled: $this->config($app)->boolean('oidc.auto_link'),
-            isJitEnabled: $this->config($app)->boolean('oidc.provision_users'),
+            isAutoLinkEnabled: $app->make(SsoSettingsContract::class)->isAutoLinkEnabled(),
+            isJitEnabled: $app->make(SsoSettingsContract::class)->isUserProvisioningEnabled(),
             isVerifiedEmailRequired: $this->config($app)->boolean('oidc.require_verified_email', true),
             allowedDomains: array_map(mb_strtolower(...), $this->stringList($app, 'oidc.allowed_domains')),
             emailColumn: $this->optionalString($app, 'oidc.users.email_column') ?? 'email',
@@ -237,7 +240,7 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(SsoOnlyModeService::class, fn (Application $app): SsoOnlyModeService => new SsoOnlyModeService(
             configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
             breakGlassPolicy: $app->make(BreakGlassPolicyContract::class),
-            isOnlyModeConfigured: $this->config($app)->boolean('oidc.sso_only'),
+            isOnlyModeConfigured: $app->make(SsoSettingsContract::class)->isSsoOnlyEnabled(),
             buttonLabel: $this->optionalString($app, 'oidc.button_label'),
             breakGlassQueryParameter: $this->optionalString($app, 'oidc.break_glass.query_parameter') ?? 'local',
         ));
@@ -364,9 +367,11 @@ final class OidcServiceProvider extends ServiceProvider
     {
         $config = $this->config($this->app);
         $this->validateConfiguration($this->configurationDefaults(), $config->array('oidc'), 'oidc');
-        $isOidcEnabled = $config->boolean('oidc.enabled');
 
-        if ($isOidcEnabled && ! OidcLogoutRevocation::isSessionLifetimeCovered()) {
+        // Fails the deploy when the shipped config turns SSO on. A product setting is never read
+        // at boot (its store may not exist yet): oidc:configure runs the same check, and
+        // SessionRevocationService treats an uncovered session as revoked.
+        if ($config->boolean('oidc.enabled') && ! OidcLogoutRevocation::isSessionLifetimeCovered()) {
             throw new InvalidArgumentException(sprintf(
                 'session.lifetime exceeds oidc.backchannel_logout.max_retention_seconds (%d minutes versus %d seconds). Lower session.lifetime or raise the revocation retention ceiling.',
                 $this->config($this->app)->integer('session.lifetime'),
@@ -386,7 +391,7 @@ final class OidcServiceProvider extends ServiceProvider
         $this->registerRoutes();
 
         if ($this->app->runningInConsole()) {
-            $this->registerConsole($isOidcEnabled && $config->boolean('oidc.backchannel_logout.schedule'));
+            $this->registerConsole($config->boolean('oidc.backchannel_logout.schedule'));
         }
     }
 
@@ -441,6 +446,8 @@ final class OidcServiceProvider extends ServiceProvider
         if ($shouldSchedulePruning) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
                 $schedule->command('oidc:prune-logout-revocations')
+                    // Read when the schedule runs: an administrator may have turned SSO on since boot.
+                    ->when(fn (): bool => $this->app->make(SsoSettingsContract::class)->isEnabled())
                     ->hourly()
                     ->onOneServer()
                     ->withoutOverlapping();

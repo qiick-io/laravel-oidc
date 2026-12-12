@@ -304,7 +304,7 @@ it('writes the settings to .env when every check passes, keeping the other lines
 
     expect($exitCode)->toBe(0)
         ->and(file_get_contents($this->environmentDirectory.'/.env'))->toBe(
-            "APP_NAME=Externa\nOIDC_ISSUER={$identityProvider->issuer}\nOIDC_ENABLED=true\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET='se cret\"\${x}'\n"
+            "APP_NAME=Externa\nOIDC_ISSUER={$identityProvider->issuer}\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET='se cret\"\${x}'\n"
         );
 });
 
@@ -316,12 +316,12 @@ it('creates .env for a public client and reports where it wrote', function (): v
 
     expect($exitCode)->toBe(0)
         ->and(file_get_contents($environmentPath))->toBe(
-            "OIDC_ENABLED=true\nOIDC_ISSUER={$identityProvider->issuer}\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET=\n"
+            "OIDC_ISSUER={$identityProvider->issuer}\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET=\n"
         )
         ->and(collect($report['checks'])->firstWhere('check', 'env'))->toBe([
             'check' => 'env',
             'status' => 'ok',
-            'detail' => "Wrote OIDC_ENABLED, OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to {$environmentPath}.",
+            'detail' => "Wrote OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to {$environmentPath}. Turn SSO on in the application's settings.",
         ]);
 });
 
@@ -506,7 +506,7 @@ it('names the configured break-glass roles when no account qualifies', function 
     [, $report] = configureOidc();
 
     expect(array_column($report['checks'], 'detail', 'check')['break-glass'])
-        ->toBe('OIDC_SSO_ONLY is on but no account qualifies as break-glass (super-admin, owner with a confirmed second factor).');
+        ->toBe('SSO-only mode is on but no account qualifies as break-glass (super-admin, owner with a confirmed second factor).');
 });
 
 it('prints the JSON report pretty and with unescaped slashes', function (): void {

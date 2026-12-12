@@ -8,12 +8,14 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Routing\UrlGenerator;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Enums\TokenEndpointAuthMethodEnum;
 use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 
 /**
- * Reads the provider settings from `config/oidc.php` (env vars `OIDC_*`).
+ * Reads the provider settings from `config/oidc.php` (env vars `OIDC_*`). Whether SSO is on
+ * comes from the bound {@see SsoSettingsContract}, an administrator's setting.
  */
 final readonly class ConfigProviderConfigurationRepository implements ProviderConfigurationRepositoryContract
 {
@@ -22,11 +24,12 @@ final readonly class ConfigProviderConfigurationRepository implements ProviderCo
     public function __construct(
         private ConfigRepository $config,
         private UrlGenerator $urlGenerator,
+        private SsoSettingsContract $settings,
     ) {}
 
     public function isEnabled(): bool
     {
-        return $this->config->get('oidc.enabled') === true
+        return $this->settings->isEnabled()
             && $this->string('oidc.issuer') !== null
             && $this->string('oidc.client_id') !== null;
     }

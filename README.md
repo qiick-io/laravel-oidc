@@ -57,7 +57,7 @@ php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client
 - when front-channel logout is on, that its route is registered;
 - in SSO-only mode, that a break-glass account exists.
 
-It prints the URIs to register at the IdP: the redirect URI, the post-logout redirect URI and the back-channel logout URI, plus the front-channel logout URI when front-channel logout is on. `--json` prints a machine-readable report for agents. `--write-env` writes `OIDC_ENABLED`, `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to `.env`, only when every check passed. The exit code is `0` without failures. The client secret is never printed.
+It prints the URIs to register at the IdP: the redirect URI, the post-logout redirect URI and the back-channel logout URI, plus the front-channel logout URI when front-channel logout is on. `--json` prints a machine-readable report for agents. `--write-env` writes `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` to `.env`, only when every check passed; turn SSO on in the app's settings. The command checks the setup as if SSO were on, without changing the setting. The exit code is `0` without failures. The client secret is never printed.
 
 Run `php artisan oidc:check` in the deploy pipeline to validate the active setup without writing `.env` or using option overrides. It exits non-zero on a failed check. A custom second-factor adapter must be verified with a login to exercise its own enrollment rules.
 
@@ -65,24 +65,32 @@ Apps that use [Laravel Boost](https://github.com/laravel/boost) also get the pac
 
 ## Configuration
 
-The environment variables below configure common settings. The [public API inventory](./docs/public-api.md#configuration-and-environment) lists all keys and environment variables. An app can also supply provider settings from its own repository.
+The environment variables below configure the provider. The [public API inventory](./docs/public-api.md#configuration-and-environment) lists all keys and environment variables. An app can also supply provider settings from its own repository.
 
 | Env var | Config key | Default | Meaning |
 | --- | --- | --- | --- |
-| `OIDC_ENABLED` | `oidc.enabled` | `false` | Turns the SSO login on. |
 | `OIDC_ISSUER` | `oidc.issuer` | `null` | Issuer identifier, exactly as in the IdP's discovery document. |
 | `OIDC_CLIENT_ID` | `oidc.client_id` | `null` | Client id registered at the IdP. |
 | `OIDC_CLIENT_SECRET` | `oidc.client_secret` | `null` | Client secret; `null` for a public client (PKCE only). |
 | `OIDC_BUTTON_LABEL` | `oidc.button_label` | `null` | Text of the SSO button on the login page. |
-| `OIDC_PROVISION_USERS` | `oidc.provision_users` | `false` | Create a local user on the first SSO login. |
-| `OIDC_AUTO_LINK` | `oidc.auto_link` | `false` | Link to an existing local user with the same verified email. **Off by default** (Decision Luca, 2026-11-13); turn on only for a trusted IdP. |
-| `OIDC_SSO_ONLY` | `oidc.sso_only` | `false` | SSO-only mode: hide the password form; a break-glass local admin still works. |
+
+### SSO switches: application settings, not environment variables
+
+An administrator turns these on in the app, so each change can be permission-checked and audited. Bind `Qiick\Oidc\Contracts\SsoSettingsContract` in a service provider's `register()` to the app's settings. The package resolves it whenever it builds a login or logout service, so a change applies to the next request. Return `false` when the settings store cannot be read. Unbound, the default `ConfigSsoSettingsRepository` reads the config keys below, which read no environment variable.
+
+| Contract method | Config default | Meaning |
+| --- | --- | --- |
+| `isEnabled()` | `oidc.enabled` = `false` | Turns the SSO login on (the issuer and client id must be set too). |
+| `isUserProvisioningEnabled()` | `oidc.provision_users` = `false` | Create a local user on the first SSO login. |
+| `isAutoLinkEnabled()` | `oidc.auto_link` = `false` | Link to an existing local user with the same verified email. **Off by default** (Decision Luca, 2026-11-13); turn on only for a trusted IdP. |
+| `isSsoOnlyEnabled()` | `oidc.sso_only` = `false` | SSO-only mode: hide the password form; a break-glass local admin still works. |
+| `isFrontChannelLogoutEnabled()` | `oidc.frontchannel_logout.enabled` = `false` | The front-channel logout endpoint, see below. |
 
 ### Security-relevant defaults (decided in v1.0.0-beta.1, unchanged since)
 
 | Topic | Default | Notes |
 | --- | --- | --- |
-| Auto-link (`oidc.auto_link`) | **off** | Opt in per provider. Existing Externa/Excubia installs that always auto-linked must set `OIDC_AUTO_LINK=true` (or their settings UI) after migration if they still need email linking. |
+| Auto-link (`oidc.auto_link`) | **off** | Opt in per provider. Existing Externa/Excubia installs that always auto-linked must turn auto-link on in their settings UI after migration if they still need email linking. |
 | Verified email (`oidc.require_verified_email`) | **on** | Auto-link and JIT need `email_verified: true`. Per-provider opt-out for IdPs that never send the claim (Entra ID). |
 | Remember-me for SSO (`oidc.remember`) | **off** | A remember cookie would outlive the IdP session and a back-channel logout. |
 | 2FA after SSO | The app's challenge runs when required. Trust in IdP MFA is off by default. | Opt in with `oidc.mfa.trust_provider` and configure the accepted claims for the chosen IdP. |
@@ -128,8 +136,8 @@ Point your SSO button at `route('oidc.redirect')`. The callback validates everyt
 The identity key is (`issuer`, `sub`), stored in `user_identities`. On each login:
 
 1. If (issuer, sub) is already linked, that user signs in. The email does not matter.
-2. Otherwise, with `OIDC_AUTO_LINK`, the local user with the same **verified** email is linked, unless that user is already linked to another identity of this issuer. Turn it on only for an IdP where users cannot choose an arbitrary email.
-3. Otherwise, with `OIDC_PROVISION_USERS`, a new user is created if the email domain is in `oidc.allowed_domains` (empty allows all). An existing account with that email is never duplicated.
+2. Otherwise, with auto-link on, the local user with the same **verified** email is linked, unless that user is already linked to another identity of this issuer. Turn it on only for an IdP where users cannot choose an arbitrary email.
+3. Otherwise, with provisioning on, a new user is created if the email domain is in `oidc.allowed_domains` (empty allows all). An existing account with that email is never duplicated.
 4. Otherwise the login is refused.
 
 Users with `false` in `oidc.users.active_column` (for example `is_active`) are always refused. The default JIT provisioning fills `name` (the `name` claim, else `given_name` + `family_name`), `email`, an unusable random password and `email_verified_at`. Apps with `first_name` / `last_name` columns use `$identity->personName()`: it returns `given_name` / `family_name`, or `name` split with the last word as the family name. Apps with other columns or a default role bind their own provisioning:
@@ -183,7 +191,7 @@ $this->app->bind(SecondFactorChallengeContract::class, SsoSecondFactorChallengeS
 
 ### SSO-only mode and break-glass
 
-With `OIDC_SSO_ONLY=true` the login page shows only the SSO button, and local logins are refused except for break-glass accounts. A break-glass account has one of `oidc.break_glass.roles` (default `super-admin`) and a confirmed second factor (`oidc.break_glass.require_two_factor`). A broken IdP therefore never locks out the owner. The mode is active only while SSO itself is configured, so turning SSO off restores local login for everyone.
+With SSO-only mode on (`isSsoOnlyEnabled()`) the login page shows only the SSO button, and local logins are refused except for break-glass accounts. A break-glass account has one of `oidc.break_glass.roles` (default `super-admin`) and a confirmed second factor (`oidc.break_glass.require_two_factor`). A broken IdP therefore never locks out the owner. The mode is active only while SSO itself is configured, so turning SSO off restores local login for everyone.
 
 - The login page reads `app(SsoOnlyModeService::class)->loginOptions($request)->toArray()`: `isSsoAvailable`, `isSsoOnly`, `isPasswordLoginVisible`, `buttonLabel`, `redirectUrl`. The password form is shown again with `?local=1` (`oidc.break_glass.query_parameter`). Hiding it is only cosmetic; the server enforces the rule.
 - The package enforces the mode on every session-guard login (the `Login` event), whatever started it: `Auth::attempt()`, `Fortify::authenticateUsing()`, Fortify's two-factor challenge, `Passkeys::authorizeLoginUsing()`, `Auth::login()` or a remember-me cookie. No app wiring is needed, and an app callback cannot bypass it. A login passes only in three cases:
@@ -254,7 +262,7 @@ Every stored logout, back-channel or front-channel, dispatches `OidcLogoutReceiv
 
 Off by default. Back-channel logout already ends server sessions; front-channel logout (OIDC Front-Channel Logout 1.0) is for an IdP that can only notify the browser. To turn it on:
 
-1. Set `OIDC_FRONTCHANNEL_LOGOUT=true` (`oidc.frontchannel_logout.enabled`).
+1. Turn it on in the app's settings (`SsoSettingsContract::isFrontChannelLogoutEnabled()`).
 2. Register `{APP_URL}/auth/oidc/frontchannel-logout` (printed by `oidc:configure`) at the IdP as the front-channel logout URI, with "front-channel logout session required" (`frontchannel_logout_session_required`), so the IdP appends `iss` and `sid`.
 3. Let the response be framed by the IdP. The endpoint sends `Content-Security-Policy: frame-ancestors <issuer origin>` and `Cache-Control: no-store`, and sets laravel-http-basics' `http_basics.keep_response_csp` request attribute so its strict CSP profile keeps that policy; an app middleware that forces `X-Frame-Options: DENY` or `frame-ancestors 'none'` on every response must skip this route.
 
@@ -338,7 +346,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.backchannel_logout.rejected_requests_per_minute` | `600` | Rejected requests per minute per sender IP. Null disables the limit. |
 | `oidc.backchannel_logout.revocation_ttl_seconds` | `null` | Optional minimum retention in seconds. Null uses the app's session lifetime. |
 | `oidc.backchannel_logout.max_retention_seconds` | `2592000` | App-selected database retention ceiling in seconds. It must cover `session.lifetime` converted from minutes and the longest accepted logout replay window. |
-| `oidc.frontchannel_logout.enabled` (`OIDC_FRONTCHANNEL_LOGOUT`) | `false` | Turns on the front-channel logout endpoint, see above. |
+| `oidc.frontchannel_logout.enabled` (no env; see SSO switches) | `false` | Turns on the front-channel logout endpoint, see above. |
 | `oidc.redirect_uri` | `null` | `null` means `{APP_URL}/auth/oidc/callback`, the URI Externa and Excubia App already register. |
 | `oidc.scopes` | `openid profile email` | `openid` is always sent. Add `qiick.orgs` for Signaculum's organisation claims. |
 | `oidc.token_endpoint_auth_method` | `client_secret_basic` | Or `client_secret_post`. A client without secret is a public client. |

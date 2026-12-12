@@ -184,22 +184,25 @@ it('refuses a removed key set to null as well', function (): void {
     expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(InvalidArgumentException::class, 'oidc.only was renamed to oidc.sso_only');
 });
 
-it('stops the boot when a removed environment variable is still set', function (string $removedVariable, string $currentVariable, string $value): void {
+it('stops the boot when a removed environment variable is still set', function (string $removedVariable, string $value): void {
     putenv("{$removedVariable}={$value}");
 
     try {
         expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(
             InvalidArgumentException::class,
-            "The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).",
+            "The environment variable {$removedVariable} is no longer read: SSO switches are application settings (SsoSettingsContract); remove it (see UPGRADING.md).",
         );
     } finally {
         putenv($removedVariable);
     }
 })->with([
-    'sso-only on' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'true'],
-    'sso-only off' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'false'],
-    'provisioning, empty' => ['OIDC_JIT', 'OIDC_PROVISION_USERS', ''],
-    'Laravel null token' => ['OIDC_ONLY', 'OIDC_SSO_ONLY', 'null'],
+    'beta sso-only on' => ['OIDC_ONLY', 'true'],
+    'beta sso-only off' => ['OIDC_ONLY', 'false'],
+    'beta provisioning, empty' => ['OIDC_JIT', ''],
+    'Laravel null token' => ['OIDC_ONLY', 'null'],
+    // Ignoring these would fail open, so they are refused like the beta names.
+    'sso-only switch' => ['OIDC_SSO_ONLY', 'true'],
+    'front-channel logout switch' => ['OIDC_FRONTCHANNEL_LOGOUT', 'true'],
 ]);
 
 it('refuses a removed variable by name only, set to any value', function (string $variable, string $value, ?string $expectedVariable): void {
@@ -214,7 +217,7 @@ it('refuses a removed variable by name only, set to any value', function (string
             return;
         }
 
-        expect($loadShippedDefaults)->toThrow(InvalidArgumentException::class, "The environment variable {$expectedVariable} was renamed");
+        expect($loadShippedDefaults)->toThrow(InvalidArgumentException::class, "The environment variable {$expectedVariable} is no longer read");
     } finally {
         putenv($variable);
     }
@@ -222,9 +225,13 @@ it('refuses a removed variable by name only, set to any value', function (string
     'null token' => ['OIDC_ONLY', 'null', 'OIDC_ONLY'],
     'parenthesised null token' => ['OIDC_JIT', '(null)', 'OIDC_JIT'],
     'empty' => ['OIDC_JIT', '', 'OIDC_JIT'],
+    'sso-only off' => ['OIDC_SSO_ONLY', 'false', 'OIDC_SSO_ONLY'],
     'longer name' => ['OIDC_ONLY_MODE', '1', null],
     'prefixed name' => ['MY_OIDC_JIT', '1', null],
-    'current name' => ['OIDC_PROVISION_USERS', 'true', null],
+    // Ignored and failing closed: SSO, provisioning and auto-linking stay off.
+    'enabled switch' => ['OIDC_ENABLED', 'true', null],
+    'provisioning switch' => ['OIDC_PROVISION_USERS', 'true', null],
+    'auto-link switch' => ['OIDC_AUTO_LINK', 'true', null],
 ]);
 
 it('fails oidc:check in a fresh process while a removed environment variable is set', function (array $environment, int $expectedExitCode, string $expectedError): void {
@@ -247,18 +254,26 @@ it('fails oidc:check in a fresh process while a removed environment variable is 
     expect(proc_close($process))->toBe($expectedExitCode)
         ->and(trim($errorOutput))->toBe($expectedError);
 })->with([
-    'removed name' => [['OIDC_ONLY' => 'true'], 1, 'The environment variable OIDC_ONLY was renamed to OIDC_SSO_ONLY and is no longer read; rename it (see UPGRADING.md).'],
-    'current name' => [['OIDC_SSO_ONLY' => 'false'], 0, ''],
+    'removed name' => [['OIDC_SSO_ONLY' => 'true'], 1, 'The environment variable OIDC_SSO_ONLY is no longer read: SSO switches are application settings (SsoSettingsContract); remove it (see UPGRADING.md).'],
+    'ignored switch' => [['OIDC_ENABLED' => 'true'], 0, ''],
 ]);
 
-it('boots when only the current environment variables are set', function (): void {
-    putenv('OIDC_SSO_ONLY=true');
+it('reads no environment variable for the SSO switches', function (): void {
+    foreach (['OIDC_ENABLED', 'OIDC_PROVISION_USERS', 'OIDC_AUTO_LINK'] as $variable) {
+        putenv("{$variable}=true");
+    }
 
     try {
         $shippedDefaults = require dirname(__DIR__, 2).'/config/oidc.php';
     } finally {
-        putenv('OIDC_SSO_ONLY');
+        foreach (['OIDC_ENABLED', 'OIDC_PROVISION_USERS', 'OIDC_AUTO_LINK'] as $variable) {
+            putenv($variable);
+        }
     }
 
-    expect($shippedDefaults['sso_only'])->toBeTrue();
+    expect($shippedDefaults['enabled'])->toBeFalse()
+        ->and($shippedDefaults['provision_users'])->toBeFalse()
+        ->and($shippedDefaults['auto_link'])->toBeFalse()
+        ->and($shippedDefaults['sso_only'])->toBeFalse()
+        ->and($shippedDefaults['frontchannel_logout']['enabled'])->toBeFalse();
 });
