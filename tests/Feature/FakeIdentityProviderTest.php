@@ -331,6 +331,18 @@ it('refuses an override that uses a config name removed in 1.0, flat or nested',
     'nested' => [['roles' => ['organization' => 'acme']], 'oidc.roles.organization was renamed to oidc.roles.organisation'],
 ]);
 
+it('preserves unescaped slashes in both JWT segments when signing with a null type', function (): void {
+    $token = $this->identityProvider->sign(
+        ['iss' => $this->identityProvider->issuer],
+        ['typ' => null, 'cty' => 'application/json'],
+        isKeyIdOmitted: true,
+    );
+    [$encodedHeader, $encodedClaims] = explode('.', $token);
+
+    expect(JWT::urlsafeB64Decode($encodedHeader))->toBe('{"typ":null,"cty":"application/json","alg":"RS256"}')
+        ->and(JWT::urlsafeB64Decode($encodedClaims))->toBe('{"iss":"https://idp.example.com/realms/test"}');
+});
+
 it('keeps php-jwt\'s check for a non-numeric exp when signing', function (): void {
     $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['exp' => 'soon']), ['typ' => 'logout+jwt']);
 })->throws(UnexpectedValueException::class, 'exp must be a number');
