@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The back-channel logout `429` (rejection budget used up) sends `RateLimit-Policy` and `RateLimit` (draft-ietf-httpapi-ratelimit-headers-12, policy `"oidc-backchannel-logout"`) next to `Retry-After`, as `qiick/laravel-http-basics`' throttle does on API routes. The body is unchanged.
 - `Export\OidcExporter` exports one person's OIDC data (identities and attributable logout revocations) for GDPR access and portability requests, mirroring `OidcEraser` (fleet rule F37, #157).
 - Schedule logout revocation pruning hourly when OIDC is enabled, and support `--dry-run` to preview eligible rows.
 - `oidc.migrations.load` / `OIDC_MIGRATIONS_LOAD` (default `true`) turns off loading the package migrations, for apps that publish them (#156); the variable follows the fleet's `<PACKAGE>_MIGRATIONS_LOAD` name.

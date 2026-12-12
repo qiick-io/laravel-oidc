@@ -64,12 +64,15 @@ it('accepts a valid logout_token without session or CSRF token', function (): vo
 });
 
 it('rate limits only rejected back-channel requests and allows a valid token on the same IP', function (): void {
+    $this->freezeSecond();
     Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 2);
     Log::spy();
     $this->post('/auth/oidc/backchannel-logout')->assertBadRequest();
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => 'invalid'])->assertBadRequest();
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => 'also-invalid'])->assertTooManyRequests()
-        ->assertHeader('Retry-After')
+        ->assertHeader('Retry-After', '60')
+        ->assertHeader('RateLimit-Policy', '"oidc-backchannel-logout";q=2;w=60')
+        ->assertHeader('RateLimit', '"oidc-backchannel-logout";a=0;w=60')
         ->assertHeader('Cache-Control', 'no-store, private')
         ->assertExactJson(['error' => 'too_many_requests']);
     expect(OidcLogoutRevocation::query()->count())->toBe(0);
