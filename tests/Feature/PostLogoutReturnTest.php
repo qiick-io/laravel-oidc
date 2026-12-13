@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
@@ -164,6 +165,17 @@ it('answers 404 while SSO is off', function (): void {
     Config::set('oidc.enabled', false);
 
     $this->get('/auth/oidc/logged-out')->assertNotFound();
+});
+
+it('still returns the browser while the settings store is unreadable', function (): void {
+    [$parameters, $stateCookie] = endSessionParametersAndCookie(FakeIdentityProvider::fake());
+    app()->instance(SsoSettingsContract::class, Mockery::mock(SsoSettingsContract::class, static function ($mock): void {
+        $mock->allows('isEnabled')->andThrow(new RuntimeException('settings store down'));
+    }));
+
+    $this->withCookie(LOGOUT_STATE_COOKIE, (string) $stateCookie?->getValue())
+        ->get('/auth/oidc/logged-out?state='.$parameters['state'])
+        ->assertRedirect('/');
 });
 
 it('accepts the state until the end of its tenth minute', function (): void {
