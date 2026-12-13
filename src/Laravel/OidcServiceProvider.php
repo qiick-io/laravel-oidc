@@ -64,6 +64,7 @@ use Qiick\Oidc\Services\SsoOnlyModeService;
 use Qiick\Oidc\Services\UserinfoService;
 use Qiick\Oidc\Services\UserLinkingService;
 use Qiick\Outbound\Ssrf\DnsHostResolver;
+use Throwable;
 
 /**
  * Registers the package in a Laravel app. Auto-discovered through
@@ -240,10 +241,20 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(SsoOnlyModeService::class, fn (Application $app): SsoOnlyModeService => new SsoOnlyModeService(
             configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
             breakGlassPolicy: $app->make(BreakGlassPolicyContract::class),
-            isOnlyModeConfigured: $app->make(SsoSettingsContract::class)->isSsoOnlyEnabled(),
+            isOnlyModeConfigured: $this->isSsoOnlyEnabledOrUnreadable($app),
             buttonLabel: $this->optionalString($app, 'oidc.button_label'),
             breakGlassQueryParameter: $this->optionalString($app, 'oidc.break_glass.query_parameter') ?? 'local',
         ));
+    }
+
+    /** A settings outage keeps SSO-only mode on: see {@see SsoSettingsContract}. */
+    private function isSsoOnlyEnabledOrUnreadable(Application $app): bool
+    {
+        try {
+            return $app->make(SsoSettingsContract::class)->isSsoOnlyEnabled();
+        } catch (Throwable) {
+            return true;
+        }
     }
 
     /**

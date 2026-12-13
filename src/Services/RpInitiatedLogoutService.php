@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Symfony\Component\HttpFoundation\Cookie;
+use Throwable;
 
 /**
  * RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0): after the app
@@ -59,7 +60,7 @@ final readonly class RpInitiatedLogoutService
     {
         $identity = $this->identitySession->current($session);
 
-        if ($identity === null || ! $this->configurationRepository->isEnabled()) {
+        if ($identity === null || ! $this->isEnabledOrUnreadable()) {
             return null;
         }
 
@@ -160,5 +161,15 @@ final readonly class RpInitiatedLogoutService
             raw: false,
             sameSite: Cookie::SAMESITE_LAX,
         );
+    }
+
+    /** A settings outage still ends the SSO session at the IdP: see SsoSettingsContract. */
+    private function isEnabledOrUnreadable(): bool
+    {
+        try {
+            return $this->configurationRepository->isEnabled();
+        } catch (Throwable) {
+            return true;
+        }
     }
 }

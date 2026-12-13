@@ -10,8 +10,13 @@ namespace Qiick\Oidc\Contracts;
  * default implementation reads the shipped `config/oidc.php` defaults, which are all off.
  *
  * The package resolves the binding whenever it builds a login or logout service, so a
- * change applies to the next request. Return false when the settings store cannot be read:
- * off is the safe state of every switch here.
+ * change applies to the next request.
+ *
+ * Throw when the settings store cannot be read; never answer false for an unreadable store,
+ * because false is an administrator's decision. The package then applies each switch's safe
+ * state: SSO-only mode stays enforced (only break-glass accounts sign in locally), and
+ * back-channel and RP-initiated logout are still delivered. SSO login, provisioning,
+ * auto-link and front-channel logout are unavailable until the store answers again.
  */
 interface SsoSettingsContract
 {

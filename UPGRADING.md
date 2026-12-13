@@ -8,12 +8,13 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 `OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. The shipped config keeps the keys with their defaults (all `false`), without `env()`.
 
-1. Bind `Qiick\Oidc\Contracts\SsoSettingsContract` in a service provider's `register()` to audited, permission-checked settings in the app's UI. Return `false` when the store cannot be read. The package reads it whenever it builds a login or logout service, and when the back-channel prune schedule runs.
+1. Bind `Qiick\Oidc\Contracts\SsoSettingsContract` in a service provider's `register()` to audited, permission-checked settings in the app's UI. Throw when the store cannot be read, never answer `false`: the package then keeps SSO-only mode enforced (only break-glass accounts sign in locally) and still delivers back-channel and RP-initiated logouts, while SSO login, provisioning, auto-link and front-channel logout stay unavailable until the store answers. The package reads it whenever it builds a login or logout service, and when the back-channel prune schedule runs.
 2. Carry each value the environment set into that setting, then remove the variables from every environment. `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` stop the boot while present, with any value, because ignoring them would fail open. The other three are ignored, so their features are off until the setting turns them on.
-3. A published `config/oidc.php` that still reads these variables keeps working only while no setting is bound. Replace each `env()` with its literal default.
-4. An app that constructs `ConfigProviderConfigurationRepository` itself passes the new `settings` argument. Resolving it from the container needs no change.
-5. `oidc:configure --write-env` no longer writes `OIDC_ENABLED`. The command checks the setup as if SSO were on, without changing the setting, and now fails when `session.lifetime` exceeds `oidc.backchannel_logout.max_retention_seconds`. The boot-time version of that check still runs only when the config turns SSO on.
-6. `oidc:prune-logout-revocations` is scheduled whenever `oidc.backchannel_logout.schedule` is on. It runs only while `isEnabled()` is true at that time.
+3. A published `config/oidc.php` that still reads these variables is not safe to keep. On an uncached boot it stops on `OIDC_SSO_ONLY` or `OIDC_FRONTCHANNEL_LOGOUT`, and while no setting is bound the default repository still sees `OIDC_ENABLED`, `OIDC_PROVISION_USERS` and `OIDC_AUTO_LINK` through it. Replace each `env()` with its literal default.
+4. A config cache built before the upgrade still holds the values the old variables resolved to. Rebuild it (`php artisan config:cache`) in the same deploy that binds the setting and removes the variables.
+5. An app that constructs `ConfigProviderConfigurationRepository` itself passes the new `settings` argument. Resolving it from the container needs no change.
+6. `oidc:configure --write-env` no longer writes `OIDC_ENABLED`. The command checks the setup as if SSO were on, without changing the setting, and now fails when `session.lifetime` exceeds `oidc.backchannel_logout.max_retention_seconds`. The boot-time version of that check still runs only when the config turns SSO on.
+7. `oidc:prune-logout-revocations` is scheduled whenever `oidc.backchannel_logout.schedule` is on. It runs only while `isEnabled()` is true at that time.
 
 Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.17.4 on the 7.x line or 8.6.4 on the 8.x line.
 

@@ -76,7 +76,7 @@ The environment variables below configure the provider. The [public API inventor
 
 ### SSO switches: application settings, not environment variables
 
-An administrator turns these on in the app, so each change can be permission-checked and audited. Bind `Qiick\Oidc\Contracts\SsoSettingsContract` in a service provider's `register()` to the app's settings. The package resolves it whenever it builds a login or logout service, so a change applies to the next request. Return `false` when the settings store cannot be read. Unbound, the default `ConfigSsoSettingsRepository` reads the config keys below, which read no environment variable.
+An administrator turns these on in the app, so each change can be permission-checked and audited. Bind `Qiick\Oidc\Contracts\SsoSettingsContract` in a service provider's `register()` to the app's settings. The package resolves it whenever it builds a login or logout service, so a change applies to the next request. Throw when the store cannot be read, never answer `false`: the package then keeps SSO-only mode enforced (only break-glass accounts sign in locally) and still delivers back-channel and RP-initiated logouts, while SSO login, provisioning, auto-link and front-channel logout stay unavailable until the store answers. Unbound, the default `ConfigSsoSettingsRepository` reads the config keys below, which read no environment variable.
 
 | Contract method | Config default | Meaning |
 | --- | --- | --- |

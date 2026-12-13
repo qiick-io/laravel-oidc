@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
+use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\SsoOnlyModeService;
 use Qiick\Oidc\Tests\Support\User;
@@ -101,4 +102,29 @@ it('lets oidc:configure check a setup the setting has off, without turning it on
 
     expect(app(SsoSettingsContract::class)->isEnabled())->toBeFalse()
         ->and(app(ProviderConfigurationRepositoryContract::class)->isEnabled())->toBeFalse();
+});
+
+it('keeps SSO-only mode enforced and logouts delivered while the settings store is unreadable', function (): void {
+    $identityProvider = fakeProvider(['sso_only' => true]);
+    $user = localUser('ada@example.com');
+    app()->instance(SsoSettingsContract::class, Mockery::mock(SsoSettingsContract::class, static function ($mock): void {
+        foreach (['isEnabled', 'isUserProvisioningEnabled', 'isAutoLinkEnabled', 'isSsoOnlyEnabled', 'isFrontChannelLogoutEnabled'] as $method) {
+            $mock->allows($method)->andThrow(new RuntimeException('settings store down'));
+        }
+    }));
+
+    $ssoOnlyMode = app(SsoOnlyModeService::class);
+    $loginOptions = $ssoOnlyMode->loginOptions(request());
+
+    expect($ssoOnlyMode->isActive())->toBeTrue()
+        ->and($ssoOnlyMode->canUseLocalLogin($user))->toBeFalse()
+        ->and($loginOptions->isSsoOnly)->toBeTrue()
+        ->and($loginOptions->isSsoAvailable)->toBeFalse()
+        ->and($loginOptions->isPasswordLoginVisible)->toBeFalse();
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $identityProvider->sign($identityProvider->logoutTokenClaims([]), ['typ' => 'logout+jwt']),
+    ])->assertOk();
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(1);
 });
