@@ -19,9 +19,15 @@ PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Acti
 
 > **Status:** `1.0.0-beta.9`. Pre-release: APIs and config may still change before `1.0.0`. See [CHANGELOG](./CHANGELOG.md) Upgrade notes. The public API that `1.0.0` freezes, and the deprecation policy after it, are in [`docs/public-api.md`](./docs/public-api.md).
 
-`qiick/laravel-oidc` is an OpenID Connect client for Laravel apps: PKCE, `id_token` validation, logout, role mapping. It works with any standard identity provider: Keycloak, Zitadel, Authentik, Microsoft Entra ID, Google Workspace or Signaculum. It is the shared SSO login of the [qiick](https://qiick.io) apps and replaces the OIDC client that Externa and Excubia App each carry today.
+OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mapping. Works with any IdP.
 
-SSO is optional. An app that installs the package keeps its local login (email and password, 2FA, passkeys), and SSO stays off until it is configured.
+## What it is / who it is for / not for
+
+**What it is.** An OpenID Connect *relying party* for Laravel: authorization-code + PKCE, `id_token` validation, RP-initiated and back-channel logout, and role mapping. It works with any standard identity provider (Keycloak, Zitadel, Authentik, Microsoft Entra ID, Google Workspace, Signaculum). It is the shared SSO login of the [qiick](https://qiick.io) apps.
+
+**Who it is for.** Laravel 12–13 apps that want optional SSO without owning their own OIDC client.
+
+**Who it is not for.** Not an identity provider or authorization server (that is Signaculum / `laravel-mcp-oauth` for MCP). Local login stays in the app. SSO is optional and stays off until it is configured.
 
 ## Requirements
 

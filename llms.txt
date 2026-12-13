@@ -1,0 +1,27 @@
+# qiick/laravel-oidc
+
+> OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mapping. Works with any IdP.
+
+Base URL: https://github.com/qiick-io/laravel-oidc/blob/develop/
+
+## Start here
+
+- [README](README.md): install, requirements and SSO configuration
+- [Docs index](docs/README.md): tutorials, how-to, reference and explanation
+- [Public API](docs/public-api.md): the `@api` surface and the deprecation policy
+- [Upgrade guide](UPGRADING.md): config, schema and contract changes
+- [Security checklist](docs/security-checklist.md): properties mapped to tests
+
+## Reference
+
+- [OpenID conformance](docs/conformance/openid.md): which OIDC profiles this client covers
+- [Cryptography](docs/cryptography.md): algorithms and key handling
+- [Stored formats](docs/stored-formats.md): tables and encodings
+- [Migration notes](docs/MIGRATION.md): moving from an in-app OIDC client
+- [Dependencies](docs/dependencies.md): Composer `require` register
+- [Changelog](CHANGELOG.md): released and unreleased changes
+
+## Agents
+
+- [AGENTS.md](AGENTS.md): hard rules for agents and contributors
+- [Package agent notes](docs/agents/laravel-oidc.md): OIDC-specific constraints
