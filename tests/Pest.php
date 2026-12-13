@@ -6,6 +6,8 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Testing\TestResponse;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Data\IdentitySessionData;
@@ -20,6 +22,11 @@ use Qiick\Oidc\Tests\Support\User;
 
 pest()->extend(PackageTestCase::class)->in('Feature', 'Unit', 'Integration', 'Erasure');
 pest()->extend(ConcurrencyTestCase::class)->in('Concurrency');
+
+pest()->in('Feature', 'Unit', 'Concurrency', 'Erasure')->beforeEach(function (): void {
+    Http::preventStrayRequests();
+    Process::preventStrayProcesses();
+});
 
 // Both commands reach oidc:configure. A mutant can bypass its --write-env
 // guard, so each test needs a file that later Testbench processes cannot load.

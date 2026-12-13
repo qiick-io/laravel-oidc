@@ -7,15 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
-
 ### Upgrade notes
 
 - **The SSO switches are application settings** (Team Leader item 250). `OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. Bind the new `SsoSettingsContract` to audited settings in the app's UI. Unbound, the default `ConfigSsoSettingsRepository` reads the config defaults (all off). `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` stop the boot while set, because ignoring them would fail open. A binding throws when its store cannot be read; SSO-only mode then stays enforced, back-channel and RP-initiated logouts are still delivered, and the post-logout return (`{prefix}/logged-out`) still redirects the browser. Rebuild the config cache during the cutover. See [UPGRADING](./UPGRADING.md#sso-switches-are-application-settings).
-- **Requires `qiick/laravel-outbound` 0.2.0-beta.5 or later**, whose public classes carry their role suffix: the package now imports `HostResolverContract` and `UnsafeUrlException`. An app that rebinds `OidcOutboundStackFactory::HostResolverBinding` binds a `Qiick\Outbound\Contracts\HostResolverContract`.
-- **Recreate both package tables** on existing beta installations. The `create_` migrations now include `TEXT` for `last_id_token_alg`. Back up both tables, review any timestamps written by a non-UTC app, and follow the [beta upgrade steps](./UPGRADING.md#upgrading-from-a-beta).
+- **Requires `qiick/laravel-outbound:^1.0.0-rc.1`.** An app that rebinds `OidcOutboundStackFactory::HostResolverBinding` binds a `Qiick\Outbound\Contracts\HostResolverContract`.
+- **Remove `OIDC_ALLOW_PRIVATE_HOSTS` from the environment and from published config, then rebuild the config cache.** Use `oidc.http.allow_private_hosts` in local development config only. The default allows public HTTPS providers.
+- **Recreate both package tables** on existing beta installations. The `create_` migrations now include `TEXT` for `last_id_token_alg`, `name_at_link` and `preferred_username_at_link`. Back up both tables, review any timestamps written by a non-UTC app, and follow the [beta upgrade steps](./UPGRADING.md#upgrading-from-a-beta).
 - Set `oidc.roles.organisation` to the immutable provider organisation ID. Update login event listeners to read `identityPublicId`, and logout activity log consumers to accept `v1:sha256:<hex>` for `sessionIdHash`.
 - **The beta config keys and environment variables are removed** (`only`, `jit`, `roles.organization`, the unit-less durations, `OIDC_ONLY`, `OIDC_JIT`). A published config that still sets a removed key, or an environment that still sets `OIDC_ONLY` or `OIDC_JIT`, stops the boot (and `oidc:check` and `config:cache`) with the current name; rename them before deploying, and rebuild or clear the config cache as part of the deploy.
 
@@ -35,9 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Front-channel logout keeps its `frame-ancestors <issuer origin>` policy under laravel-http-basics' strict CSP profile, which replaced it with `frame-ancestors 'none'` and blocked the IdP's iframe (#151).
+- Long display claims no longer fail sign-in on strict databases. Link-time `name` and `preferred_username` snapshots retain up to 1024 characters. Default JIT provisioning fits the name to Laravel's 255-character host column.
+- ID-token `acr` values longer than 255 characters are ignored with a warning before step-up, MFA or persistence.
+- Auto-link and JIT email lookups treat wildcard characters in verified email addresses as literal characters.
 
 ### Added
 
+- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
 - The back-channel logout `429` (rejection budget used up) sends `RateLimit-Policy` and `RateLimit` (draft-ietf-httpapi-ratelimit-headers-12, policy `"oidc-backchannel-logout"`) next to `Retry-After`, as `qiick/laravel-http-basics`' throttle does on API routes. The body is unchanged.
 - `Export\OidcExporter` exports one person's OIDC data (identities and attributable logout revocations) for GDPR access and portability requests, mirroring `OidcEraser` (fleet rule F37, #157).
 - Schedule logout revocation pruning hourly when OIDC is enabled, and support `--dry-run` to preview eligible rows.
@@ -50,13 +51,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Schema (pre-RC freeze):** `user_identities.format_version` is now `schema_version`; `provider_key` is never `NULL` (`'default'`) and joins the per-user unique key (`user_id`, `issuer`, `provider_key`) while (`issuer`, `subject`) stays unique; `created_at` / `updated_at` are never `NULL`; `issuer`, `subject`, `provider_key`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`); every date column is `DATETIME` instead of MySQL `TIMESTAMP` (2038).
 - Cache keys carry a format version segment (`oidc:v1:…`).
 - `docs/public-api.md` marks every `Contracts\*Contract` as implemented by the app: adding a method or parameter to one is a major change, and new capabilities come as new interfaces. The previous sentence said adding a method was not breaking.
-- Config keys say what they do and durations carry their unit: `only` → `sso_only`, `jit` → `provision_users`, `roles.organization` → `roles.organisation`, `*_ttl`, `leeway`, `timeout` and `jwks_refetch_cooldown` take `_seconds`, `backchannel_logout.rate_limit` → `rejected_requests_per_minute`. `OIDC_ONLY` and `OIDC_JIT` become `OIDC_SSO_ONLY` and `OIDC_PROVISION_USERS` (#156).
+- Config keys say what they do and durations carry their unit: `only` → `sso_only`, `jit` → `provision_users`, `roles.organization` → `roles.organisation`, `*_ttl`, `leeway`, `timeout` and `jwks_refetch_cooldown` take `_seconds`, `backchannel_logout.rate_limit` → `rejected_requests_per_minute`. Move the old `OIDC_ONLY` and `OIDC_JIT` values to application settings through `SsoSettingsContract` (#156).
+- The commands moved to `Console\Commands`, the provider registers one feature per method, front-channel logout runs in `FrontChannelLogoutService`, and comments explain the implementation. No behaviour changes (#156).
+- Pint now requires a blank line before control-flow statements (#156).
 
 ### Removed
 
 - The beta names of the renamed config keys and environment variables are no longer read. A published config or an environment that sets one stops the boot with the current name, and `FakeIdentityProvider::fake()` refuses them in its overrides. `OidcServiceProvider::DEPRECATED_CONFIG_KEYS` and `withCurrentKeyNames()` are gone.
-- The commands moved to `Console\Commands`, the provider registers one feature per method, front-channel logout runs in `FrontChannelLogoutService`, and comments give the reason instead of a private design id. No behaviour changes (#156).
-- Pint now requires a blank line before control-flow statements (#156).
 
 ## [1.0.0-beta.9] - 2026-11-27
 

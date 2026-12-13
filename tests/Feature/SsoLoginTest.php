@@ -81,6 +81,35 @@ it('auto-links an existing user by verified email, case-insensitively', function
     Event::assertDispatched(OidcIdentityLinkedEvent::class, fn (OidcIdentityLinkedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
 });
 
+it('hydrates only literal matches for a verified email containing LIKE wildcards', function (string $email, bool $isRegistered): void {
+    localUser('sso.user@example.com');
+    localUser('ab@example.com');
+    $matchedUser = $isRegistered ? localUser(strtoupper($email)) : null;
+    $hydratedEmails = [];
+
+    User::retrieved(function (User $user) use (&$hydratedEmails): void {
+        $hydratedEmails[] = $user->email;
+    });
+
+    $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => $email]);
+
+    if ($matchedUser === null) {
+        assertRefused($response, LoginRefusalReasonEnum::NoLinkedUser);
+        expect($hydratedEmails)->toBe([]);
+
+        return;
+    }
+
+    $response->assertRedirect('/');
+    expect(auth()->id())->toBe($matchedUser->id)
+        ->and(array_unique($hydratedEmails))->toBe([$matchedUser->email]);
+})->with([
+    'percent without an owner' => ['%@example.com', false],
+    'underscore with an owner' => ['a_@example.com', true],
+    'literal escape character' => ['a!%@example.com', true],
+    'quoted local part with backslash' => ['"quoted\\local"@example.com', true],
+]);
+
 it('never auto-links or provisions from an unverified email', function (array $configOverrides, mixed $emailVerified): void {
     localUser('sso.user@example.com');
 

@@ -140,7 +140,7 @@ it('names the drift when a beta table is missing its foreign key and has the wro
         ->expectsOutputToContain('Column [user_identities.issuer] must use a case-exact collation')
         ->expectsOutputToContain('Foreign key [user_identities.user_id] must reference [users.id] with ON DELETE cascade')
         ->assertFailed();
-});
+})->group('schema-validation');
 
 it('reports the table when the database cannot be reached', function (): void {
     config(['database.connections.oidc-check' => ['driver' => 'sqlite', 'database' => __DIR__.'/missing-check.sqlite']]);

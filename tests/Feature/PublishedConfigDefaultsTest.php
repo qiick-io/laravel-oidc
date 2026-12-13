@@ -234,6 +234,20 @@ it('refuses a removed variable by name only, set to any value', function (string
     'auto-link switch' => ['OIDC_AUTO_LINK', 'true', null],
 ]);
 
+it('refuses the old private-host environment switch during boot', function (): void {
+    expect(config('oidc.http.allow_private_hosts'))->toBeFalse();
+    putenv('OIDC_ALLOW_PRIVATE_HOSTS=true');
+
+    try {
+        expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(
+            InvalidArgumentException::class,
+            'Remove OIDC_ALLOW_PRIVATE_HOSTS and use oidc.http.allow_private_hosts in local development config',
+        );
+    } finally {
+        putenv('OIDC_ALLOW_PRIVATE_HOSTS');
+    }
+});
+
 it('fails oidc:check in a fresh process while a removed environment variable is set', function (array $environment, int $expectedExitCode, string $expectedError): void {
     $process = proc_open(
         [PHP_BINARY, dirname(__DIR__).'/Fixtures/Console/run-oidc-check.php'],

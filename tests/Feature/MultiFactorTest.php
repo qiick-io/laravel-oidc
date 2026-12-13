@@ -16,6 +16,7 @@ use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
 use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
+use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
 use Qiick\Oidc\Services\IdentitySessionService;
@@ -76,6 +77,36 @@ it('accepts MFA proven by the IdP', function (array $configOverrides, array $cla
     'acr when accepted' => [['mfa.acr_values' => ['gold']], ['acr' => 'gold']],
     'configured Signaculum acr' => [['mfa.acr_values' => ['urn:qiick:loa:mfa']], ['acr' => 'urn:qiick:loa:mfa']],
 ]);
+
+it('stores and trusts a complete acr at the storage limit', function (): void {
+    bindAppSecondFactor();
+    $authenticationContext = str_repeat('é', 255);
+
+    ssoLogin($this, fakeProvider([
+        'mfa.trust_provider' => true,
+        'mfa.acr_values' => [$authenticationContext],
+    ]), ['acr' => $authenticationContext])->assertRedirect('/');
+
+    expect(auth()->id())->toBe($this->user->id)
+        ->and(UserIdentity::query()->sole()->last_acr)->toBe($authenticationContext);
+});
+
+it('ignores an oversized acr before storing it or deciding MFA', function (): void {
+    bindAppSecondFactor();
+    $previousContext = str_repeat('é', 255);
+    $oversizedContext = $previousContext.'x';
+    UserIdentity::query()->sole()->forceFill(['last_acr' => $previousContext])->save();
+    Log::spy();
+
+    ssoLogin($this, fakeProvider([
+        'mfa.trust_provider' => true,
+        'mfa.acr_values' => [$previousContext, $oversizedContext],
+    ]), ['acr' => $oversizedContext])->assertRedirect('/two-factor-challenge');
+
+    $this->assertGuest();
+    expect(UserIdentity::query()->sole()->last_acr)->toBeNull();
+    Log::shouldHaveReceived('warning')->once()->with('OIDC ignored an ID token acr claim that exceeds the storage limit.');
+});
 
 it('requires local MFA until the app opts in and configures accepted IdP claims', function (array $configOverrides, array $claims): void {
     bindAppSecondFactor();

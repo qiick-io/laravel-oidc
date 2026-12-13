@@ -76,7 +76,7 @@ $this->app->bind(ProviderConfigurationRepositoryContract::class, OidcSettingsRep
   - `allowed_domains` ← **Externa** `allowedDomains()`;
   - `auto_link`: see step 4;
   - `users.active_column` = `is_active` (both apps).
-- **Docker settings:** `config/services.php` `oidc.discovery_base`, `server_origin` and `allow_private_hosts` move to `oidc.http.*`. The env var names stay the same (`OIDC_DISCOVERY_BASE`, `OIDC_SERVER_ORIGIN`, `OIDC_ALLOW_PRIVATE_HOSTS`), so `compose.oidc.yaml` keeps working.
+- **Docker settings:** `config/services.php` `oidc.discovery_base`, `server_origin` and `allow_private_hosts` move to `oidc.http.*`. Keep `OIDC_DISCOVERY_BASE` and `OIDC_SERVER_ORIGIN` for the network addresses. Remove `OIDC_ALLOW_PRIVATE_HOSTS` and use the config key for local development.
 
 ## 4. Linking and JIT
 

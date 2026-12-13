@@ -16,7 +16,7 @@ OpenID Connect single sign-on for this app. It works with any standard IdP (Keyc
 ## Rules
 
 - The identity key is (`issuer`, `sub`) in `user_identities`. Never match users by email yourself; auto-link (`SsoSettingsContract::isAutoLinkEnabled()`) does it safely for a trusted IdP only.
-- Never weaken validation: no `alg` other than asymmetric ones, no skipping `state`, `nonce`, PKCE or the SSRF guard, no `OIDC_ALLOW_PRIVATE_HOSTS` outside local QA.
+- Use asymmetric signing algorithms and preserve the `state`, `nonce`, PKCE and SSRF checks. Set `oidc.http.allow_private_hosts` only in local development config.
 - Role mapping (`oidc.roles`) only grants app roles listed as values of `oidc.roles.map`; `super-admin` is never granted. Do not try to map it.
 - SSO-only mode (`SsoSettingsContract::isSsoOnlyEnabled()`) is enforced by the package on every session login, custom login callbacks (`Fortify::authenticateUsing()`, `Passkeys::authorizeLoginUsing()`) included; calling `SsoOnlyModeService::canUseLocalLogin($user)` there still refuses earlier. A custom `SecondFactorChallengeContract` calls `SsoLoginAuthorizationService::recordSecondFactor($guard, $user)` before the `Auth::login()` that ends its challenge. Keep at least one break-glass account (`oidc.break_glass.roles` with a confirmed second factor); `oidc:configure` fails without one.
 - Before ending a session yourself, read `RpInitiatedLogoutService::endSessionUrl($request->session())` and redirect there after `Auth::logout()`.

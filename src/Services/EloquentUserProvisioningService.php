@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\UserProvisioningContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
+use Qiick\Oidc\Data\ClaimStorageLimitsData;
 use Qiick\Oidc\Models\UserIdentity;
 
 /**
@@ -34,7 +35,7 @@ final readonly class EloquentUserProvisioningService implements UserProvisioning
         $user = new $modelClass;
         $user->forceFill([
             // A PersonNameData full name is never empty, so null means no name claims at all.
-            'name' => $fullName ?? Str::before($email, '@'),
+            'name' => mb_substr($fullName ?? Str::before($email, '@'), 0, ClaimStorageLimitsData::DEFAULT_USER_NAME, 'UTF-8'),
             'email' => $email,
             // Unusable: SSO users sign in through the IdP, never with this password.
             'password' => Hash::make(Str::password()),

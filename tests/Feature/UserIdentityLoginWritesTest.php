@@ -106,6 +106,39 @@ it('sets link_method to jit when provisioning a new user', function (): void {
     expect(UserIdentity::query()->sole()->link_method)->toBe('jit');
 });
 
+it('preserves long display claims for a JIT identity and fits the host user name', function (): void {
+    $displayName = str_repeat('é', 300);
+    $preferredUsername = str_repeat('界', 300);
+
+    ssoLogin($this, fakeProvider(['provision_users' => true]), [
+        'name' => $displayName,
+        'preferred_username' => $preferredUsername,
+    ])->assertRedirect('/');
+
+    $identity = UserIdentity::query()->sole();
+
+    expect($identity->name_at_link)->toBe($displayName)
+        ->and($identity->preferred_username_at_link)->toBe($preferredUsername)
+        ->and($identity->user?->getAttribute('name'))->toBe(str_repeat('é', 255));
+});
+
+it('bounds multibyte display snapshots when linking an existing user', function (): void {
+    $user = localUser('ada@example.com');
+    $displayName = str_repeat('é', 1024);
+    $preferredUsername = str_repeat('界', 1024);
+
+    ssoLogin($this, fakeProvider(['auto_link' => true]), [
+        'email' => $user->email,
+        'name' => $displayName.' extra',
+        'preferred_username' => $preferredUsername.'-extra',
+    ])->assertRedirect('/');
+
+    $identity = UserIdentity::query()->sole();
+
+    expect($identity->name_at_link)->toBe($displayName)
+        ->and($identity->preferred_username_at_link)->toBe($preferredUsername);
+});
+
 it('calls the claim synchronisation contract after a successful login', function (): void {
     $user = localUser();
     linkIdentity($user, 'user-42');

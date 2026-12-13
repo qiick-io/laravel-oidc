@@ -3,5 +3,8 @@
     "ref": "7b508f81e9c12b4b1156dc11901090b7703e8b0f",
     "php": true,
     "package": true,
-    "erasure": true
+    "erasure": true,
+    "conventions": {
+        "adopted": ["F44"]
+    }
 }
