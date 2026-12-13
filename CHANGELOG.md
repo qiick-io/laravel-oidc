@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
+
 ### Upgrade notes
 
 - **The SSO switches are application settings** (Team Leader item 250). `OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. Bind the new `SsoSettingsContract` to audited settings in the app's UI. Unbound, the default `ConfigSsoSettingsRepository` reads the config defaults (all off). `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` stop the boot while set, because ignoring them would fail open. A binding throws when its store cannot be read; SSO-only mode then stays enforced, back-channel and RP-initiated logouts are still delivered, and the post-logout return (`{prefix}/logged-out`) still redirects the browser. Rebuild the config cache during the cutover. See [UPGRADING](./UPGRADING.md#sso-switches-are-application-settings).
