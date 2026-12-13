@@ -85,10 +85,10 @@ final readonly class IdentityProviderHttpService
             str_contains($reason, 'absolute') => 'OIDC endpoint is not an absolute URL.',
             str_contains($reason, 'could not be resolved') => "OIDC endpoint host [{$host}] does not resolve.",
             str_contains($reason, 'disallowed address') => "OIDC endpoint host [{$host}] resolves to a disallowed address. "
-                .'Set OIDC_ALLOW_PRIVATE_HOSTS=true only for an IdP on a private network.',
+                .'Use oidc.http.allow_private_hosts only in local development config.',
             str_contains($reason, 'invalid') => "OIDC endpoint host [{$host}] is invalid.",
             default => "OIDC endpoint host [{$host}] is not allowed (private, loopback or metadata address). "
-                .'Set OIDC_ALLOW_PRIVATE_HOSTS=true only for an IdP on a private network.',
+                .'Use oidc.http.allow_private_hosts only in local development config.',
         };
     }
 
