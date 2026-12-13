@@ -116,8 +116,9 @@ final readonly class IdTokenValidatorService
         // Drop one that cannot fit last_acr before any step-up or MFA decision.
         $authenticationContext = $claims['acr'] ?? null;
 
-        if (is_string($authenticationContext) && mb_strlen($authenticationContext, 'UTF-8') > ClaimStorageLimitsData::AUTHENTICATION_CONTEXT) {
-            Log::warning('OIDC ignored an ID token acr claim that exceeds the storage limit.');
+        if (is_string($authenticationContext)
+            && (str_contains($authenticationContext, "\0") || mb_strlen($authenticationContext, 'UTF-8') > ClaimStorageLimitsData::AUTHENTICATION_CONTEXT)) {
+            Log::warning('OIDC ignored an ID token acr claim that does not fit the storage contract.');
             unset($claims['acr']);
         }
 

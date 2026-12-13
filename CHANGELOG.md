@@ -33,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Front-channel logout keeps its `frame-ancestors <issuer origin>` policy under laravel-http-basics' strict CSP profile, which replaced it with `frame-ancestors 'none'` and blocked the IdP's iframe (#151).
 - Long display claims no longer fail sign-in on strict databases. Link-time `name` and `preferred_username` snapshots retain up to 1024 characters. Default JIT provisioning fits the name to Laravel's 255-character host column.
-- ID-token `acr` values longer than 255 characters are ignored with a warning before step-up, MFA or persistence.
+- ID-token `acr` values longer than 255 characters or containing a NUL are ignored with a warning before step-up, MFA or persistence.
 - Auto-link and JIT email lookups treat wildcard characters in verified email addresses as literal characters.
 
 ### Added

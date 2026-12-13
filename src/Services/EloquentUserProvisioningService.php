@@ -30,12 +30,12 @@ final readonly class EloquentUserProvisioningService implements UserProvisioning
         $modelClass = UserIdentity::userModel();
         $name = $identity->claim('name');
         $fullName = is_string($name) && trim($name) !== '' ? trim($name) : $identity->personName()?->fullName();
+        $displayName = str_replace("\0", '', $fullName ?? Str::before($email, '@'));
 
         /** @var Model&Authenticatable $user */
         $user = new $modelClass;
         $user->forceFill([
-            // A PersonNameData full name is never empty, so null means no name claims at all.
-            'name' => mb_substr($fullName ?? Str::before($email, '@'), 0, ClaimStorageLimitsData::DEFAULT_USER_NAME, 'UTF-8'),
+            'name' => mb_substr($displayName, 0, ClaimStorageLimitsData::DEFAULT_USER_NAME, 'UTF-8'),
             'email' => $email,
             // Unusable: SSO users sign in through the IdP, never with this password.
             'password' => Hash::make(Str::password()),

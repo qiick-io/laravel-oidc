@@ -230,8 +230,11 @@ final readonly class UserLinkingService
     /** OIDC Core 5.1 display claims can be shortened for storage. */
     private function displaySnapshot(mixed $claim): ?string
     {
-        return is_string($claim) && $claim !== ''
-            ? mb_substr($claim, 0, ClaimStorageLimitsData::DISPLAY_SNAPSHOT, 'UTF-8')
+        // PostgreSQL text cannot store a NUL in an otherwise valid JSON string.
+        $display = is_string($claim) ? str_replace("\0", '', $claim) : '';
+
+        return $display !== ''
+            ? mb_substr($display, 0, ClaimStorageLimitsData::DISPLAY_SNAPSHOT, 'UTF-8')
             : null;
     }
 

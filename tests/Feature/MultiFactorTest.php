@@ -91,22 +91,24 @@ it('stores and trusts a complete acr at the storage limit', function (): void {
         ->and(UserIdentity::query()->sole()->last_acr)->toBe($authenticationContext);
 });
 
-it('ignores an oversized acr before storing it or deciding MFA', function (): void {
+it('ignores an acr that cannot be stored before deciding MFA', function (string $previousContext, string $suffix): void {
     bindAppSecondFactor();
-    $previousContext = str_repeat('é', 255);
-    $oversizedContext = $previousContext.'x';
+    $invalidContext = $previousContext.$suffix;
     UserIdentity::query()->sole()->forceFill(['last_acr' => $previousContext])->save();
     Log::spy();
 
     ssoLogin($this, fakeProvider([
         'mfa.trust_provider' => true,
-        'mfa.acr_values' => [$previousContext, $oversizedContext],
-    ]), ['acr' => $oversizedContext])->assertRedirect('/two-factor-challenge');
+        'mfa.acr_values' => [$previousContext, $invalidContext],
+    ]), ['acr' => $invalidContext])->assertRedirect('/two-factor-challenge');
 
     $this->assertGuest();
     expect(UserIdentity::query()->sole()->last_acr)->toBeNull();
-    Log::shouldHaveReceived('warning')->once()->with('OIDC ignored an ID token acr claim that exceeds the storage limit.');
-});
+    Log::shouldHaveReceived('warning')->once()->with('OIDC ignored an ID token acr claim that does not fit the storage contract.');
+})->with([
+    'oversized acr' => [str_repeat('é', 255), 'x'],
+    'acr with a NUL' => [str_repeat('é', 254), "\0"],
+]);
 
 it('requires local MFA until the app opts in and configures accepted IdP claims', function (array $configOverrides, array $claims): void {
     bindAppSecondFactor();

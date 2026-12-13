@@ -111,7 +111,7 @@ it('preserves long display claims for a JIT identity and fits the host user name
     $preferredUsername = str_repeat('界', 300);
 
     ssoLogin($this, fakeProvider(['provision_users' => true]), [
-        'name' => $displayName,
+        'name' => str_repeat('é', 150)."\0".str_repeat('é', 150),
         'preferred_username' => $preferredUsername,
     ])->assertRedirect('/');
 
@@ -130,7 +130,7 @@ it('bounds multibyte display snapshots when linking an existing user', function 
     ssoLogin($this, fakeProvider(['auto_link' => true]), [
         'email' => $user->email,
         'name' => $displayName.' extra',
-        'preferred_username' => $preferredUsername.'-extra',
+        'preferred_username' => str_repeat('界', 512)."\0".str_repeat('界', 512).'-extra',
     ])->assertRedirect('/');
 
     $identity = UserIdentity::query()->sole();
