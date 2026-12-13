@@ -15,7 +15,7 @@ namespace Qiick\Oidc\Contracts;
  * Throw when the settings store cannot be read; never answer false for an unreadable store,
  * because false is an administrator's decision. The package then applies each switch's safe
  * state: SSO-only mode stays enforced (only break-glass accounts sign in locally), and
- * back-channel and RP-initiated logout are still delivered. SSO login, provisioning,
+ * back-channel and RP-initiated logout, including the post-logout return, are still delivered. SSO login, provisioning,
  * auto-link and front-channel logout are unavailable until the store answers again.
  */
 interface SsoSettingsContract
