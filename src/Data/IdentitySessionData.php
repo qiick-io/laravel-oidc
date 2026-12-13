@@ -6,6 +6,7 @@ namespace Qiick\Oidc\Data;
 
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
+use Qiick\Oidc\Services\IdentityIdentifierService;
 
 /**
  * What the local session remembers about the SSO login that created it:
@@ -119,6 +120,14 @@ final readonly class IdentitySessionData
         }
 
         $sessionId = $attributes['session_id'] ?? null;
+
+        // Revoke sessions saved by older versions if their identifiers cannot be compared safely.
+        if (IdentityIdentifierService::hasInvalidCharacters($attributes['issuer'])
+            || IdentityIdentifierService::hasInvalidCharacters($attributes['subject'])
+            || (is_string($sessionId) && IdentityIdentifierService::hasInvalidCharacters($sessionId))) {
+            return null;
+        }
+
         $authenticationContext = $attributes['acr'] ?? null;
         $authenticationMethods = $attributes['amr'] ?? null;
         $authenticationTime = $attributes['auth_time'] ?? null;

@@ -21,6 +21,7 @@ use Qiick\Oidc\Data\ClaimStorageLimitsData;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
 use Qiick\Oidc\Events\OidcIdentityLinkedEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
+use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Exceptions\LoginRefusedException;
 use Qiick\Oidc\Models\UserIdentity;
 
@@ -65,9 +66,12 @@ final readonly class UserLinkingService
      * @return UserIdentity the linked identity, with its user loaded
      *
      * @throws LoginRefusedException
+     * @throws InvalidTokenException when a linking claim contains invalid characters
      */
     public function resolve(AuthenticatedIdentityData $identity, ?Closure $acceptProvisionedUser = null): UserIdentity
     {
+        // Apps can call resolve with an identity they constructed themselves.
+        IdentityIdentifierService::assertSafeLinkingClaims($identity);
         $linkedIdentity = $this->linkedIdentity($identity);
 
         if ($linkedIdentity !== null) {

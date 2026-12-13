@@ -102,6 +102,11 @@ final readonly class JwtValidatorService
             throw new InvalidTokenException('Token [iss] does not match the issuer.');
         }
 
+        // The exact issuer required by OIDC Core 3.1.3.7 and BCL 2.6 is a database key.
+        if (IdentityIdentifierService::hasInvalidCharacters($discovery->issuer)) {
+            throw new InvalidTokenException('Token [iss] contains invalid characters.');
+        }
+
         $this->assertAudience($claims, $configuration->clientId);
         $this->assertTimestamps($claims);
 

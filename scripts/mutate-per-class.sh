@@ -80,6 +80,7 @@ classes=(
   'Qiick\Oidc\Services\FortifySecondFactorChallengeService'
   'Qiick\Oidc\Services\FrontChannelLogoutService'
   'Qiick\Oidc\Services\IdTokenValidatorService'
+  'Qiick\Oidc\Services\IdentityIdentifierService'
   'Qiick\Oidc\Services\IdentityProviderHttpService'
   'Qiick\Oidc\Services\IdentitySessionService'
   'Qiick\Oidc\Services\JwksService'

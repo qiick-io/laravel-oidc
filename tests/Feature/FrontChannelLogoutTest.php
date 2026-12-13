@@ -238,6 +238,8 @@ it('refuses empty or padded values even in an app without the TrimStrings middle
     'padded sid' => [null, ' s1', 'Front-channel logout [sid] has leading or trailing whitespace.'],
     'empty sid' => [null, '', 'Front-channel logout requires both [iss] and [sid].'],
     'empty iss' => ['', 's1', 'Front-channel logout requires both [iss] and [sid].'],
+    'invalid issuer characters' => ["https://idp.example.com/a\tb", 's1', 'Front-channel logout [iss] or [sid] contains invalid characters.'],
+    'invalid session characters' => [null, "session\x7Fidentifier", 'Front-channel logout [iss] or [sid] contains invalid characters.'],
 ]);
 
 it('lets only the issuer origin frame the endpoint', function (string $issuer, string $frameAncestors): void {

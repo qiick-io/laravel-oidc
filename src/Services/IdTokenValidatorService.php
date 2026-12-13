@@ -97,6 +97,18 @@ final readonly class IdTokenValidatorService
             throw new InvalidTokenException('id_token [sub] has leading or trailing whitespace.');
         }
 
+        // Preserve the complete subject (OIDC Core 2) and the session identifier
+        // (OIDC Back-Channel Logout 1.0 §2.1) through database comparisons.
+        if (IdentityIdentifierService::hasInvalidCharacters($subject)) {
+            throw new InvalidTokenException('id_token [sub] contains invalid characters.');
+        }
+
+        $sessionId = $claims['sid'] ?? null;
+
+        if (is_string($sessionId) && IdentityIdentifierService::hasInvalidCharacters($sessionId)) {
+            throw new InvalidTokenException('id_token [sid] contains invalid characters.');
+        }
+
         $claims['sub'] = $subject;
         $nonce = $claims['nonce'] ?? null;
 

@@ -347,6 +347,14 @@ it('accepts a sub, sid and jti of exactly 255 characters', function (): void {
         ->assertOk();
 });
 
+it('rejects logout identifiers with invalid characters without writing a revocation', function (string $claim): void {
+    postLogoutToken($this, $this->identityProvider, [$claim => "logout\x00identifier"])
+        ->assertBadRequest()
+        ->assertJson(['error' => 'invalid_request']);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+})->with(['sub', 'sid', 'jti']);
+
 it('keeps the revocation until the logout token itself expires, plus two minutes', function (): void {
     Date::setTestNow(Date::now()->startOfSecond());
     $tokenExpiresAt = Date::now()->addHours(23)->getTimestamp();

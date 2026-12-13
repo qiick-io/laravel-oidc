@@ -192,7 +192,7 @@ final readonly class AuthorizationCodeFlowService
             $claims = [...$userinfoClaims, ...$claims];
         }
 
-        return new AuthenticatedIdentityData(
+        $identity = new AuthenticatedIdentityData(
             issuer: $discovery->issuer,
             subject: $subject,
             claims: $claims,
@@ -201,6 +201,10 @@ final readonly class AuthorizationCodeFlowService
             sessionId: is_string($sessionId) && $sessionId !== '' ? $sessionId : null,
             isRequestedAuthenticationContextMet: $isRequestedAuthenticationContextMet,
         );
+
+        IdentityIdentifierService::assertSafeLinkingClaims($identity);
+
+        return $identity;
     }
 
     /**

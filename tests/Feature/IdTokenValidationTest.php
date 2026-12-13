@@ -6,6 +6,7 @@ use Firebase\JWT\JWT;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
+use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
@@ -200,6 +201,29 @@ it('accepts a sub of exactly 255 ASCII characters', function (): void {
     $subject = str_repeat('a', 255);
 
     expect(validateIdToken(signedIdToken($this->identityProvider, ['sub' => $subject]))['sub'])->toBe($subject);
+});
+
+it('rejects control characters in signed token identifiers', function (string $claim, string $value): void {
+    expect(fn () => validateIdToken(signedIdToken($this->identityProvider, [$claim => $value])))
+        ->toThrow(InvalidTokenException::class, "[{$claim}] contains invalid characters");
+})->with([
+    'control in sub' => ['sub', "subject\x00identifier"],
+    'delete in sub' => ['sub', "subject\x7Fidentifier"],
+    'C1 control in sid' => ['sid', "session\u{0085}identifier"],
+]);
+
+it('rejects invalid issuer characters even when the discovered issuer matches', function (): void {
+    $configuration = app(ProviderConfigurationRepositoryContract::class)->configuration();
+    $discovery = app(DiscoveryService::class)->discover($configuration);
+    $issuer = $discovery->issuer."\tinvalid";
+    $discovery = DiscoveryDocumentData::fromArray([...$discovery->toArray(), 'issuer' => $issuer]);
+
+    expect(fn () => app(IdTokenValidatorService::class)->validate(
+        signedIdToken($this->identityProvider, ['iss' => $issuer]),
+        $discovery,
+        $configuration,
+        EXPECTED_NONCE,
+    ))->toThrow(InvalidTokenException::class, '[iss] contains invalid characters');
 });
 
 it('refuses a sub with leading or trailing whitespace', function (string $subject): void {

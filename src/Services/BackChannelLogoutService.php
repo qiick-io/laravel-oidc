@@ -173,6 +173,11 @@ final readonly class BackChannelLogoutService
             throw new InvalidTokenException("logout_token [{$name}] is longer than 255 characters.");
         }
 
+        // BCL §2.4 identifies the exact subject, session and replay identifier.
+        if (IdentityIdentifierService::hasInvalidCharacters($value)) {
+            throw new InvalidTokenException("logout_token [{$name}] contains invalid characters.");
+        }
+
         return $value;
     }
 }
