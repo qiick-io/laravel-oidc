@@ -8,12 +8,15 @@ use Illuminate\Contracts\Config\Repository as ConfigRepository;
 use Illuminate\Contracts\Routing\UrlGenerator;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Enums\TokenEndpointAuthMethodEnum;
 use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
+use Throwable;
 
 /**
- * Reads the provider settings from `config/oidc.php` (env vars `OIDC_*`).
+ * Reads the provider settings from `config/oidc.php` (env vars `OIDC_*`). Whether SSO is on
+ * comes from the bound {@see SsoSettingsContract}, an administrator's setting.
  */
 final readonly class ConfigProviderConfigurationRepository implements ProviderConfigurationRepositoryContract
 {
@@ -22,20 +25,19 @@ final readonly class ConfigProviderConfigurationRepository implements ProviderCo
     public function __construct(
         private ConfigRepository $config,
         private UrlGenerator $urlGenerator,
+        private SsoSettingsContract $settings,
     ) {}
 
     public function isEnabled(): bool
     {
-        return $this->config->get('oidc.enabled') === true
-            && $this->string('oidc.issuer') !== null
-            && $this->string('oidc.client_id') !== null;
+        return $this->settings->isEnabled() && $this->isProviderSet();
     }
 
     public function configuration(): ProviderConfigurationData
     {
         $notConfigured = new OidcNotConfiguredException('OIDC is disabled or the issuer or client id is missing.');
 
-        if (! $this->isEnabled()) {
+        if (! $this->isProviderSet() || ! $this->isSwitchOnOrUnreadable()) {
             throw $notConfigured;
         }
 
@@ -91,5 +93,23 @@ final readonly class ConfigProviderConfigurationRepository implements ProviderCo
         }
 
         return trim($value);
+    }
+
+    private function isProviderSet(): bool
+    {
+        return $this->string('oidc.issuer') !== null && $this->string('oidc.client_id') !== null;
+    }
+
+    /**
+     * Every entry point gates on isEnabled() first. During a settings outage only the logout
+     * paths go on, and they need the provider metadata to verify a logout token.
+     */
+    private function isSwitchOnOrUnreadable(): bool
+    {
+        try {
+            return $this->settings->isEnabled();
+        } catch (Throwable) {
+            return true;
+        }
     }
 }

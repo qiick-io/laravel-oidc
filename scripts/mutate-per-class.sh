@@ -71,6 +71,7 @@ classes=(
   'Qiick\Oidc\Models\OidcLogoutRevocation'
   'Qiick\Oidc\Models\UserIdentity'
   'Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository'
+  'Qiick\Oidc\Repositories\ConfigSsoSettingsRepository'
   'Qiick\Oidc\Services\AuthorizationCodeFlowService'
   'Qiick\Oidc\Services\BackChannelLogoutService'
   'Qiick\Oidc\Services\Concerns\ChecksTwoFactorSecretTrait'

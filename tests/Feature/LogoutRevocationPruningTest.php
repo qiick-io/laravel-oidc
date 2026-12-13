@@ -9,6 +9,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 
@@ -115,30 +116,46 @@ it('keeps a revocation refreshed after the batch selected it', function (): void
     expect(OidcLogoutRevocation::query()->whereKey($revocation->id)->exists())->toBeTrue();
 });
 
-it('only schedules pruning when OIDC and its schedule are enabled', function (bool $isOidcEnabled, bool $isScheduleEnabled, bool $shouldSchedulePruning): void {
+it('schedules pruning with its schedule flag and runs it only while SSO is on', function (bool $isOidcEnabled, bool $isScheduleEnabled, bool $shouldPrune): void {
     Config::set([
         'oidc.enabled' => $isOidcEnabled,
         'oidc.backchannel_logout.schedule' => $isScheduleEnabled,
     ]);
-    app()->register(OidcServiceProvider::class, force: true);
-
-    $scheduledPrunes = array_values(array_filter(
+    $prunes = fn (): array => array_values(array_filter(
         app(Schedule::class)->events(),
         fn (Event $event): bool => str_contains($event->command ?? '', 'oidc:prune-logout-revocations'),
     ));
+    // The test app's own boot already scheduled the shipped default; look at what this boot adds.
+    $alreadyScheduled = count($prunes());
+    app()->register(OidcServiceProvider::class, force: true);
+    $scheduledPrunes = array_slice($prunes(), $alreadyScheduled);
 
-    expect($scheduledPrunes)->toHaveCount($shouldSchedulePruning ? 1 : 0);
+    expect($scheduledPrunes)->toHaveCount($isScheduleEnabled ? 1 : 0);
 
-    if ($shouldSchedulePruning) {
+    if ($isScheduleEnabled) {
         expect($scheduledPrunes[0]->expression)->toBe('0 * * * *')
             ->and($scheduledPrunes[0]->onOneServer)->toBeTrue()
-            ->and($scheduledPrunes[0]->withoutOverlapping)->toBeTrue();
+            ->and($scheduledPrunes[0]->withoutOverlapping)->toBeTrue()
+            ->and($scheduledPrunes[0]->filtersPass(app()))->toBe($shouldPrune);
     }
 })->with([
     'both enabled' => [true, true, true],
     'schedule disabled' => [true, false, false],
     'OIDC disabled' => [false, true, false],
 ]);
+
+it('reads the SSO switch for pruning when the schedule runs, not at boot', function (): void {
+    Config::set(['oidc.enabled' => false, 'oidc.backchannel_logout.schedule' => true]);
+    $prune = collect(app(Schedule::class)->events())
+        ->first(fn (Event $event): bool => str_contains($event->command ?? '', 'oidc:prune-logout-revocations'));
+    expect($prune?->filtersPass(app()))->toBeFalse();
+
+    $settings = Mockery::mock(SsoSettingsContract::class);
+    $settings->shouldReceive('isEnabled')->andReturn(true);
+    app()->instance(SsoSettingsContract::class, $settings);
+
+    expect($prune->filtersPass(app()))->toBeTrue();
+});
 
 it('falls back to batches of 1000, and of at least 1, for an unusable --chunk', function (string $chunk): void {
     revocationRow('expired', '2026-11-24 08:00:00', '2026-11-24 10:00:00');

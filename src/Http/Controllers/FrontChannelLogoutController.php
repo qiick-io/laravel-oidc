@@ -4,16 +4,16 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Http\Controllers;
 
-use Illuminate\Config\Repository;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Exceptions\InvalidCallbackException;
 use Qiick\Oidc\Services\FrontChannelLogoutService;
 
 /**
  * `GET {prefix}/frontchannel-logout` for an IdP iframe (OIDC Front-Channel
- * Logout 1.0). Off unless `oidc.frontchannel_logout.enabled` is on: the IdP must be
+ * Logout 1.0). Off unless {@see SsoSettingsContract::isFrontChannelLogoutEnabled()}: the IdP must be
  * registered with frontchannel_logout_session_required, so it sends `iss` and `sid`.
  *
  * No `web` middleware: the cross-site iframe does not send the session cookie
@@ -31,11 +31,11 @@ final class FrontChannelLogoutController
     public function __invoke(
         Request $request,
         ProviderConfigurationRepositoryContract $configurationRepository,
-        Repository $config,
+        SsoSettingsContract $settings,
         FrontChannelLogoutService $frontChannelLogout,
     ): Response {
         abort_unless(
-            $configurationRepository->isEnabled() && $config->boolean('oidc.frontchannel_logout.enabled'),
+            $configurationRepository->isEnabled() && $settings->isFrontChannelLogoutEnabled(),
             404,
         );
 

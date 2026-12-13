@@ -13,8 +13,11 @@ use Illuminate\Support\Env;
  */
 
 /*
- * The variables renamed during the betas are no longer read. Ignoring one would
- * fail open: `OIDC_ONLY=true` would silently leave SSO-only mode off. So a
+ * The variables renamed during the betas, and the SSO switches that became
+ * settings, are no longer read. Ignoring one would fail open: `OIDC_SSO_ONLY=true`
+ * would silently leave SSO-only mode off, and `OIDC_FRONTCHANNEL_LOGOUT=true`
+ * front-channel logout. (`OIDC_ENABLED`, `OIDC_PROVISION_USERS` and
+ * `OIDC_AUTO_LINK` fail closed when ignored, so they are not refused.) So a
  * removed name that is present, with any value (`null` and empty included),
  * stops the load of this file: every uncached boot, `config:cache` and
  * `oidc:check` fail with the name to use. A config cache built after the
@@ -22,10 +25,10 @@ use Illuminate\Support\Env;
  * reads the environment; the provider loads this file on every boot, also
  * when the app published its own copy.
  */
-foreach (['OIDC_ONLY' => 'OIDC_SSO_ONLY', 'OIDC_JIT' => 'OIDC_PROVISION_USERS'] as $removedVariable => $currentVariable) {
+foreach (['OIDC_ONLY', 'OIDC_JIT', 'OIDC_SSO_ONLY', 'OIDC_FRONTCHANNEL_LOGOUT'] as $removedVariable) {
     // The raw repository, not env(): env() turns `null` and `(null)` into PHP null.
     if (Env::getRepository()->get($removedVariable) !== null) {
-        throw new InvalidArgumentException("The environment variable {$removedVariable} was renamed to {$currentVariable} and is no longer read; rename it (see UPGRADING.md).");
+        throw new InvalidArgumentException("The environment variable {$removedVariable} is no longer read: SSO switches are application settings (SsoSettingsContract); remove it (see UPGRADING.md).");
     }
 }
 
@@ -33,9 +36,13 @@ return [
 
     /*
      * Turns the SSO login on. Off by default: every qiick app works fully
-     * standalone with local login.
+     * standalone with local login. This switch and `provision_users`,
+     * `auto_link`, `sso_only` and `frontchannel_logout.enabled` read no
+     * environment variable: they are the defaults of the bound
+     * SsoSettingsContract, which a product connects to audited settings in
+     * its UI.
      */
-    'enabled' => (bool) env('OIDC_ENABLED', false),
+    'enabled' => false,
 
     /*
      * The issuer identifier, exactly as the IdP publishes it in its discovery
@@ -60,21 +67,21 @@ return [
      * Just-in-time provisioning: create a local user on the first SSO login.
      * Off by default.
      */
-    'provision_users' => (bool) env('OIDC_PROVISION_USERS', false),
+    'provision_users' => false,
 
     /*
      * Link an SSO identity to an existing local user with the same verified
      * email. Off by default: turn it on only for an IdP that does not let
      * users choose an arbitrary email, or it becomes an account takeover path.
      */
-    'auto_link' => (bool) env('OIDC_AUTO_LINK', false),
+    'auto_link' => false,
 
     /*
      * SSO-only mode: hide the password form. A local break-glass admin can
      * always sign in with password and 2FA, so a broken IdP never locks out
      * the owner.
      */
-    'sso_only' => (bool) env('OIDC_SSO_ONLY', false),
+    'sso_only' => false,
 
     /*
      * Where the IdP sends the browser back. Null means `{APP_URL}/auth/oidc/callback`,
@@ -135,7 +142,7 @@ return [
 
     /*
      * The local accounts that can still sign in with a password in SSO-only
-     * mode (`OIDC_SSO_ONLY`), so a broken IdP never locks out the owner. A user
+     * mode (`sso_only`), so a broken IdP never locks out the owner. A user
      * qualifies with one of `roles` and, when `require_two_factor` is on, a
      * confirmed second factor (Fortify `two_factor_confirmed_at`, or
      * `two_factor_secret` when the app does not confirm 2FA).
@@ -317,7 +324,7 @@ return [
      */
     'frontchannel_logout' => [
 
-        'enabled' => (bool) env('OIDC_FRONTCHANNEL_LOGOUT', false),
+        'enabled' => false,
 
     ],
 

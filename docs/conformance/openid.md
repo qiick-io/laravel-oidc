@@ -47,7 +47,7 @@ Prerequisites: Docker. Everything runs in containers on the suite's Compose netw
 
 1. **Suite.** Clone `https://gitlab.com/openid/conformance-suite.git` at a release tag (this run: `release-v5.1.43`) and build it in a container with a named Maven volume:
    `docker run --rm -v oidf-m2:/root/.m2 -v "$PWD":/src -w /src maven:3-eclipse-temurin-21 mvn -B -q -DskipTests package`.
-2. **Harness app.** Next to this checkout (a directory named `laravel-oidc`): `composer create-project laravel/laravel rp-app`, then in `rp-app`: `composer config repositories.oidc path ../laravel-oidc`, `composer require "qiick/laravel-oidc:*@dev"`, `php artisan vendor:publish --tag=oidc-config`, set `APP_URL=http://rp:8000` in `.env`, copy `conformance/harness/web.php` over `routes/web.php`, and copy `conformance/harness/seed.php` to the app root.
+2. **Harness app.** Next to this checkout (a directory named `laravel-oidc`): `composer create-project laravel/laravel rp-app`, then in `rp-app`: `composer config repositories.oidc path ../laravel-oidc`, `composer require "qiick/laravel-oidc:*@dev"`, `php artisan vendor:publish --tag=oidc-config`, set `enabled` and `frontchannel_logout.enabled` to `true` in the published `config/oidc.php` (the SSO switches read no environment variable), set `APP_URL=http://rp:8000` in `.env`, copy `conformance/harness/web.php` over `routes/web.php`, and copy `conformance/harness/seed.php` to the app root.
 3. **Start**, from the suite directory, with the absolute paths exported:
 
     ```bash

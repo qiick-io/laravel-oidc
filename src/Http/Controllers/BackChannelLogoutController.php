@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\OidcException;
 use Qiick\Oidc\Services\BackChannelLogoutService;
+use Throwable;
 
 /**
  * `POST {prefix}/backchannel-logout`, called by the IdP server, never by a
@@ -31,7 +32,14 @@ final class BackChannelLogoutController
         BackChannelLogoutService $backChannelLogout,
         Repository $config,
     ): Response|JsonResponse {
-        abort_unless($configurationRepository->isEnabled(), 404);
+        try {
+            $isEnabled = $configurationRepository->isEnabled();
+        } catch (Throwable) {
+            // A settings outage must not drop a logout for sessions that are already issued.
+            $isEnabled = true;
+        }
+
+        abort_unless($isEnabled, 404);
 
         $logoutToken = $request->input('logout_token');
 

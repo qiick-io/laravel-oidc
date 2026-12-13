@@ -4,6 +4,18 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
+### SSO switches are application settings
+
+`OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. The shipped config keeps the keys with their defaults (all `false`), without `env()`.
+
+1. Bind `Qiick\Oidc\Contracts\SsoSettingsContract` in a service provider's `register()` to audited, permission-checked settings in the app's UI. Throw when the store cannot be read, never answer `false`: the package then keeps SSO-only mode enforced (only break-glass accounts sign in locally) and still delivers back-channel and RP-initiated logouts, while SSO login, provisioning, auto-link and front-channel logout stay unavailable until the store answers. The package reads it whenever it builds a login or logout service, and when the back-channel prune schedule runs.
+2. Carry each value the environment set into that setting, then remove the variables from every environment. `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` stop the boot while present, with any value, because ignoring them would fail open. The other three are ignored, so their features are off until the setting turns them on.
+3. A published `config/oidc.php` that still reads these variables is not safe to keep. On an uncached boot it stops on `OIDC_SSO_ONLY` or `OIDC_FRONTCHANNEL_LOGOUT`, and while no setting is bound the default repository still sees `OIDC_ENABLED`, `OIDC_PROVISION_USERS` and `OIDC_AUTO_LINK` through it. Replace each `env()` with its literal default.
+4. A config cache built before the upgrade still holds the values the old variables resolved to. Rebuild it (`php artisan config:cache`) in the same deploy that binds the setting and removes the variables.
+5. An app that constructs `ConfigProviderConfigurationRepository` itself passes the new `settings` argument. Resolving it from the container needs no change.
+6. `oidc:configure --write-env` no longer writes `OIDC_ENABLED`. The command checks the setup as if SSO were on, without changing the setting, and now fails when `session.lifetime` exceeds `oidc.backchannel_logout.max_retention_seconds`. The boot-time version of that check still runs only when the config turns SSO on.
+7. `oidc:prune-logout-revocations` is scheduled whenever `oidc.backchannel_logout.schedule` is on. It runs only while `isEnabled()` is true at that time.
+
 Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.17.4 on the 7.x line or 8.6.4 on the 8.x line.
 
 ### Logout token type
@@ -116,19 +128,21 @@ too).
 | `backchannel_logout.revocation_ttl` | `backchannel_logout.revocation_ttl_seconds` |
 | `backchannel_logout.rate_limit` | `backchannel_logout.rejected_requests_per_minute` |
 
-| Removed environment variable | Current variable |
+| Removed environment variable | Now |
 | --- | --- |
-| `OIDC_JIT` | `OIDC_PROVISION_USERS` |
-| `OIDC_ONLY` | `OIDC_SSO_ONLY` |
+| `OIDC_JIT` | the provisioning setting (`SsoSettingsContract`) |
+| `OIDC_ONLY` | the SSO-only setting (`SsoSettingsContract`) |
 
-**Rename the environment variables before deploying.** The old ones are no
-longer read, so the package config refuses to load while either is present,
+**Remove the environment variables before deploying.** They are no longer
+read, so the package config refuses to load while either is present,
 whatever its value (`null` and empty included): every uncached boot,
 `oidc:check` and `config:cache` fail with
-`The environment variable OIDC_ONLY was renamed to OIDC_SSO_ONLY …`. Ignoring
+`The environment variable OIDC_ONLY is no longer read …`. Ignoring
 them would fail open (`OIDC_ONLY=true` would leave SSO-only mode off). Search
 every environment (`.env`, the orchestrator's secrets, CI) for `OIDC_JIT` and
-`OIDC_ONLY` and rename them, then run `php artisan oidc:check` in each.
+`OIDC_ONLY`, carry their values into the app's settings ([SSO switches are
+application settings](#sso-switches-are-application-settings)), then run
+`php artisan oidc:check` in each.
 
 **Rebuild the config cache when you deploy this version.** A cached config
 skips the environment entirely, so a cache built before the upgrade would keep

@@ -10,9 +10,10 @@ use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\LoginOptionsData;
+use Throwable;
 
 /**
- * SSO-only mode (`OIDC_SSO_ONLY`): the login page shows only the
+ * SSO-only mode ({@see SsoSettingsContract::isSsoOnlyEnabled()}): the login page shows only the
  * SSO button and local logins are refused, except for break-glass accounts.
  *
  * The mode is active only while SSO itself is configured, so turning SSO off
@@ -36,7 +37,16 @@ final readonly class SsoOnlyModeService
 
     public function isActive(): bool
     {
-        return $this->isOnlyModeConfigured && $this->configurationRepository->isEnabled();
+        if (! $this->isOnlyModeConfigured) {
+            return false;
+        }
+
+        try {
+            return $this->configurationRepository->isEnabled();
+        } catch (Throwable) {
+            // A settings outage must not reopen local sign-in on a deployment that requires SSO.
+            return true;
+        }
     }
 
     /**
@@ -49,7 +59,13 @@ final readonly class SsoOnlyModeService
 
     public function loginOptions(Request $request): LoginOptionsData
     {
-        $isSsoAvailable = $this->configurationRepository->isEnabled();
+        try {
+            $isSsoAvailable = $this->configurationRepository->isEnabled();
+        } catch (Throwable) {
+            // The login page still renders during a settings outage; SSO login is refused anyway.
+            $isSsoAvailable = false;
+        }
+
         $isSsoOnly = $this->isActive();
 
         return new LoginOptionsData(
