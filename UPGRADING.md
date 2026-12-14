@@ -4,6 +4,25 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
+### phpseclib 4
+
+This update requires `phpseclib/phpseclib:^4.0.4` and
+`firebase/php-jwt:^7.3.0`. Remove or update any root constraint that pins
+either package below these versions, then update OIDC and its locked
+dependencies together. For an app that already requires this OIDC release:
+
+```sh
+composer update qiick/laravel-oidc phpseclib/phpseclib firebase/php-jwt --with-all-dependencies
+```
+
+If Composer still reports a conflict, run
+`composer why-not phpseclib/phpseclib 4.0.4` to identify the blocking package.
+Apps that use phpseclib directly must also migrate their imports and calls to
+the [4.x API](https://phpseclib.com/docs/intro/migrating). phpseclib 3.0.59
+fixes the reported 3.x advisories, but retaining two major versions would add
+another crypto backend path to maintain. The 4.x line works with Passport 13.
+This dependency upgrade needs no OIDC config or database changes.
+
 ### SSO switches are application settings
 
 `OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. The shipped config keeps the keys with their defaults (all `false`), without `env()`.

@@ -5,8 +5,7 @@ declare(strict_types=1);
 use Firebase\JWT\JWT;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
-use phpseclib3\Crypt\PublicKeyLoader;
-use phpseclib3\Crypt\RSA;
+use phpseclib4\Crypt\RSA;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Services\DiscoveryService;
@@ -115,7 +114,7 @@ function ps256SignedWithSalt(FakeIdentityProvider $identityProvider, OpenSSLAsym
     openssl_pkey_export($privateKey, $privateKeyPem);
     $signingInput = JWT::urlsafeB64Encode((string) json_encode(['typ' => 'JWT', 'alg' => 'PS256', 'kid' => $keyId]))
         .'.'.JWT::urlsafeB64Encode((string) json_encode($identityProvider->idTokenClaims(['nonce' => KEY_POLICY_NONCE])));
-    $signer = PublicKeyLoader::load($privateKeyPem)
+    $signer = RSA::loadPrivateKey($privateKeyPem)
         ->withPadding(RSA::SIGNATURE_PSS)
         ->withHash('sha256')
         ->withMGFHash('sha256')
@@ -147,12 +146,16 @@ it('accepts an RSA key of 2048 bits or more', function (string $algorithm, int $
     'PS256, 3072 bits' => ['PS256', 3072],
 ]);
 
-it('refuses a PS256 signature whose salt is not as long as the hash', function (int $saltLength): void {
+it('refuses a PS256 signature whose salt is not as long as the hash and restores salt discovery', function (int $saltLength): void {
     $privateKey = rsaKey(2048);
     $identityProvider = serveJwks([rsaJwk($privateKey, 'pss-key')], 'PS256');
 
-    validateWithServedJwks(ps256SignedWithSalt($identityProvider, $privateKey, 'pss-key', $saltLength));
-})->throws(InvalidTokenException::class, 'signature is invalid')->with([
+    RSA::enableSaltLengthDiscovery();
+
+    expect(fn () => validateWithServedJwks(ps256SignedWithSalt($identityProvider, $privateKey, 'pss-key', $saltLength)))
+        ->toThrow(InvalidTokenException::class, 'signature is invalid');
+    expect((new ReflectionProperty(RSA::class, 'autoSaltLength'))->getValue())->toBeTrue();
+})->with([
     'no salt' => [0],
     'salt longer than the hash' => [64],
     'salt one byte short' => [31],
