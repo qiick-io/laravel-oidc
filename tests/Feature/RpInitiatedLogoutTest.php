@@ -2,22 +2,11 @@
 
 declare(strict_types=1);
 
-use Illuminate\Contracts\Session\Session;
 use Illuminate\Support\Facades\Config;
-use Qiick\Oidc\Services\AuthorizationCodeFlowService;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
-
-function sessionAfterSsoLogin(FakeIdentityProvider $identityProvider): Session
-{
-    $session = browserSession();
-    $callbackUrl = $identityProvider->authorize(startLogin($session));
-    $identity = app(AuthorizationCodeFlowService::class)->handleCallback(browserRequest($callbackUrl, $session));
-    app(IdentitySessionService::class)->remember($session, $identity);
-
-    return $session;
-}
 
 it('builds the end session url with id_token_hint, client_id and the post-logout redirect', function (): void {
     $identityProvider = FakeIdentityProvider::fake();
@@ -65,4 +54,15 @@ it('forgets the identity on request', function (): void {
     app(IdentitySessionService::class)->forget($session);
 
     expect(app(IdentitySessionService::class)->current($session))->toBeNull();
+});
+
+it('still ends the SSO session at the IdP while the settings store is unreadable', function (): void {
+    $identityProvider = FakeIdentityProvider::fake();
+    $session = sessionAfterSsoLogin($identityProvider);
+    app()->instance(SsoSettingsContract::class, Mockery::mock(SsoSettingsContract::class, static function ($mock): void {
+        $mock->allows('isEnabled')->andThrow(new RuntimeException('settings store down'));
+    }));
+
+    expect((string) app(RpInitiatedLogoutService::class)->endSessionUrl($session))
+        ->toStartWith($identityProvider->issuer.'/protocol/openid-connect/logout?');
 });

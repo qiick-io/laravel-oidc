@@ -10,8 +10,8 @@ use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 
 /**
- * Maps the IdP's roles to app roles at every SSO login (design section 4,
- * "Role mapping").
+ * Maps the IdP's roles to app roles at every SSO login, so access follows the IdP
+ * while local-only roles stay untouched.
  *
  * Guarantees, whatever the IdP sends:
  * - only app roles that appear as values of the map are ever granted or
@@ -20,8 +20,9 @@ use Qiick\Oidc\Data\AuthenticatedIdentityData;
  *   when mapped, and never revoked, so the break-glass admin stays local;
  * - without the claim in the login, nothing changes.
  *
- * The claim is either a flat list of role names, or (with `organization`)
- * Signaculum's `orgs` list, of which only the configured organisation counts.
+ * The claim is either a flat list of role names, or (with `organisation`)
+ * Signaculum's `orgs` list, matched against the configured immutable organisation ID.
+ * Integer claim IDs are converted to strings so they can match string configuration.
  * A login without that organisation in `orgs` revokes the managed roles: the
  * user is no longer a member.
  *
@@ -37,7 +38,7 @@ final readonly class RoleMappingService
         private RoleSynchronizationContract $roleSynchronization,
         private bool $isEnabled,
         private string $claimPath,
-        private ?string $organization,
+        private ?string $organisation,
         private array $roleMap,
         private array $forbiddenRoles,
     ) {}
@@ -90,7 +91,7 @@ final readonly class RoleMappingService
      * The IdP role names in the login, or null when the claim is absent or
      * not the expected shape (then local roles stay as they are).
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      * @return list<string>|null
      */
     private function identityProviderRoles(array $claims): ?array
@@ -101,16 +102,20 @@ final readonly class RoleMappingService
             return null;
         }
 
-        if ($this->organization === null) {
+        if ($this->organisation === null) {
             return $this->stringList($claim);
         }
 
-        foreach ($claim as $organizationMembership) {
-            $isThisOrganization = is_array($organizationMembership)
-                && (($organizationMembership['id'] ?? null) === $this->organization || ($organizationMembership['slug'] ?? null) === $this->organization);
+        foreach ($claim as $organisationMembership) {
+            if (! is_array($organisationMembership)) {
+                continue;
+            }
 
-            if ($isThisOrganization) {
-                return is_array($organizationMembership['roles'] ?? null) ? $this->stringList($organizationMembership['roles']) : [];
+            $organisationId = $organisationMembership['id'] ?? null;
+            $organisationId = is_int($organisationId) ? (string) $organisationId : $organisationId;
+
+            if ($organisationId === $this->organisation) {
+                return is_array($organisationMembership['roles'] ?? null) ? $this->stringList($organisationMembership['roles']) : [];
             }
         }
 

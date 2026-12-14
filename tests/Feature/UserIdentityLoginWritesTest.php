@@ -5,10 +5,13 @@ declare(strict_types=1);
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
+use Qiick\Oidc\Export\OidcExporter;
 use Qiick\Oidc\Models\UserIdentity;
 
 /*
@@ -38,6 +41,35 @@ it('writes last login auth metadata from the validated id_token on every login',
         ->and($identity->last_id_token_alg)->toBe('RS256');
 });
 
+it('stores and exports identity timestamps in UTC in a non-UTC app', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    Config::set('app.timezone', 'Europe/Rome');
+    date_default_timezone_set('Europe/Rome');
+
+    try {
+        Date::setTestNow(Date::parse('2026-12-06T14:00:00Z'));
+        $user = localUser();
+        linkIdentity($user);
+
+        Date::setTestNow(Date::parse('2026-12-06T15:00:00Z'));
+        ssoLogin($this, fakeProvider(), ['auth_time' => Date::now()->getTimestamp()])->assertRedirect('/');
+
+        $identity = UserIdentity::query()->sole();
+        expect($identity->getRawOriginal('created_at'))->toBe('2026-12-06 14:00:00')
+            ->and($identity->getRawOriginal('updated_at'))->toBe('2026-12-06 15:00:00')
+            ->and($identity->getRawOriginal('last_login_at'))->toBe('2026-12-06 15:00:00')
+            ->and($identity->getRawOriginal('last_auth_time_at'))->toBe('2026-12-06 15:00:00');
+
+        $export = app(OidcExporter::class)->export((string) $user->id, (string) Str::uuid());
+        $exportedIdentity = $export['user_identities']['rows'][0];
+
+        expect($exportedIdentity['last_login_at'])->toBe('2026-12-06T15:00:00Z')
+            ->and($exportedIdentity['last_auth_time_at'])->toBe('2026-12-06T15:00:00Z');
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
+});
+
 it('snapshots link-time profile claims and link_method on auto-link', function (): void {
     $user = localUser('ada@example.com');
 
@@ -65,13 +97,46 @@ it('snapshots link-time profile claims and link_method on auto-link', function (
 });
 
 it('sets link_method to jit when provisioning a new user', function (): void {
-    ssoLogin($this, fakeProvider(['jit' => true]), [
+    ssoLogin($this, fakeProvider(['provision_users' => true]), [
         'sub' => 'new-user',
         'email' => 'new@example.com',
         'email_verified' => true,
     ])->assertRedirect('/');
 
     expect(UserIdentity::query()->sole()->link_method)->toBe('jit');
+});
+
+it('preserves long display claims for a JIT identity and fits the host user name', function (): void {
+    $displayName = str_repeat('é', 300);
+    $preferredUsername = str_repeat('界', 300);
+
+    ssoLogin($this, fakeProvider(['provision_users' => true]), [
+        'name' => str_repeat('é', 150)."\0".str_repeat('é', 150),
+        'preferred_username' => $preferredUsername,
+    ])->assertRedirect('/');
+
+    $identity = UserIdentity::query()->sole();
+
+    expect($identity->name_at_link)->toBe($displayName)
+        ->and($identity->preferred_username_at_link)->toBe($preferredUsername)
+        ->and($identity->user?->getAttribute('name'))->toBe(str_repeat('é', 255));
+});
+
+it('bounds multibyte display snapshots when linking an existing user', function (): void {
+    $user = localUser('ada@example.com');
+    $displayName = str_repeat('é', 1024);
+    $preferredUsername = str_repeat('界', 1024);
+
+    ssoLogin($this, fakeProvider(['auto_link' => true]), [
+        'email' => $user->email,
+        'name' => $displayName.' extra',
+        'preferred_username' => str_repeat('界', 512)."\0".str_repeat('界', 512).'-extra',
+    ])->assertRedirect('/');
+
+    $identity = UserIdentity::query()->sole();
+
+    expect($identity->name_at_link)->toBe($displayName)
+        ->and($identity->preferred_username_at_link)->toBe($preferredUsername);
 });
 
 it('calls the claim synchronisation contract after a successful login', function (): void {

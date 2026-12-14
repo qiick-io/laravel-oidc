@@ -12,14 +12,22 @@ use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
 use Qiick\Oidc\Events\OidcIdentityLinkedEvent;
 use Qiick\Oidc\Events\OidcLoginSucceededEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
+use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
+use Qiick\Oidc\Services\UserLinkingService;
 use Qiick\Oidc\Tests\Support\User;
 
 beforeEach(function (): void {
     Event::fake([OidcLoginSucceededEvent::class, OidcIdentityLinkedEvent::class, OidcUserProvisionedEvent::class]);
 });
+
+/** @return array<string, mixed> */
+function queuedOidcEventProperties(object $event): array
+{
+    return (array) unserialize(serialize($event), ['allowed_classes' => [$event::class]]);
+}
 
 it('signs in the user linked to (issuer, sub), whatever the email says', function (): void {
     $identityProvider = fakeProvider();
@@ -32,8 +40,55 @@ it('signs in the user linked to (issuer, sub), whatever the email says', functio
         ->and($identity->refresh()->last_login_at)->not->toBeNull()
         ->and(app(IdentitySessionService::class)->current(session()->driver())?->subject)->toBe('user-42');
 
-    Event::assertDispatched(OidcLoginSucceededEvent::class, fn (OidcLoginSucceededEvent $event): bool => $event->user->is($user));
+    Event::assertDispatched(OidcLoginSucceededEvent::class, fn (OidcLoginSucceededEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => $identity->public_id]);
 });
+
+it('uses an existing subject link without calling the configured provisioner', function (): void {
+    $user = localUser();
+    linkIdentity($user);
+    app()->instance(UserProvisioningContract::class, Mockery::mock(UserProvisioningContract::class)->shouldNotReceive('provision')->getMock());
+
+    ssoLogin($this, fakeProvider(['provision_users' => true]))->assertRedirect('/');
+
+    $this->assertAuthenticatedAs($user);
+});
+
+it('lets a host resolve and provision a verified identity without a callback', function (): void {
+    fakeProvider(['provision_users' => true]);
+    $identity = new AuthenticatedIdentityData(
+        'https://idp.example.com/realms/test',
+        'new-user',
+        ['email' => 'new-user@example.com', 'email_verified' => true],
+        '',
+        '',
+        null,
+    );
+
+    $linkedIdentity = app(UserLinkingService::class)->resolve($identity);
+
+    expect($linkedIdentity->user?->getAuthIdentifier())->toBe(User::query()->sole()->id)
+        ->and($linkedIdentity->subject)->toBe($identity->subject);
+});
+
+it('refuses invalid account identifiers before the linking service queries the database', function (string $claim, string $value): void {
+    fakeProvider(['auto_link' => true, 'provision_users' => true]);
+    $claims = ['iss' => 'https://idp.example.com/realms/test', 'sub' => 'subject', 'email' => 'ada@example.com', 'email_verified' => true, 'sid' => null, $claim => $value];
+    $identity = new AuthenticatedIdentityData($claims['iss'], $claims['sub'], $claims, '', '', $claims['sid']);
+    $queries = [];
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
+
+    expect(fn () => app(UserLinkingService::class)->resolve($identity))
+        ->toThrow(InvalidTokenException::class, 'account-linking claim contains invalid characters')
+        ->and($queries)->toBe([]);
+})->with([
+    'issuer' => ['iss', "https://idp.example.com/a\tb"],
+    'subject' => ['sub', "subject\x00identifier"],
+    'session id' => ['sid', "session\x7Fidentifier"],
+    'email' => ['email', "\x00ada@example.com"],
+    'email verification' => ['email_verified', "tr\u{0085}ue"],
+]);
 
 it('regenerates the session and sets no remember cookie by default', function (): void {
     $identityProvider = fakeProvider();
@@ -72,8 +127,38 @@ it('auto-links an existing user by verified email, case-insensitively', function
         ->and(UserIdentity::query()->sole()->only(['user_id', 'subject', 'email_at_link']))
         ->toBe(['user_id' => $user->id, 'subject' => 'user-42', 'email_at_link' => 'ada@example.com']);
 
-    Event::assertDispatched(OidcIdentityLinkedEvent::class);
+    Event::assertDispatched(OidcIdentityLinkedEvent::class, fn (OidcIdentityLinkedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
 });
+
+it('hydrates only literal matches for a verified email containing LIKE wildcards', function (string $email, bool $isRegistered): void {
+    localUser('sso.user@example.com');
+    localUser('ab@example.com');
+    $matchedUser = $isRegistered ? localUser(strtoupper($email)) : null;
+    $hydratedEmails = [];
+
+    User::retrieved(function (User $user) use (&$hydratedEmails): void {
+        $hydratedEmails[] = $user->email;
+    });
+
+    $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => $email]);
+
+    if ($matchedUser === null) {
+        assertRefused($response, LoginRefusalReasonEnum::NoLinkedUser);
+        expect($hydratedEmails)->toBe([]);
+
+        return;
+    }
+
+    $response->assertRedirect('/');
+    expect(auth()->id())->toBe($matchedUser->id)
+        ->and(array_unique($hydratedEmails))->toBe([$matchedUser->email]);
+})->with([
+    'percent without an owner' => ['%@example.com', false],
+    'underscore with an owner' => ['a_@example.com', true],
+    'literal escape character' => ['a!%@example.com', true],
+    'standalone escape character' => ['a!b@example.com', true],
+    'quoted local part with backslash' => ['"quoted\\local"@example.com', true],
+]);
 
 it('never auto-links or provisions from an unverified email', function (array $configOverrides, mixed $emailVerified): void {
     localUser('sso.user@example.com');
@@ -83,7 +168,7 @@ it('never auto-links or provisions from an unverified email', function (array $c
     'auto-link, false' => [['auto_link' => true], false],
     'auto-link, missing (Entra)' => [['auto_link' => true], null],
     'auto-link, string false' => [['auto_link' => true], 'false'],
-    'JIT, false' => [['jit' => true], false],
+    'JIT, false' => [['provision_users' => true], false],
 ]);
 
 it('accepts the string "true" as a verified email', function (): void {
@@ -101,7 +186,7 @@ it('links without email_verified when require_verified_email is off (Entra ID)',
 });
 
 it('refuses a login without a usable email when linking is needed', function (mixed $email, LoginRefusalReasonEnum $reason): void {
-    assertRefused(ssoLogin($this, fakeProvider(['auto_link' => true, 'jit' => true]), ['email' => $email]), $reason);
+    assertRefused(ssoLogin($this, fakeProvider(['auto_link' => true, 'provision_users' => true]), ['email' => $email]), $reason);
 })->with([
     'not released' => [null, LoginRefusalReasonEnum::EmailNotReleased],
     'empty' => ['', LoginRefusalReasonEnum::EmailNotReleased],
@@ -133,6 +218,8 @@ it('refuses an auto-link that loses the race to a concurrent link of the same us
             'user_id' => $user->id,
             'issuer' => 'https://idp.example.com/realms/test',
             'subject' => 'the-concurrent-subject',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     });
 
@@ -170,6 +257,8 @@ it('signs in the loser of two concurrent first logins of the same sub as the lin
             'user_id' => $user->id,
             'issuer' => 'https://idp.example.com/realms/test',
             'subject' => 'fake-subject-1',
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
     });
 
@@ -181,8 +270,8 @@ it('signs in the loser of two concurrent first logins of the same sub as the lin
     Event::assertNotDispatched(OidcUserProvisionedEvent::class);
 })->with([
     'auto-link' => [['auto_link' => true], true],
-    'JIT' => [['jit' => true], false],
-    'JIT and auto-link' => [['jit' => true, 'auto_link' => true], false],
+    'JIT' => [['provision_users' => true], false],
+    'JIT and auto-link' => [['provision_users' => true, 'auto_link' => true], false],
 ]);
 
 it('still refuses an inactive user who won the race', function (): void {
@@ -193,6 +282,8 @@ it('still refuses an inactive user who won the race', function (): void {
         'user_id' => $user->id,
         'issuer' => 'https://idp.example.com/realms/test',
         'subject' => 'fake-subject-1',
+        'created_at' => now(),
+        'updated_at' => now(),
     ]));
 
     assertRefused(ssoLogin($this, fakeProvider(['auto_link' => true, 'users.active_column' => 'is_active'])), LoginRefusalReasonEnum::InactiveUser);
@@ -210,12 +301,12 @@ it('auto-links a user linked only at another issuer', function (): void {
 it('never duplicates an existing account through JIT when auto-link is off', function (): void {
     localUser('sso.user@example.com');
 
-    assertRefused(ssoLogin($this, fakeProvider(['jit' => true])), LoginRefusalReasonEnum::AccountNotLinked);
+    assertRefused(ssoLogin($this, fakeProvider(['provision_users' => true])), LoginRefusalReasonEnum::AccountNotLinked);
     expect(User::query()->count())->toBe(1);
 });
 
 it('provisions a new user just in time and reuses it on the next login', function (): void {
-    $identityProvider = fakeProvider(['jit' => true]);
+    $identityProvider = fakeProvider(['provision_users' => true]);
 
     ssoLogin($this, $identityProvider, ['email' => 'New.User@Example.com', 'name' => 'New User'])->assertRedirect('/');
 
@@ -223,7 +314,7 @@ it('provisions a new user just in time and reuses it on the next login', functio
     expect($user->only(['name', 'email']))->toBe(['name' => 'New User', 'email' => 'new.user@example.com'])
         ->and($user->email_verified_at)->not->toBeNull()
         ->and(auth()->id())->toBe($user->id);
-    Event::assertDispatched(OidcUserProvisionedEvent::class);
+    Event::assertDispatched(OidcUserProvisionedEvent::class, fn (OidcUserProvisionedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
 
     auth()->logout();
     ssoLogin($this, $identityProvider, ['email' => 'new.user@example.com'])->assertRedirect('/');
@@ -232,7 +323,7 @@ it('provisions a new user just in time and reuses it on the next login', functio
 });
 
 it('provisions the name from given_name and family_name when the IdP sends no name', function (): void {
-    ssoLogin($this, fakeProvider(['jit' => true]), ['name' => null, 'given_name' => 'Grace', 'family_name' => 'Hopper'])->assertRedirect('/');
+    ssoLogin($this, fakeProvider(['provision_users' => true]), ['name' => null, 'given_name' => 'Grace', 'family_name' => 'Hopper'])->assertRedirect('/');
 
     expect(User::query()->sole()->name)->toBe('Grace Hopper');
 });
@@ -248,13 +339,13 @@ it('exposes the person name of the identity for first_name / last_name apps', fu
         }
     });
 
-    ssoLogin($this, fakeProvider(['jit' => true]), ['given_name' => 'Ada', 'family_name' => 'Lovelace'])->assertRedirect('/');
+    ssoLogin($this, fakeProvider(['provision_users' => true]), ['given_name' => 'Ada', 'family_name' => 'Lovelace'])->assertRedirect('/');
 
     expect(User::query()->sole()->name)->toBe('Lovelace, Ada');
 });
 
 it('provisions only allowed email domains', function (): void {
-    $identityProvider = fakeProvider(['jit' => true, 'allowed_domains' => ['Example.com']]);
+    $identityProvider = fakeProvider(['provision_users' => true, 'allowed_domains' => ['Example.com']]);
 
     assertRefused(ssoLogin($this, $identityProvider, ['email' => 'mallory@evil.example']), LoginRefusalReasonEnum::DomainNotAllowed);
 
@@ -265,7 +356,7 @@ it('provisions only allowed email domains', function (): void {
 it('does not treat LIKE wildcards in an email as a match', function (): void {
     $victim = localUser('axb@example.com');
 
-    ssoLogin($this, fakeProvider(['auto_link' => true, 'jit' => true]), ['email' => 'a_b@example.com'])->assertRedirect('/');
+    ssoLogin($this, fakeProvider(['auto_link' => true, 'provision_users' => true]), ['email' => 'a_b@example.com'])->assertRedirect('/');
 
     expect(auth()->id())->not->toBe($victim->id)
         ->and(UserIdentity::query()->where('user_id', $victim->id)->exists())->toBeFalse();
@@ -280,7 +371,7 @@ it('uses the app provisioning when bound', function (): void {
         }
     });
 
-    ssoLogin($this, fakeProvider(['jit' => true]))->assertRedirect('/');
+    ssoLogin($this, fakeProvider(['provision_users' => true]))->assertRedirect('/');
 
     expect(User::query()->sole()->name)->toBe('Provisioned by the app');
 });
@@ -292,7 +383,7 @@ it('refuses inactive users', function (array $configOverrides, Closure $prepareU
 })->with([
     'linked' => [[], fn () => linkIdentity(localUser(attributes: ['is_active' => false]))],
     'auto-linked' => [['auto_link' => true], fn () => localUser('sso.user@example.com', ['is_active' => false])],
-    'provisioned inactive by the app' => [['jit' => true], fn () => app()->bind(UserProvisioningContract::class, fn () => new class implements UserProvisioningContract
+    'provisioned inactive by the app' => [['provision_users' => true], fn () => app()->bind(UserProvisioningContract::class, fn () => new class implements UserProvisioningContract
     {
         public function provision(AuthenticatedIdentityData $identity, string $email): User
         {
@@ -328,7 +419,7 @@ it('cycles the remember token of the linked user on a back-channel logout', func
     linkIdentity($user);
 
     $this->post('/auth/oidc/backchannel-logout', [
-        'logout_token' => $identityProvider->sign($identityProvider->logoutTokenClaims(['sid' => null])),
+        'logout_token' => $identityProvider->sign($identityProvider->logoutTokenClaims(['sid' => null]), ['typ' => 'logout+jwt']),
     ])->assertOk();
 
     expect($user->refresh()->remember_token)->not->toBe('old-remember-token')->toHaveLength(60);

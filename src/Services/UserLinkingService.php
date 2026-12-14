@@ -8,19 +8,25 @@ use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\UserProvisioningContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
+use Qiick\Oidc\Data\ClaimStorageLimitsData;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
 use Qiick\Oidc\Events\OidcIdentityLinkedEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
+use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Exceptions\LoginRefusedException;
 use Qiick\Oidc\Models\UserIdentity;
 
 /**
- * Maps a validated SSO identity to a local user (design section 4, "Linking").
+ * Maps a validated SSO identity to a local user, in this order:
  *
  * 1. (issuer, sub) already linked: that user. The email does not matter.
  * 2. Otherwise, with auto-link on: the local user with the same verified email,
@@ -29,6 +35,9 @@ use Qiick\Oidc\Models\UserIdentity;
  *    users choose any email would turn it into an account takeover.
  * 3. Otherwise, with JIT on: a new user, if the email domain is allowed. An
  *    existing account with that email is never duplicated.
+ *
+ * A soft-deleted account with the email is refused (`DeletedUser`) in steps 2
+ * and 3: it is neither linked nor shadowed by a new account.
  * 4. Otherwise the login is refused.
  *
  * Inactive users are always refused.
@@ -57,9 +66,12 @@ final readonly class UserLinkingService
      * @return UserIdentity the linked identity, with its user loaded
      *
      * @throws LoginRefusedException
+     * @throws InvalidTokenException when a linking claim contains invalid characters
      */
     public function resolve(AuthenticatedIdentityData $identity, ?Closure $acceptProvisionedUser = null): UserIdentity
     {
+        // Apps can call resolve with an identity they constructed themselves.
+        IdentityIdentifierService::assertSafeLinkingClaims($identity);
         $linkedIdentity = $this->linkedIdentity($identity);
 
         if ($linkedIdentity !== null) {
@@ -112,6 +124,12 @@ final readonly class UserLinkingService
         $email = $this->verifiedEmail($identity);
         $existingUser = $this->findUserByEmail($email);
 
+        // A soft-deleted account still owns its address (the host's unique email covers it):
+        // never link to it, and never provision a second account for it (fail closed).
+        if ($existingUser !== null && $this->isTrashed($existingUser)) {
+            throw new LoginRefusedException(LoginRefusalReasonEnum::DeletedUser);
+        }
+
         if ($existingUser !== null) {
             return $this->linkExistingUser($existingUser, $identity, $email);
         }
@@ -154,7 +172,7 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::LinkedToAnotherIdentity);
         }
 
-        $this->events->dispatch(new OidcIdentityLinkedEvent($user, $identity));
+        $this->events->dispatch(new OidcIdentityLinkedEvent($linkedIdentity->public_id));
 
         return $linkedIdentity;
     }
@@ -172,22 +190,22 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::DomainNotAllowed);
         }
 
-        [$user, $linkedIdentity] = DB::transaction(function () use ($identity, $email, $acceptProvisionedUser): array {
+        $linkedIdentity = DB::transaction(function () use ($identity, $email, $acceptProvisionedUser): UserIdentity {
             $user = $this->userProvisioning->provision($identity, $email);
             $this->assertActive($user);
             $linkedIdentity = $this->createIdentity($user, $identity, $email, 'jit');
             $acceptProvisionedUser?->__invoke($linkedIdentity, $user);
 
-            return [$user, $linkedIdentity];
+            return $linkedIdentity;
         });
 
-        $this->events->dispatch(new OidcUserProvisionedEvent($user, $identity));
+        $this->events->dispatch(new OidcUserProvisionedEvent($linkedIdentity->public_id));
 
         return $linkedIdentity;
     }
 
     /**
-     * Snapshot link-time profile claims onto the new row (standards review M1/M2).
+     * Snapshot link-time profile claims onto the new row.
      * Trust-sensitive login metadata is written later on every login.
      */
     private function createIdentity(
@@ -206,13 +224,22 @@ final readonly class UserLinkingService
             'link_method' => $linkMethod,
             'email_at_link' => $email,
             'email_verified_at_link' => $this->emailVerifiedClaim($identity),
-            'preferred_username_at_link' => is_string($preferredUsername) && $preferredUsername !== ''
-                ? $preferredUsername
-                : null,
-            'name_at_link' => is_string($displayName) && $displayName !== '' ? $displayName : null,
+            'preferred_username_at_link' => $this->displaySnapshot($preferredUsername),
+            'name_at_link' => $this->displaySnapshot($displayName),
         ]);
 
         return $linkedIdentity->setRelation('user', $user);
+    }
+
+    /** OIDC Core 5.1 display claims can be shortened for storage. */
+    private function displaySnapshot(mixed $claim): ?string
+    {
+        // PostgreSQL text cannot store a NUL in an otherwise valid JSON string.
+        $display = is_string($claim) ? str_replace("\0", '', $claim) : '';
+
+        return $display !== ''
+            ? mb_substr($display, 0, ClaimStorageLimitsData::DISPLAY_SNAPSHOT, 'UTF-8')
+            : null;
     }
 
     /**
@@ -256,18 +283,43 @@ final readonly class UserLinkingService
     }
 
     /**
-     * Case-insensitive email lookup on any database. LIKE narrows the
-     * candidates (its `_` and `%` wildcards can only add candidates); the exact
-     * comparison in PHP decides, so `a_b@example.com` never matches `axb@...`.
+     * Case-insensitive lookup with a literal LIKE pattern. An explicit escape
+     * character keeps backslashes literal on all engines. The final PHP
+     * comparison protects the match from collations that also ignore accents.
      */
     private function findUserByEmail(string $email): (Model&Authenticatable)|null
     {
+        $userModel = UserIdentity::userModel();
+        $users = $userModel::query();
+
+        if ($this->usesSoftDeletes($userModel)) {
+            $users->withoutGlobalScope(SoftDeletingScope::class);
+        }
+
+        $query = $users->getQuery();
+        $operator = $query->getGrammar() instanceof PostgresGrammar ? 'ilike' : 'like';
+        $pattern = strtr($email, ['!' => '!!', '%' => '!%', '_' => '!_']);
+        $users->where($this->emailColumn, $operator, new Expression("? escape '!'"));
+        $query->addBinding($pattern, 'where');
+
         /** @var (Model&Authenticatable)|null */
-        return UserIdentity::userModel()::query()
-            ->whereLike($this->emailColumn, $email, caseSensitive: false)
+        return $users
             ->get()
             ->first(fn (Model $candidate): bool => is_string($candidateEmail = $candidate->getAttribute($this->emailColumn))
                 && mb_strtolower($candidateEmail) === $email);
+    }
+
+    /**
+     * @param  class-string<Model>  $userModel
+     */
+    private function usesSoftDeletes(string $userModel): bool
+    {
+        return in_array(SoftDeletes::class, class_uses_recursive($userModel), true);
+    }
+
+    private function isTrashed(Model $user): bool
+    {
+        return $this->usesSoftDeletes($user::class) && method_exists($user, 'trashed') && $user->trashed() === true;
     }
 
     /**

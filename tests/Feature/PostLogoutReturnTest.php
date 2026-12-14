@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\URL;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
@@ -50,14 +51,45 @@ it('sends a random state and returns to the package route by default', function 
         ->and($stateCookie?->getExpiresTime())->toBe(Date::now()->addMinutes(10)->getTimestamp());
 });
 
-it('marks the state cookie Secure when the return route is https', function (): void {
-    URL::forceRootUrl('https://app.example.com');
+it('binds the state cookie to the host when the return route is https, at the root or under a sub-path, whatever the session domain', function (string $appUrl): void {
+    Log::spy();
+    Config::set('session.domain', '.example.com');
+    URL::forceRootUrl($appUrl);
     URL::forceScheme('https');
 
-    [$parameters, $stateCookie] = endSessionParametersAndCookie(FakeIdentityProvider::fake());
+    $endSessionUrl = (string) app(RpInitiatedLogoutService::class)->endSessionUrl(sessionAfterSsoLogin(FakeIdentityProvider::fake()));
+    $parameters = queryParameters($endSessionUrl);
+    $stateCookie = Cookie::queued(RpInitiatedLogoutService::HOST_STATE_COOKIE, null, '/');
 
-    expect($parameters['post_logout_redirect_uri'])->toBe('https://app.example.com/auth/oidc/logged-out')
-        ->and($stateCookie?->isSecure())->toBeTrue();
+    expect($parameters['post_logout_redirect_uri'])->toBe($appUrl.'/auth/oidc/logged-out')
+        ->and(Cookie::queued(LOGOUT_STATE_COOKIE, null, '/auth/oidc'))->toBeNull()
+        ->and($stateCookie?->getName())->toBe('__Host-oidc_logout_state')
+        ->and($stateCookie?->isSecure())->toBeTrue()
+        ->and($stateCookie?->getPath())->toBe('/')
+        ->and($stateCookie?->getDomain())->toBeNull()
+        ->and($stateCookie?->isHttpOnly())->toBeTrue()
+        ->and($stateCookie?->getSameSite())->toBe('lax');
+
+    $response = $this->withCookie(RpInitiatedLogoutService::HOST_STATE_COOKIE, (string) $stateCookie?->getValue())
+        // The test app serves the route at the root; the forced URL still makes it https.
+        ->get('https://app.example.com/auth/oidc/logged-out?state='.$parameters['state'])
+        ->assertRedirect()
+        ->assertCookieExpired(RpInitiatedLogoutService::HOST_STATE_COOKIE);
+    $expiredCookie = collect($response->headers->getCookies())->first(fn ($cookie): bool => $cookie->getName() === RpInitiatedLogoutService::HOST_STATE_COOKIE);
+
+    expect($expiredCookie?->isSecure())->toBeTrue()
+        ->and($expiredCookie?->getPath())->toBe('/')
+        ->and($expiredCookie?->getDomain())->toBeNull();
+    Log::shouldNotHaveReceived('warning');
+})->with(['root' => 'https://app.example.com', 'sub-path' => 'https://app.example.com/app']);
+
+it('keeps the plain http state cookie host-only even with a session domain', function (): void {
+    Config::set('session.domain', '.example.com');
+
+    [, $stateCookie] = endSessionParametersAndCookie(FakeIdentityProvider::fake());
+
+    expect($stateCookie?->getDomain())->toBeNull()
+        ->and($stateCookie?->getName())->toBe('oidc_logout_state');
 });
 
 it('scopes the state cookie to the return route of an app served under a sub-path', function (): void {
@@ -133,6 +165,17 @@ it('answers 404 while SSO is off', function (): void {
     Config::set('oidc.enabled', false);
 
     $this->get('/auth/oidc/logged-out')->assertNotFound();
+});
+
+it('still returns the browser while the settings store is unreadable', function (): void {
+    [$parameters, $stateCookie] = endSessionParametersAndCookie(FakeIdentityProvider::fake());
+    app()->instance(SsoSettingsContract::class, Mockery::mock(SsoSettingsContract::class, static function ($mock): void {
+        $mock->allows('isEnabled')->andThrow(new RuntimeException('settings store down'));
+    }));
+
+    $this->withCookie(LOGOUT_STATE_COOKIE, (string) $stateCookie?->getValue())
+        ->get('/auth/oidc/logged-out?state='.$parameters['state'])
+        ->assertRedirect('/');
 });
 
 it('accepts the state until the end of its tenth minute', function (): void {

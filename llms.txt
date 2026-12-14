@@ -1,0 +1,25 @@
+# qiick/laravel-oidc
+
+> OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mapping. Works with any IdP.
+
+## Start here
+
+- [README](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/README.md): install, requirements and SSO configuration
+- [Docs index](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/README.md): tutorials, how-to, reference and explanation
+- [Public API](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/public-api.md): the `@api` surface and the deprecation policy
+- [Upgrade guide](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/UPGRADING.md): config, schema and contract changes
+- [Security checklist](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/security-checklist.md): properties mapped to tests
+
+## Reference
+
+- [OpenID conformance](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/conformance/openid.md): which OIDC profiles this client covers
+- [Cryptography](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/cryptography.md): algorithms and key handling
+- [Stored formats](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/stored-formats.md): tables and encodings
+- [Migration notes](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/MIGRATION.md): moving from an in-app OIDC client
+- [Dependencies](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/dependencies.md): Composer `require` register
+- [Changelog](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/CHANGELOG.md): released and unreleased changes
+
+## Agents
+
+- [AGENTS.md](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/AGENTS.md): hard rules for agents and contributors
+- [Package agent notes](https://raw.githubusercontent.com/qiick-io/laravel-oidc/develop/docs/agents/laravel-oidc.md): OIDC-specific constraints

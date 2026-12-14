@@ -11,8 +11,8 @@ use Qiick\Oidc\Models\UserIdentity;
  * The identity key (issuer, subject) is opaque and case-sensitive (OIDC Core 2),
  * whatever the database's default collation says. CI runs this file on SQLite,
  * MySQL, MariaDB and PostgreSQL through DB_CONNECTION. Trailing spaces are not
- * left to the collation (PAD SPACE on the MySQL family): an untrimmed `sub` is
- * refused before any lookup.
+ * left to the collation alone (NO PAD in the package migrations): an untrimmed
+ * `sub` is refused before any lookup.
  */
 
 const LINKED_ISSUER = 'https://idp.example.com/realms/test';

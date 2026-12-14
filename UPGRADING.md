@@ -4,14 +4,180 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
+### SSO switches are application settings
+
+`OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. The shipped config keeps the keys with their defaults (all `false`), without `env()`.
+
+1. Bind `Qiick\Oidc\Contracts\SsoSettingsContract` in a service provider's `register()` to audited, permission-checked settings in the app's UI. Throw when the store cannot be read, never answer `false`: the package then keeps SSO-only mode enforced (only break-glass accounts sign in locally) and still delivers back-channel and RP-initiated logouts, while SSO login, provisioning, auto-link and front-channel logout stay unavailable until the store answers. The package reads it whenever it builds a login or logout service, and when the back-channel prune schedule runs.
+2. Carry each value the environment set into that setting, then remove the variables from every environment. `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` stop the boot while present, with any value, because ignoring them would fail open. The other three are ignored, so their features are off until the setting turns them on.
+3. A published `config/oidc.php` that still reads these variables is not safe to keep. On an uncached boot it stops on `OIDC_SSO_ONLY` or `OIDC_FRONTCHANNEL_LOGOUT`, and while no setting is bound the default repository still sees `OIDC_ENABLED`, `OIDC_PROVISION_USERS` and `OIDC_AUTO_LINK` through it. Replace each `env()` with its literal default.
+4. A config cache built before the upgrade still holds the values the old variables resolved to. Rebuild it (`php artisan config:cache`) in the same deploy that binds the setting and removes the variables.
+5. An app that constructs `ConfigProviderConfigurationRepository` itself passes the new `settings` argument. Resolving it from the container needs no change.
+6. `oidc:configure --write-env` no longer writes `OIDC_ENABLED`. The command checks the setup as if SSO were on, without changing the setting, and now fails when `session.lifetime` exceeds `oidc.backchannel_logout.max_retention_seconds`. The boot-time version of that check still runs only when the config turns SSO on.
+7. `oidc:prune-logout-revocations` is scheduled whenever `oidc.backchannel_logout.schedule` is on. It runs only while `isEnabled()` is true at that time.
+
+Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.17.4 on the 7.x line or 8.6.4 on the 8.x line.
+
+### Outbound and local IdP hosts
+
+The first release candidate requires `qiick/laravel-outbound:^1.0.0-rc.1`.
+Remove `OIDC_ALLOW_PRIVATE_HOSTS` from the environment and any published
+`config/oidc.php`, then clear and rebuild the config cache. The upgrade
+rejects the old variable during config loading. For local development with a
+private or HTTP identity provider, set `oidc.http.allow_private_hosts` to
+`true` in local configuration. In deployed environments, use an HTTPS IdP
+address that the package's public-address guard can reach.
+
+### Logout token type
+
+The back-channel endpoint now accepts a `logout_token` only when its header `typ` is `logout+jwt` (OIDC Back-Channel Logout 1.0 §2.4). There is no setting to relax this. An IdP that sends `typ: JWT` or no `typ` has its logouts refused: the endpoint answers `400 invalid_request`, stores no revocation, and **local sessions stay active after the user signs out at the IdP**.
+
+Known senders of a generic `JWT` type are Keycloak 24 and earlier (25 and later send `logout+jwt`) and possibly Auth0, whose back-channel logout documentation shows `typ: JWT`. Duende IdentityServer and Signaculum send `logout+jwt`.
+
+Before deploying to production, test the new release against your IdP on staging. Do not change the production client's back-channel logout URI for this check: while it points elsewhere, users who sign out at the IdP keep their app sessions.
+
+1. Deploy the new release to a staging app that has its own client at the IdP, with the back-channel logout URI set to the staging app.
+2. Sign in to the staging app through SSO, then sign out at the IdP so that it sends a back-channel logout.
+3. Check the result. The staging app's next request must show the user signed out, and its log must not contain the warning below. The IdP's delivery log, where it has one, must show HTTP 200 and not 400.
+
+If the check fails and you need to see the header, register a separate test client whose back-channel logout URI points to a request inspector you control. Never use the production or staging client for this. Decode only the first segment of the captured `logout_token` (base64url JSON) and note its `typ`, which must be `logout+jwt` (case and an `application/` prefix do not matter). Then delete the captured token: it is signed and names a user and a session.
+
+After deploying, a refused logout logs a warning `OIDC back-channel logout refused: logout_token header [typ] is not logout+jwt.` and the IdP sees HTTP 400 (Auth0 shows it in the tenant logs). If you see it, upgrade or configure the IdP to send `logout+jwt`; until then, back-channel logout from that IdP does not end local sessions.
+
+### Upgrading from a beta
+
+Published betas are disposable. The changes are folded into the two create migrations, so `migrate` on its own leaves an existing beta schema in place. `php artisan oidc:check` reports live schema drift and exits non-zero. Recreate both tables on the verified beta connection. The same applies to the older `v0.x` tags, which predate the 1.0 line. See [the migration freeze decision](./docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md).
+
+| Table | Change |
+| --- | --- |
+| `user_identities` | `format_version` is renamed `schema_version` (the fleet's name for a row-format version). |
+| `user_identities` | `provider_key` is `NOT NULL` with default `'default'`; the unique keys are (`issuer`, `subject`) and (`user_id`, `issuer`, `provider_key`). |
+| `user_identities` | `last_id_token_alg` is nullable `TEXT` with room for longer signing algorithm identifiers. |
+| `user_identities` | `name_at_link` and `preferred_username_at_link` are nullable `TEXT`. New snapshots retain up to 1024 characters. `last_acr` remains `VARCHAR(255)`. |
+| both | `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`) instead of `utf8mb4_bin`, so a trailing space no longer folds two identifiers into one. |
+| `oidc_logout_revocations` | `replay_key` is `VARCHAR(255)` instead of `CHAR(64)`; new rows store `v2:jti:sha256:<hex>` or `v2:sid:sha256:<hex>`. Restored rows keep their legacy keys, which are still enforced ([docs/stored-formats.md](./docs/stored-formats.md)). |
+| both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
+
+1. **Stop every writer first:** `php artisan down`, stop the queue workers (`php artisan queue:restart`, then make sure none is running) and the scheduler. Keep writers stopped until the replacement tables pass the deploy check. Maintenance mode answers the IdP's back-channel logout calls with 503, and an IdP may not retry them, so keep the window short.
+2. **Back up both tables, data only** (for example `mysqldump --no-create-info <db> user_identities oidc_logout_revocations`, or `pg_dump --data-only -t user_identities -t oidc_logout_revocations`). Keep `oidc_logout_revocations`: it holds which sessions the IdP logged out and the replay evidence of signed logout tokens.
+3. **Adapt the dump to the new columns.** Rename `format_version` to `schema_version` in `user_identities`, write `'default'` where `provider_key` is `NULL`, and write the current UTC time where `created_at` or `updated_at` is `NULL` in either table (both are now `NOT NULL`). If the beta used a non-UTC app time zone, review the timestamps before restoring. Beta `last_auth_time_at` and revocation `expires_at` were already written in UTC, while `last_login_at`, `received_at`, and automatic `created_at` and `updated_at` used local wall time. Convert the local values using the time zone in effect when they were written. If you cannot establish which instants the revocation rows represent, reset the ledger and follow step 7 before reopening traffic.
+4. If you published the migrations, delete the published copies of the two `create_` files and run `php artisan vendor:publish --tag=oidc-migrations` again.
+5. Drop only these two tables and delete only their `2026_11_05_000000_create_user_identities_table` and `2026_11_22_000000_create_oidc_logout_revocations_table` rows from `migrations`. Run `php artisan migrate --path=vendor/qiick/laravel-oidc/database/migrations` if the package loads its migrations. If you publish them, pass each `database/migrations/<file>.php` as a separate `--path` option. On a wholly disposable local database, `php artisan migrate:fresh --seed` recreates every table.
+6. **Restore both tables.** On PostgreSQL the restored ids leave the new `bigserial` sequences at 1, so reset them before any insert:
+
+   ```sql
+   SELECT setval(pg_get_serial_sequence('user_identities', 'id'), COALESCE((SELECT MAX(id) FROM user_identities), 0) + 1, false);
+   SELECT setval(pg_get_serial_sequence('oidc_logout_revocations', 'id'), COALESCE((SELECT MAX(id) FROM oidc_logout_revocations), 0) + 1, false);
+   ```
+
+   MySQL and MariaDB move `AUTO_INCREMENT` past the restored ids themselves.
+7. **If you cannot restore `oidc_logout_revocations`,** a session the IdP logged out could resume, and a signed logout token could be replayed until it expires. End every SSO session before reopening traffic: clear the session store (or truncate `sessions`), clear the users' `remember_token` column (`UPDATE users SET remember_token = NULL`), and with the `cookie` session driver rotate `APP_KEY` without keeping the old key in `APP_PREVIOUS_KEYS`. Keep maintenance mode on until every logout token the IdP issued before the upgrade has expired (its `exp`, plus `oidc.id_token.leeway_seconds`): until then such a token could be replayed.
+8. Code that reads `UserIdentity::$format_version` reads `schema_version`; code that queried `provider_key IS NULL` queries `'default'`.
+9. Run `php artisan oidc:check` before reopening traffic.
+
+Recreating the tables without restoring data removes linked OIDC identities,
+link snapshots, logout revocations and replay history. Local user accounts
+remain in their own table. Users need to sign in and link again where required.
+
+The cache keys gain a format version (`oidc:v1:…`). Discovery documents and JWKS are fetched again, logout revocations are read from the restored table (a cache miss never means "not revoked"), and a login started in the ten minutes before the deploy fails at the callback and has to be started again.
+
+### Versioned digests and session ciphertext
+
+Every stored digest and ciphertext now names its algorithm and version ([docs/stored-formats.md](./docs/stored-formats.md)). Nothing to do beyond recreating the tables above, but **deploy every instance at once and never roll back across this release**: a previous beta cannot read the new rows (its `replay_key` column is too short, and it would miss a replayed logout token whose `jti` was erased) and ends every session already written as `format_version` 3. Later format changes roll out reader first (see the docs page).
+
+- Logout replay keys written before the upgrade (bare SHA-256 of a `jti`, `front:` plus SHA-224 of a `sid`) are still checked, also on rows whose `jti` was erased.
+- Session identities are rewritten as `format_version` 3 on their first read, with the cipher that encrypted the `id_token`. From then on, **changing `app.cipher` ends every SSO session** (the users sign in again); rotating `APP_KEY` with `APP_PREVIOUS_KEYS` does not.
+- The back-channel rejection rate limiter key gains a version (`oidc:v1:backchannel-logout:…`): its one-minute counter starts again at the deploy.
+- `OidcLogoutReceivedEvent::$sessionIdHash` now carries a `v1:sha256:` prefix. For correlation across the upgrade, treat a bare 64-character hexadecimal hash in existing activity logs as legacy SHA-256. Store the tagged value on new entries.
+
+### Login events, roles, and session routes
+
+- Update listeners for `OidcIdentityLinkedEvent`, `OidcLoginSucceededEvent` and `OidcUserProvisionedEvent` and drain or retire any queued jobs carrying the earlier event payloads before deploying. The new payload contains `identityPublicId`. Resolve the identity by `UserIdentity::where('public_id', $event->identityPublicId)->first()` when needed. Use `UserClaimSynchronizationContract` for request-time access to the validated claims.
+- Replace any slug in `oidc.roles.organisation` with the immutable `id` from the IdP's organisation membership claim. If a slug was used, review existing assignments of mapped roles before deploying.
+- Register `EnsureOidcSessionIsActiveMiddleware` on each route group that uses session authentication outside `web`, after session startup and before authentication. See the [Sanctum example](./README.md#back-channel-logout).
+
+### Personal data export
+
+`Qiick\Oidc\Export\OidcExporter` answers GDPR access and portability requests (fleet rule F37). Call it from the product's export orchestrator with the eraser's subject keys; see the README.
+
+### Logout pruning, cookies and SSO-only mode
+
 When `oidc.enabled` is true, OIDC now schedules hourly logout revocation pruning. Remove any existing app schedule for `oidc:prune-logout-revocations`, or set `oidc.backchannel_logout.schedule` to `false` to keep managing it in the app. Apps that enable OIDC only through a custom provider repository while keeping `oidc.enabled` false should keep their app schedule. Use a shared scheduler cache on multi-server deployments. The command's new `--dry-run` option reports the number of eligible rows before you prune.
 
+Over https the logout state cookie is renamed to `__Host-oidc_logout_state`. Nothing to change; a logout started in the ten minutes before the deploy returns without a matching state, which logs a warning and still redirects.
+
+SSO-only mode (`oidc.sso_only`, formerly `oidc.only`) is now enforced on every session login, including `Fortify::authenticateUsing()` and `Passkeys::authorizeLoginUsing()` callbacks. Keep the `canUseLocalLogin()` check in those callbacks: it refuses earlier, before the second factor. While the mode is on:
+- a remember-me cookie of a user who is not a break-glass account no longer restores a session; that user signs in through SSO again;
+- an app with its own `SecondFactorChallengeContract` must call `SsoLoginAuthorizationService::recordSecondFactor()` right before the `Auth::login()` that ends its challenge (Fortify's challenge needs nothing);
+- the SSO challenge must complete on the app's default guard;
+- console commands and jobs that call `Auth::login()` for other users are refused.
+
+`oidc.break_glass.roles` are now also never granted or revoked by IdP role mapping. Remove them from `oidc.roles.map` if they were mapped. Assignments the IdP granted earlier stay in place: if a break-glass role was mapped before, audit who holds it and remove the unintended local exceptions.
+
+### Renamed config keys and environment variables (beta → 1.0)
+
+Config keys now say what they do, and durations carry their unit. The beta
+names are **removed** in 1.0, not kept as aliases. A published
+`config/oidc.php` that still sets a removed key stops the boot with
+`oidc.<old> was renamed to oidc.<new>`, so an old `only => true` can never
+silently leave SSO-only mode off. Rename the keys in the published file, and
+in any code that sets them at runtime (`config([...])`, a settings UI,
+`FakeIdentityProvider::fake(configOverrides: ...)`, which refuses the old names
+too).
+
+| Removed key (under `oidc.`) | Current key |
+| --- | --- |
+| `jit` | `provision_users` |
+| `only` | `sso_only` |
+| `roles.organization` | `roles.organisation` |
+| `id_token.leeway` | `id_token.leeway_seconds` |
+| `cache.discovery_ttl` | `cache.discovery_ttl_seconds` |
+| `cache.jwks_ttl` | `cache.jwks_ttl_seconds` |
+| `cache.jwks_refetch_cooldown` | `cache.jwks_refetch_cooldown_seconds` |
+| `http.timeout` | `http.timeout_seconds` |
+| `http.connect_timeout` | `http.connect_timeout_seconds` |
+| `backchannel_logout.revocation_ttl` | `backchannel_logout.revocation_ttl_seconds` |
+| `backchannel_logout.rate_limit` | `backchannel_logout.rejected_requests_per_minute` |
+
+| Removed environment variable | Now |
+| --- | --- |
+| `OIDC_JIT` | the provisioning setting (`SsoSettingsContract`) |
+| `OIDC_ONLY` | the SSO-only setting (`SsoSettingsContract`) |
+
+**Remove the environment variables before deploying.** They are no longer
+read, so the package config refuses to load while either is present,
+whatever its value (`null` and empty included): every uncached boot,
+`oidc:check` and `config:cache` fail with
+`The environment variable OIDC_ONLY is no longer read …`. Ignoring
+them would fail open (`OIDC_ONLY=true` would leave SSO-only mode off). Search
+every environment (`.env`, the orchestrator's secrets, CI) for `OIDC_JIT` and
+`OIDC_ONLY`, carry their values into the app's settings ([SSO switches are
+application settings](#sso-switches-are-application-settings)), then run
+`php artisan oidc:check` in each.
+
+**Rebuild the config cache when you deploy this version.** A cached config
+skips the environment entirely, so a cache built before the upgrade would keep
+serving the old values without any check. Run `php artisan config:cache` (or
+`php artisan config:clear`) as part of the deploy, after updating the package:
+it fails while a removed name is still set, and a cache it builds can never
+hold one.
+
+`RoleMappingService` takes `organisation:` instead of `organization:` as a
+named argument. The commands moved to `Qiick\Oidc\Console\Commands`; their
+Artisan names did not change.
+
+The package migrations still load by default. An app that publishes them
+(`--tag=oidc-migrations`) now sets `oidc.migrations.load` to `false`.
+
 ## From any beta to 1.0.0-beta.9, in one pass
+
+The commands below target the beta line. Follow the [current upgrade
+notes](#unreleased) when preparing for the first release candidate.
 
 1. Update OIDC and Outbound together. If the app still uses the Outbound beta, require it explicitly in the root project.
 
    ```bash
-   composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.4' --with-all-dependencies
+   composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.5@beta' --with-all-dependencies
    ```
 
    A compatible Outbound `^1.0` release also satisfies OIDC. Follow Outbound's upgrade notes for any webhook tables you use.
@@ -87,8 +253,7 @@ RP-initiated logout now sends a `state` and, by default, asks the IdP to return 
 #### Composer
 
 ```bash
-composer require qiick/laravel-oidc:^1.0@beta
-# pulls qiick/laravel-outbound:^0.1 transitively
+composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.5@beta'
 ```
 
 No separate outbound publish is required for OIDC. Keep using the OIDC config keys below.

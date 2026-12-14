@@ -25,7 +25,7 @@ beforeEach(function (): void {
 it('refuses a loopback IdP when OutboundServiceProvider registers after OIDC with private hosts open', function (): void {
     Config::set('outbound.ssrf.allow_private_hosts', true);
     Config::set('oidc.http.allow_private_hosts', false);
-    Config::set('oidc.http.timeout', 10);
+    Config::set('oidc.http.timeout_seconds', 10);
     OidcSsrfTestGuard::bindInContainer(false, ['127.0.0.1']);
     Http::fake(['*' => Http::response(['ok' => true])]);
 
@@ -48,9 +48,9 @@ it('refuses a hostname that resolves to loopback by default when Outbound opens 
     Http::assertNothingSent();
 });
 
-it('honours oidc.http.timeout above outbound\'s default max without InvalidArgumentException', function (): void {
+it('honours oidc.http.timeout_seconds above outbound\'s default max without InvalidArgumentException', function (): void {
     Config::set('outbound.http.max_timeout_seconds', 60);
-    Config::set('oidc.http.timeout', 90);
+    Config::set('oidc.http.timeout_seconds', 90);
     Config::set('oidc.http.allow_private_hosts', false);
     OidcSsrfTestGuard::bindInContainer(false, ['93.184.216.34']);
     Http::fake(['*' => Http::response(['ok' => true])]);
@@ -140,27 +140,27 @@ it('raises the private outbound ceilings to at least the configured hop timeouts
     OidcSsrfTestGuard::bindInContainer(false, ['93.184.216.34']);
     Http::fake(['*' => Http::response(['ok' => true])]);
 
-    Config::set('oidc.http.timeout', 5);
-    Config::set('oidc.http.connect_timeout', 5);
+    Config::set('oidc.http.timeout_seconds', 5);
+    Config::set('oidc.http.connect_timeout_seconds', 5);
     $lowHopLimits = app(OidcOutboundStackFactory::class)->make()->httpLimits;
     expect($lowHopLimits->maxTimeoutSeconds)->toBe(60)
         ->and($lowHopLimits->maxConnectTimeoutSeconds)->toBe(30)
         ->and($lowHopLimits->totalDeadlineSeconds)->toBe(30);
 
-    Config::set('oidc.http.timeout', 10);
-    Config::set('oidc.http.connect_timeout', 10);
+    Config::set('oidc.http.timeout_seconds', 10);
+    Config::set('oidc.http.connect_timeout_seconds', 10);
     $defaultLimits = app(OidcOutboundStackFactory::class)->make()->httpLimits;
     expect($defaultLimits->maxTimeoutSeconds)->toBe(60)
         ->and($defaultLimits->maxConnectTimeoutSeconds)->toBe(30)
         ->and($defaultLimits->totalDeadlineSeconds)->toBe(30);
 
-    Config::set('oidc.http.timeout', 60);
-    Config::set('oidc.http.connect_timeout', 30);
+    Config::set('oidc.http.timeout_seconds', 60);
+    Config::set('oidc.http.connect_timeout_seconds', 30);
     expect(app(IdentityProviderHttpService::class)->getJson('https://idp.example.com/token'))
         ->toBe(['ok' => true]);
 
-    Config::set('oidc.http.timeout', 90);
-    Config::set('oidc.http.connect_timeout', 45);
+    Config::set('oidc.http.timeout_seconds', 90);
+    Config::set('oidc.http.connect_timeout_seconds', 45);
     $raisedLimits = app(OidcOutboundStackFactory::class)->make()->httpLimits;
     expect($raisedLimits->maxTimeoutSeconds)->toBe(90)
         ->and($raisedLimits->maxConnectTimeoutSeconds)->toBe(45)
@@ -168,8 +168,8 @@ it('raises the private outbound ceilings to at least the configured hop timeouts
         ->and(app(IdentityProviderHttpService::class)->getJson('https://idp.example.com/token'))
         ->toBe(['ok' => true]);
 
-    Config::set('oidc.http.timeout', 0);
-    Config::set('oidc.http.connect_timeout', 0);
+    Config::set('oidc.http.timeout_seconds', 0);
+    Config::set('oidc.http.connect_timeout_seconds', 0);
     $unlimitedLimits = app(OidcOutboundStackFactory::class)->make()->httpLimits;
     expect($unlimitedLimits->maxTimeoutSeconds)->toBe(86_400)
         ->and($unlimitedLimits->maxConnectTimeoutSeconds)->toBe(86_400)

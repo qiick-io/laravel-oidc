@@ -11,7 +11,7 @@ use Qiick\Oidc\Data\AuthenticatedIdentityData;
 /**
  * Optionally updates the local user from profile claims after every SSO login.
  *
- * Bound to a no-op by default (standards review S9): overwriting admin-edited
+ * Bound to a no-op by default: overwriting admin-edited
  * names or locales is product policy. Products that want live profile sync
  * bind their own implementation.
  */

@@ -42,17 +42,6 @@ function statusesByCheck(array $report): array
     return array_column($report['checks'], 'status', 'check');
 }
 
-beforeEach(function (): void {
-    $this->environmentDirectory = sys_get_temp_dir().'/oidc-configure-'.bin2hex(random_bytes(4));
-    mkdir($this->environmentDirectory);
-    app()->useEnvironmentPath($this->environmentDirectory);
-});
-
-afterEach(function (): void {
-    @unlink($this->environmentDirectory.'/.env');
-    @rmdir($this->environmentDirectory);
-});
-
 it('passes for a working IdP and lists the URIs to register', function (): void {
     FakeIdentityProvider::fake();
 
@@ -276,7 +265,7 @@ it('warns that a file cache store is per server', function (): void {
         ->and($cacheCheck['detail'])->toContain('file driver');
 });
 
-it('warns when app.timezone is not UTC', function (): void {
+it('reports a non-UTC app time zone as supported', function (): void {
     FakeIdentityProvider::fake();
     Config::set('app.timezone', 'Europe/Rome');
 
@@ -284,8 +273,8 @@ it('warns when app.timezone is not UTC', function (): void {
     $timezoneCheck = collect($report['checks'])->firstWhere('check', 'timezone');
 
     expect($exitCode)->toBe(0)
-        ->and($timezoneCheck['status'])->toBe('warning')
-        ->and($timezoneCheck['detail'])->toBe('app.timezone is Europe/Rome; the package expects UTC in its timestamp columns, so set it to UTC.');
+        ->and($timezoneCheck['status'])->toBe('ok')
+        ->and($timezoneCheck['detail'])->toBe('app.timezone is Europe/Rome. OIDC tables use UTC.');
 });
 
 it('fails in SSO-only mode without a break-glass account', function (bool $hasBreakGlassAccount): void {
@@ -294,7 +283,7 @@ it('fails in SSO-only mode without a break-glass account', function (bool $hasBr
         $table->timestamp('two_factor_confirmed_at')->nullable();
     });
     Config::set('auth.providers.users.model', UserWithRoles::class);
-    FakeIdentityProvider::fake(configOverrides: ['only' => true]);
+    FakeIdentityProvider::fake(configOverrides: ['sso_only' => true]);
     UserWithRoles::$rolesByEmail = ['owner@example.com' => $hasBreakGlassAccount ? ['super-admin'] : ['admin']];
     UserWithRoles::query()->forceCreate([
         'name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x',
@@ -315,7 +304,7 @@ it('writes the settings to .env when every check passes, keeping the other lines
 
     expect($exitCode)->toBe(0)
         ->and(file_get_contents($this->environmentDirectory.'/.env'))->toBe(
-            "APP_NAME=Externa\nOIDC_ISSUER={$identityProvider->issuer}\nOIDC_ENABLED=true\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET='se cret\"\${x}'\n"
+            "APP_NAME=Externa\nOIDC_ISSUER={$identityProvider->issuer}\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET='se cret\"\${x}'\n"
         );
 });
 
@@ -327,12 +316,12 @@ it('creates .env for a public client and reports where it wrote', function (): v
 
     expect($exitCode)->toBe(0)
         ->and(file_get_contents($environmentPath))->toBe(
-            "OIDC_ENABLED=true\nOIDC_ISSUER={$identityProvider->issuer}\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET=\n"
+            "OIDC_ISSUER={$identityProvider->issuer}\nOIDC_CLIENT_ID=laravel-app\nOIDC_CLIENT_SECRET=\n"
         )
         ->and(collect($report['checks'])->firstWhere('check', 'env'))->toBe([
             'check' => 'env',
             'status' => 'ok',
-            'detail' => "Wrote OIDC_ENABLED, OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to {$environmentPath}.",
+            'detail' => "Wrote OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET to {$environmentPath}. Turn SSO on in the application's settings.",
         ]);
 });
 
@@ -510,14 +499,14 @@ it('leaves out the back-channel URI when the app has no such route', function ()
 
 it('names the configured break-glass roles when no account qualifies', function (): void {
     Config::set('auth.providers.users.model', UserWithRoles::class);
-    FakeIdentityProvider::fake(configOverrides: ['only' => true, 'break_glass.roles' => ['super-admin', 42, 'owner']]);
+    FakeIdentityProvider::fake(configOverrides: ['sso_only' => true, 'break_glass.roles' => ['super-admin', 42, 'owner']]);
     UserWithRoles::$rolesByEmail = ['owner@example.com' => ['admin']];
     UserWithRoles::query()->forceCreate(['name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x']);
 
     [, $report] = configureOidc();
 
     expect(array_column($report['checks'], 'detail', 'check')['break-glass'])
-        ->toBe('OIDC_ONLY is on but no account qualifies as break-glass (super-admin, owner with a confirmed second factor).');
+        ->toBe('SSO-only mode is on but no account qualifies as break-glass (super-admin, owner with a confirmed second factor).');
 });
 
 it('prints the JSON report pretty and with unescaped slashes', function (): void {

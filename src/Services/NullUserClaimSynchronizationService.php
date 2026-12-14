@@ -10,7 +10,7 @@ use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 
 /**
- * Default claim synchroniser: does nothing (standards review S9).
+ * Default claim synchroniser: does nothing.
  *
  * Products that should refresh profile fields after login bind their own
  * UserClaimSynchronizationContract implementation instead.

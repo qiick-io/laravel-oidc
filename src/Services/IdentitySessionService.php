@@ -32,13 +32,17 @@ final readonly class IdentitySessionService
     /**
      * Parks the identity while the app runs its own second factor. The
      * PromotePendingIdentityListener moves it to the session identity when
-     * that user signs in, so logout and back-channel logout work after the
-     * challenge too.
+     * that user signs in on that guard, so logout and back-channel logout
+     * work after the challenge too.
+     *
+     * @param  int|string  $userId  the user's auth identifier
+     * @param  string  $guard  the guard the challenge will sign the user in on
      */
-    public function rememberPending(Session $session, AuthenticatedIdentityData $identity, int|string $userId): void
+    public function rememberPending(Session $session, AuthenticatedIdentityData $identity, int|string $userId, string $guard): void
     {
         $session->put(self::PENDING_SESSION_KEY, [
             'user_id' => $userId,
+            'guard' => $guard,
             // The app's second factor gets ten minutes.
             'expires_at' => Date::now()->addMinutes(10)->getTimestamp(),
             'identity' => $this->identitySession($identity)->toArray(),
@@ -46,15 +50,17 @@ final readonly class IdentitySessionService
     }
 
     /**
-     * Turns the pending identity into the session identity when the signed-in
-     * user is the one who passed the SSO login. Any other login just drops it.
+     * Takes the identity parked for this user and guard out of the session
+     * without storing it, so a login can be decided before anything is
+     * written. Any other login just drops it. A parked identity alone does
+     * not authorize a login in SSO-only mode: that also needs request-local
+     * proof of the second factor (SsoLoginAuthorizationService).
      *
-     * The callback time stays the session's `authenticated_at`: a `sub`-only
-     * back-channel logout received while the app's challenge was pending
-     * revokes every session authenticated at or before it (BCL §2.6), so a
-     * fresher timestamp here would let the user out-run that logout.
+     * @return IdentitySessionData|false|null the parked identity, false when one was parked but no longer reads
+     *                                        (APP_KEY rotated during the challenge), or null when none was parked
+     *                                        for this user and guard, or it expired
      */
-    public function promotePending(Session $session, int|string $userId): void
+    public function pullPending(Session $session, int|string $userId, string $guard): IdentitySessionData|false|null
     {
         $pending = $session->pull(self::PENDING_SESSION_KEY);
 
@@ -63,16 +69,30 @@ final readonly class IdentitySessionService
         if (! is_array($pending)
             || (! is_int($pendingUserId) && ! is_string($pendingUserId))
             || (string) $pendingUserId !== (string) $userId
+            || ($pending['guard'] ?? null) !== $guard
             || ! is_int($pending['expires_at'] ?? null)
             || $pending['expires_at'] < Date::now()->getTimestamp()) {
-            return;
+            return null;
         }
 
-        // An identity that no longer reads (APP_KEY rotated during the
-        // challenge) is still stored: the session middleware then ends the
-        // session instead of leaving a login without back-channel coverage.
-        $identity = IdentitySessionData::fromArray($pending['identity'] ?? null);
-        $session->put(self::SESSION_KEY, $identity?->toArray() ?? 'unreadable');
+        return IdentitySessionData::fromArray($pending['identity'] ?? null) ?? false;
+    }
+
+    /**
+     * Stores a pulled identity as the session identity, for a login that is allowed.
+     *
+     * The callback time stays the session's `authenticated_at`: a `sub`-only
+     * back-channel logout received while the app's challenge was pending
+     * revokes every session authenticated at or before it (BCL §2.6), so a
+     * fresher timestamp here would let the user out-run that logout.
+     *
+     * An identity that no longer reads is stored as a marker: the session
+     * middleware then ends the session instead of leaving a login without
+     * back-channel coverage.
+     */
+    public function promote(Session $session, IdentitySessionData|false $identity): void
+    {
+        $session->put(self::SESSION_KEY, $identity === false ? 'unreadable' : $identity->toArray());
     }
 
     private function identitySession(AuthenticatedIdentityData $identity): IdentitySessionData
@@ -98,8 +118,9 @@ final readonly class IdentitySessionService
         $identity = IdentitySessionData::fromArray($session->get(self::SESSION_KEY));
 
         // Upgrade on read: a version 1 payload from beta.6 holds the raw
-        // id_token, so it is rewritten encrypted the first time it is read.
-        if ($identity?->formatVersion === 1) {
+        // id_token and a version 2 one does not name its cipher, so both are
+        // rewritten in the current format the first time they are read.
+        if ($identity !== null && $identity->formatVersion !== IdentitySessionData::FORMAT_VERSION) {
             $session->put(self::SESSION_KEY, $identity->toArray());
         }
 

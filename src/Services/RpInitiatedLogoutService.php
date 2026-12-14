@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
+use Symfony\Component\HttpFoundation\Cookie;
+use Throwable;
 
 /**
  * RP-initiated logout (OpenID Connect RP-Initiated Logout 1.0): after the app
@@ -28,13 +30,17 @@ use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
  *
  * When the IdP returns to the package route `oidc.logged-out` (the default
  * post-logout URI), the request carries a random `state` (RP-Initiated Logout
- * 1.0 §2) that the route checks before redirecting (standards review S7). The
+ * 1.0 §2) that the route checks before redirecting. The
  * app invalidates its session right after this call, so the state lives in a
- * short-lived cookie scoped to the package routes instead.
+ * short-lived cookie instead: host-bound (`__Host-`) on https, scoped to the
+ * package routes on plain http.
  */
 final readonly class RpInitiatedLogoutService
 {
     public const string STATE_COOKIE = 'oidc_logout_state';
+
+    /** The state cookie's name on https, bound to the host (RFC 6265bis §4.1.3.2, ASVS 5.0 3.3.3). */
+    public const string HOST_STATE_COOKIE = '__Host-oidc_logout_state';
 
     public function __construct(
         private ProviderConfigurationRepositoryContract $configurationRepository,
@@ -54,7 +60,7 @@ final readonly class RpInitiatedLogoutService
     {
         $identity = $this->identitySession->current($session);
 
-        if ($identity === null || ! $this->configurationRepository->isEnabled()) {
+        if ($identity === null || ! $this->isEnabledOrUnreadable()) {
             return null;
         }
 
@@ -89,9 +95,9 @@ final readonly class RpInitiatedLogoutService
      */
     public function hasMatchingReturnState(Request $request): bool
     {
-        $storedState = $request->cookie(self::STATE_COOKIE);
+        $storedState = $request->cookie($this->stateCookie(null)->getName());
         $returnedState = $request->query('state');
-        $this->cookies->queue($this->cookies->forget(self::STATE_COOKIE, $this->cookiePath()));
+        $this->cookies->queue($this->stateCookie(null));
 
         if (! is_string($storedState) || ! is_string($returnedState) || substr_count($storedState, '.') !== 1) {
             return false;
@@ -104,10 +110,8 @@ final readonly class RpInitiatedLogoutService
 
     /**
      * A fresh 256-bit state when the IdP returns to the package route, kept
-     * for ten minutes in an HttpOnly, SameSite=Lax cookie on the package path
-     * (Secure when the return URI is https); Lax cookies are sent on the
-     * IdP's top-level redirect back. Null for an app's own post-logout URI,
-     * which the package cannot check.
+     * for ten minutes in the state cookie. Null for an app's own post-logout
+     * URI, which the package cannot check.
      */
     private function stateFor(?string $postLogoutRedirectUri): ?string
     {
@@ -118,27 +122,54 @@ final readonly class RpInitiatedLogoutService
         $state = JWT::urlsafeB64Encode(random_bytes(32));
         $expiresAt = Date::now()->addMinutes(10)->getTimestamp();
 
-        $this->cookies->queue($this->cookies->make(
-            name: self::STATE_COOKIE,
-            value: "{$expiresAt}.{$state}",
-            minutes: 10,
-            path: $this->cookiePath(),
-            secure: str_starts_with($postLogoutRedirectUri, 'https://'),
-            httpOnly: true,
-            sameSite: 'lax',
-        ));
+        $this->cookies->queue($this->stateCookie("{$expiresAt}.{$state}", $expiresAt));
 
         return $state;
     }
 
     /**
-     * The directory of the return route as the browser sees it, so an app
-     * served under a sub-path (`APP_URL=https://host/app`) still gets the
-     * cookie back. Only reached while the route is registered: without it
-     * no state is sent and the return route never runs.
+     * The state cookie, or with a null value the expired one that deletes it
+     * (same name, path and flags, or the browser keeps the original).
+     *
+     * HttpOnly and SameSite=Lax, which the IdP's top-level redirect back still
+     * carries. Never a Domain, even when `session.domain` is set (which
+     * CookieJar::make() would apply), so sibling subdomains cannot read it.
+     * On an https return route it is `__Host-` prefixed, Secure and on `/`
+     * (RFC 6265bis §4.1.3.2, ASVS 5.0 3.3.3), so a sibling cannot plant one
+     * either, and even a sub-path install is covered. On plain http, where
+     * that prefix is refused, it stays on the directory of the return route
+     * as the browser sees it (`APP_URL=http://host/app` still gets it back);
+     * there a sibling can still set a competing parent-domain cookie of the
+     * same name (RFC 6265 §8.6), which at worst fails the state check.
+     *
+     * Only reached while the return route is registered: without it no state
+     * is sent and the return route never runs.
      */
-    private function cookiePath(): string
+    private function stateCookie(?string $value, int $expiresAt = 1): Cookie
     {
-        return dirname(parse_url(route('oidc.logged-out'), PHP_URL_PATH) ?: '/');
+        $returnUri = route('oidc.logged-out');
+        $isHttps = str_starts_with($returnUri, 'https://');
+
+        return new Cookie(
+            name: $isHttps ? self::HOST_STATE_COOKIE : self::STATE_COOKIE,
+            value: $value,
+            expire: $expiresAt,
+            path: $isHttps ? '/' : dirname(parse_url($returnUri, PHP_URL_PATH) ?: '/'),
+            domain: null,
+            secure: $isHttps,
+            httpOnly: true,
+            raw: false,
+            sameSite: Cookie::SAMESITE_LAX,
+        );
+    }
+
+    /** A settings outage still ends the SSO session at the IdP: see SsoSettingsContract. */
+    private function isEnabledOrUnreadable(): bool
+    {
+        try {
+            return $this->configurationRepository->isEnabled();
+        } catch (Throwable) {
+            return true;
+        }
     }
 }

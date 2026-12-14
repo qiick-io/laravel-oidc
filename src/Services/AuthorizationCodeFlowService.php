@@ -40,8 +40,8 @@ use Throwable;
  * user, regenerates the session and calls Auth::login().
  *
  * A pending login also remembers the `max_age` and the `acr` values it asked
- * for, so the callback checks the answer against this login's own request
- * (standards review S2). Pending logins stored before S2 lack both keys and
+ * for, so the callback checks the answer against this login's own request.
+ * Pending logins stored before these keys existed lack both and
  * read as "nothing asked".
  *
  * @phpstan-type PendingLogin array{issuer: string, redirect_uri: string, nonce: string, code_verifier: string, expires_at: int, max_age?: int|null, requested_acr_values?: list<string>|null}
@@ -192,7 +192,7 @@ final readonly class AuthorizationCodeFlowService
             $claims = [...$userinfoClaims, ...$claims];
         }
 
-        return new AuthenticatedIdentityData(
+        $identity = new AuthenticatedIdentityData(
             issuer: $discovery->issuer,
             subject: $subject,
             claims: $claims,
@@ -201,6 +201,10 @@ final readonly class AuthorizationCodeFlowService
             sessionId: is_string($sessionId) && $sessionId !== '' ? $sessionId : null,
             isRequestedAuthenticationContextMet: $isRequestedAuthenticationContextMet,
         );
+
+        IdentityIdentifierService::assertSafeLinkingClaims($identity);
+
+        return $identity;
     }
 
     /**
@@ -294,7 +298,7 @@ final readonly class AuthorizationCodeFlowService
      * required (3.1.2.1) and must not be older than max_age, with the
      * configured clock leeway.
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      *
      * @throws InvalidTokenException
      */
@@ -329,7 +333,7 @@ final readonly class AuthorizationCodeFlowService
      * only means "MFA not proven", unless oidc.mfa.require_requested_acr
      * makes it a refusal.
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      * @param  list<string>|null  $requestedAcrValues  empty: any `acr` will do
      *
      * @throws InvalidTokenException when the requested acr is required and missing
@@ -402,6 +406,12 @@ final readonly class AuthorizationCodeFlowService
      * either saved it would both find the pending login. An atomic cache add
      * decides; it lives as long as a pending login can.
      *
+     * The key is pinned: `v1` names SHA-256 over issuer, LF and state. A new
+     * digest must still add the v1 key in the same claim until every pending
+     * login of the old release is past PENDING_LOGIN_SECONDS, or a state
+     * claimed under one key could be claimed again under the other
+     * (docs/stored-formats.md).
+     *
      * Fails closed: a cache that cannot answer refuses the login, and the
      * per-request array store, which forgets the state at once, is refused
      * outside the app's tests.
@@ -415,7 +425,7 @@ final readonly class AuthorizationCodeFlowService
         }
 
         try {
-            $isFirstUse = $this->cache->add('oidc:state:'.hash('sha256', $issuer."\n".$state), true, self::PENDING_LOGIN_SECONDS);
+            $isFirstUse = $this->cache->add('oidc:v1:state:'.hash('sha256', $issuer."\n".$state), true, self::PENDING_LOGIN_SECONDS);
         } catch (Throwable) {
             throw new InvalidCallbackException('The login state could not be recorded as used. Try again.');
         }

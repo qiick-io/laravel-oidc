@@ -18,7 +18,7 @@ beforeEach(function (): void {
     Route::middleware('web')->get('/probe', fn () => auth()->check() ? 'signed-in' : 'guest');
 });
 
-it('writes format_version 2 with acr, amr and auth_time on login', function (): void {
+it('writes format_version 3 with acr, amr and auth_time on login', function (): void {
     Date::setTestNow('2026-11-22 12:00:00');
     linkIdentity(localUser(), 'user-42');
     $authenticationTime = Date::now()->subMinute()->getTimestamp();
@@ -33,7 +33,7 @@ it('writes format_version 2 with acr, amr and auth_time on login', function (): 
     $sessionIdentity = app(IdentitySessionService::class)->current(session()->driver());
 
     expect($sessionIdentity)->not->toBeNull()
-        ->and($sessionIdentity?->formatVersion)->toBe(2)
+        ->and($sessionIdentity?->formatVersion)->toBe(3)
         ->and($sessionIdentity?->acr)->toBe('urn:mace:incommon:iap:silver')
         ->and($sessionIdentity?->amr)->toBe(['pwd', 'mfa'])
         ->and($sessionIdentity?->authTime)->toBe($authenticationTime);
@@ -92,6 +92,9 @@ it('refuses a payload missing or mistyping any required field', function (string
 })->with([
     'issuer' => ['issuer', null],
     'subject' => ['subject', 42],
+    'issuer with invalid characters' => ['issuer', "https://idp.example.com/a\tb"],
+    'subject with invalid characters' => ['subject', "subject\x00identifier"],
+    'session ID with invalid characters' => ['session_id', "session\u{0085}identifier"],
     'id_token' => ['id_token', ['header.payload.signature']],
     'authenticated_at' => ['authenticated_at', '1700000000'],
     'amr not a list' => ['amr', 'mfa'],
@@ -102,7 +105,7 @@ it('refuses a payload that is not an array', function (): void {
     expect(IdentitySessionData::fromArray('oidc'))->toBeNull();
 });
 
-it('writes version 2 with the id_token encrypted and reads the same value back', function (): void {
+it('writes version 3 with the id_token encrypted and reads the same value back', function (): void {
     $identity = new IdentitySessionData(
         issuer: 'https://idp.example.com/realms/test',
         subject: 'user-42',
@@ -116,11 +119,11 @@ it('writes version 2 with the id_token encrypted and reads the same value back',
     $storedPayload = $identity->toArray();
 
     expect(IdentitySessionData::fromArray($storedPayload))->toEqual($identity)
-        ->and($storedPayload['format_version'])->toBe(2)
+        ->and($storedPayload['format_version'])->toBe(3)
         ->and(Crypt::decryptString($storedPayload['id_token']))->toBe('header.payload.signature');
 });
 
-it('writes version 2 even for a value read from a version 1 payload', function (): void {
+it('writes version 3 even for a value read from a version 1 payload', function (): void {
     $legacyIdentity = IdentitySessionData::fromArray([
         'issuer' => 'https://idp.example.com/realms/test',
         'subject' => 'user-42',
@@ -130,5 +133,15 @@ it('writes version 2 even for a value read from a version 1 payload', function (
     ]);
 
     expect($legacyIdentity?->formatVersion)->toBe(1)
-        ->and($legacyIdentity?->toArray()['format_version'])->toBe(2);
+        ->and($legacyIdentity?->toArray()['format_version'])->toBe(3);
+});
+
+it('refuses an explicitly null format_version instead of reading it as version 1', function (): void {
+    expect(IdentitySessionData::fromArray([
+        'issuer' => 'https://idp.example.com/realms/test',
+        'subject' => 'user-42',
+        'id_token' => Crypt::encryptString('header.payload.signature'),
+        'authenticated_at' => 1_700_000_000,
+        'format_version' => null,
+    ]))->toBeNull();
 });

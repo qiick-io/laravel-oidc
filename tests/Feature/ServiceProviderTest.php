@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Migrations\Migrator;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
@@ -16,9 +17,9 @@ it('merges the package defaults into the oidc config', function (): void {
         'client_id' => null,
         'client_secret' => null,
         'button_label' => null,
-        'jit' => false,
+        'provision_users' => false,
         'auto_link' => false,
-        'only' => false,
+        'sso_only' => false,
     ]);
 });
 
@@ -40,7 +41,7 @@ it('boots when the session lifetime exactly reaches the configured ceiling', fun
     config()->set('oidc.enabled', true);
     config()->set('oidc.backchannel_logout.max_retention_seconds', $maximumSeconds);
     config()->set('session.lifetime', $sessionMinutes);
-    config()->set('oidc.backchannel_logout.revocation_ttl', 86_400);
+    config()->set('oidc.backchannel_logout.revocation_ttl_seconds', 86_400);
 
     expect(app()->register(OidcServiceProvider::class, force: true))->toBeInstanceOf(OidcServiceProvider::class)
         ->and(builtWith(SessionRevocationService::class, 'revocationSeconds'))->toBe($maximumSeconds);
@@ -73,8 +74,8 @@ function builtWith(string $serviceClass, string $property): mixed
 }
 
 it('wires the IdP HTTP limits from config and keeps the response cap at one byte or more', function (): void {
-    config()->set('oidc.http.timeout', 7);
-    config()->set('oidc.http.connect_timeout', 3);
+    config()->set('oidc.http.timeout_seconds', 7);
+    config()->set('oidc.http.connect_timeout_seconds', 3);
     config()->set('oidc.http.max_response_bytes', 0);
 
     expect(builtWith(IdentityProviderHttpService::class, 'timeoutSeconds'))->toBe(7)
@@ -87,8 +88,8 @@ it('wires the IdP HTTP limits from config and keeps the response cap at one byte
 });
 
 it('wires the cache lifetimes and the clock leeway from config', function (): void {
-    config()->set('oidc.cache.discovery_ttl', 11);
-    config()->set('oidc.id_token.leeway', 5);
+    config()->set('oidc.cache.discovery_ttl_seconds', 11);
+    config()->set('oidc.id_token.leeway_seconds', 5);
 
     expect(builtWith(DiscoveryService::class, 'cacheSeconds'))->toBe(11)
         ->and(builtWith(JwtValidatorService::class, 'leewaySeconds'))->toBe(5);
@@ -117,11 +118,23 @@ it('normalises the role map to string IdP roles with a list of string app roles'
 
 it('keeps revocations for the longer of the configured lifetime and the session lifetime', function (): void {
     config()->set('session.lifetime', 2);
-    config()->set('oidc.backchannel_logout.revocation_ttl', 600);
+    config()->set('oidc.backchannel_logout.revocation_ttl_seconds', 600);
 
     expect(builtWith(SessionRevocationService::class, 'revocationSeconds'))->toBe(600);
 
-    config()->set('oidc.backchannel_logout.revocation_ttl', 60);
+    config()->set('oidc.backchannel_logout.revocation_ttl_seconds', 60);
 
     expect(builtWith(SessionRevocationService::class, 'revocationSeconds'))->toBe(120);
 });
+
+it('loads the package migrations unless oidc.migrations.load is off', function (bool $isLoaded): void {
+    // A resolved migrator with no paths: the provider adds its path right away, or not at all.
+    $migrator = new Migrator(app('migration.repository'), app('db'), app('files'), app('events'));
+    app()->instance('migrator', $migrator);
+    $packageMigrations = realpath(__DIR__.'/../../database/migrations');
+    config()->set('oidc.migrations.load', $isLoaded);
+
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect(in_array($packageMigrations, array_map(realpath(...), $migrator->paths()), true))->toBe($isLoaded);
+})->with(['on' => true, 'off' => false]);

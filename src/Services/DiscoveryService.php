@@ -9,7 +9,7 @@ use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Outbound\Ssrf\RemoteUrlGuard;
-use Qiick\Outbound\Ssrf\UnsafeUrl;
+use Qiick\Outbound\Ssrf\UnsafeUrlException;
 use Qiick\Outbound\Ssrf\UrlGuardOptions;
 
 /**
@@ -141,7 +141,7 @@ final readonly class DiscoveryService
     {
         try {
             $this->remoteUrlGuard->assertBrowserUrlIsSafe($url, $this->urlGuardOptions);
-        } catch (UnsafeUrl $exception) {
+        } catch (UnsafeUrlException $exception) {
             throw new IdentityProviderRequestException(
                 IdentityProviderHttpService::messageForUnsafeUrl(
                     $exception,
@@ -174,11 +174,11 @@ final readonly class DiscoveryService
             $this->serverOrigin ?? '',
         ]);
 
-        return 'oidc:discovery:'.hash('sha256', $payload);
+        return 'oidc:v1:discovery:'.hash('sha256', $payload);
     }
 
     /**
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      *
      * @throws IdentityProviderRequestException
      */
@@ -189,7 +189,7 @@ final readonly class DiscoveryService
     }
 
     /**
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      */
     private function optionalUrl(array $metadata, string $key): ?string
     {
@@ -203,7 +203,7 @@ final readonly class DiscoveryService
      * malformed value is the spec default `false` (DISC §3, FCL §3, BCL §2.1,
      * RFC 9207 §3).
      *
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      */
     private function flag(array $metadata, string $key): bool
     {
@@ -211,7 +211,7 @@ final readonly class DiscoveryService
     }
 
     /**
-     * @param  array<string, mixed>  $metadata
+     * @param  array<array-key, mixed>  $metadata
      * @return list<string>|null null when the key is absent
      */
     private function stringList(array $metadata, string $key): ?array

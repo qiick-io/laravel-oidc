@@ -307,3 +307,42 @@ it('signs with 2048-bit RSA keys under kids of the form fake-key-<8 hex>, each p
         ->and(strlen(JWT::urlsafeB64Decode($publishedKeys[0]['n'])))->toBe(256)
         ->and(strlen(JWT::urlsafeB64Decode($publishedKeys[2]['n'])))->toBe(256);
 });
+
+it('applies its config overrides, flat and nested', function (): void {
+    FakeIdentityProvider::fake(configOverrides: [
+        'sso_only' => true,
+        'roles' => ['enabled' => true, 'organisation' => 'acme'],
+        'http.connect_timeout_seconds' => 3,
+        'break_glass.roles' => ['owner'],
+    ]);
+
+    expect(config('oidc.sso_only'))->toBeTrue()
+        ->and(config('oidc.roles'))->toBe(['enabled' => true, 'organisation' => 'acme'])
+        ->and(config('oidc.http.connect_timeout_seconds'))->toBe(3)
+        ->and(config('oidc.break_glass.roles'))->toBe(['owner'])
+        ->and(config('oidc.break_glass.query_parameter'))->toBe('local');
+});
+
+it('refuses an override that uses a config name removed in 1.0, flat or nested', function (array $configOverrides, string $message): void {
+    expect(fn () => FakeIdentityProvider::fake(configOverrides: $configOverrides))->toThrow(InvalidArgumentException::class, $message);
+})->with([
+    'flat' => [['only' => true], 'oidc.only was renamed to oidc.sso_only'],
+    'dotted' => [['id_token.leeway' => 0], 'oidc.id_token.leeway was renamed to oidc.id_token.leeway_seconds'],
+    'nested' => [['roles' => ['organization' => 'acme']], 'oidc.roles.organization was renamed to oidc.roles.organisation'],
+]);
+
+it('preserves unescaped slashes in both JWT segments when signing with a null type', function (): void {
+    $token = $this->identityProvider->sign(
+        ['iss' => $this->identityProvider->issuer],
+        ['typ' => null, 'cty' => 'application/json'],
+        isKeyIdOmitted: true,
+    );
+    [$encodedHeader, $encodedClaims] = explode('.', $token);
+
+    expect(JWT::urlsafeB64Decode($encodedHeader))->toBe('{"typ":null,"cty":"application/json","alg":"RS256"}')
+        ->and(JWT::urlsafeB64Decode($encodedClaims))->toBe('{"iss":"https://idp.example.com/realms/test"}');
+});
+
+it('keeps php-jwt\'s check for a non-numeric exp when signing', function (): void {
+    $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['exp' => 'soon']), ['typ' => 'logout+jwt']);
+})->throws(UnexpectedValueException::class, 'exp must be a number');

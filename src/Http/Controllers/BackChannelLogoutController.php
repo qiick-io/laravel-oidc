@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Http\Controllers;
 
+use Illuminate\Config\Repository;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\RateLimiter;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\OidcException;
 use Qiick\Oidc\Services\BackChannelLogoutService;
+use Throwable;
 
 /**
  * `POST {prefix}/backchannel-logout`, called by the IdP server, never by a
@@ -20,39 +21,61 @@ use Qiick\Oidc\Services\BackChannelLogoutService;
  */
 final class BackChannelLogoutController
 {
+    private const int REJECTION_WINDOW_SECONDS = 60;
+
+    /** The identifier in the RateLimit fields; never the sender's IP or its hash (draft-ietf-httpapi-ratelimit-headers-12 §10). */
+    private const string RATE_LIMIT_POLICY = 'oidc-backchannel-logout';
+
     public function __invoke(
         Request $request,
         ProviderConfigurationRepositoryContract $configurationRepository,
         BackChannelLogoutService $backChannelLogout,
+        Repository $config,
     ): Response|JsonResponse {
-        abort_unless($configurationRepository->isEnabled(), 404);
+        try {
+            $isEnabled = $configurationRepository->isEnabled();
+        } catch (Throwable) {
+            // A settings outage must not drop a logout for sessions that are already issued.
+            $isEnabled = true;
+        }
+
+        abort_unless($isEnabled, 404);
 
         $logoutToken = $request->input('logout_token');
 
         try {
             if (! is_string($logoutToken) || $logoutToken === '') {
-                return $this->error($request, 'Missing logout_token.');
+                return $this->error($request, $config, 'Missing logout_token.');
             }
 
             $backChannelLogout->handle($logoutToken);
         } catch (OidcException $exception) {
-            return $this->error($request, $exception->getMessage(), shouldLog: true);
+            return $this->error($request, $config, $exception->getMessage(), shouldLog: true);
         }
 
         return new Response('', 200, ['Cache-Control' => 'no-store']);
     }
 
     /** Count rejections only, so an IdP can still deliver every valid logout in a burst. */
-    private function error(Request $request, string $description, bool $shouldLog = false): JsonResponse
+    private function error(Request $request, Repository $config, string $description, bool $shouldLog = false): JsonResponse
     {
-        $limit = Config::get('oidc.backchannel_logout.rate_limit');
-        $limiterKey = sprintf('oidc:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
+        $limit = $config->get('oidc.backchannel_logout.rejected_requests_per_minute');
+        // v1 names SHA-256 over the IP; a short-lived counter, so a new version just starts a new window.
+        $limiterKey = sprintf('oidc:v1:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
 
-        if (is_int($limit) && RateLimiter::increment($limiterKey) > $limit) {
+        if (is_int($limit) && RateLimiter::increment($limiterKey, self::REJECTION_WINDOW_SECONDS) > $limit) {
+            $retryAfter = RateLimiter::availableIn($limiterKey);
+
+            // Draft §2, §3 and §5: the rejection budget is exhausted, so `a` is 0 and `w` equals Retry-After.
             return new JsonResponse(
                 ['error' => 'too_many_requests'],
                 429,
-                ['Cache-Control' => 'no-store', 'Retry-After' => sprintf('%d', RateLimiter::availableIn($limiterKey))],
+                [
+                    'Cache-Control' => 'no-store',
+                    'Retry-After' => sprintf('%d', $retryAfter),
+                    'RateLimit-Policy' => sprintf('"%s";q=%d;w=%d', self::RATE_LIMIT_POLICY, $limit, self::REJECTION_WINDOW_SECONDS),
+                    'RateLimit' => sprintf('"%s";a=0;w=%d', self::RATE_LIMIT_POLICY, $retryAfter),
+                ],
             );
         }
 

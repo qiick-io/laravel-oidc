@@ -47,7 +47,6 @@ services:
             - ${RP_APP_DIR}:/srv/rp-app
             - ${LARAVEL_OIDC_DIR}:/srv/laravel-oidc:ro
         environment:
-            OIDC_ENABLED: 'true'
             OIDC_ISSUER: https://nginx:8443/test/a/${RP_ALIAS}/
             OIDC_CLIENT_ID: rp-conformance-client
             OIDC_CLIENT_SECRET: rp-conformance-secret-0000000000000001
@@ -55,8 +54,6 @@ services:
             # local forward to nginx and trusts that certificate, instead of skipping TLS checks.
             OIDC_DISCOVERY_BASE: https://localhost:8443/test/a/${RP_ALIAS}/
             OIDC_SERVER_ORIGIN: https://localhost:8443
-            OIDC_ALLOW_PRIVATE_HOSTS: 'true'
-            OIDC_FRONTCHANNEL_LOGOUT: 'true'
         depends_on: [nginx]
         entrypoint:
             - /bin/sh

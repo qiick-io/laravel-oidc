@@ -24,7 +24,7 @@ final readonly class PersonNameData
     /**
      * Null when the claims carry neither `given_name` nor `name`.
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      */
     public static function fromClaims(array $claims): ?self
     {

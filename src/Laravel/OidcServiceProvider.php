@@ -17,17 +17,19 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
-use Qiick\Oidc\Console\CheckOidcCommand;
-use Qiick\Oidc\Console\ConfigureOidcCommand;
-use Qiick\Oidc\Console\ImportLegacySubjectsCommand;
-use Qiick\Oidc\Console\PruneLogoutRevocationsCommand;
+use Qiick\Oidc\Console\Commands\CheckOidcCommand;
+use Qiick\Oidc\Console\Commands\ConfigureOidcCommand;
+use Qiick\Oidc\Console\Commands\ImportLegacySubjectsCommand;
+use Qiick\Oidc\Console\Commands\PruneLogoutRevocationsCommand;
 use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
 use Qiick\Oidc\Contracts\UserProvisioningContract;
 use Qiick\Oidc\Enums\TokenEndpointAuthMethodEnum;
@@ -36,8 +38,10 @@ use Qiick\Oidc\Factories\OidcOutboundStackFactory;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Listeners\EnforceSsoOnlyListener;
 use Qiick\Oidc\Listeners\PromotePendingIdentityListener;
+use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
+use Qiick\Oidc\Repositories\ConfigSsoSettingsRepository;
 use Qiick\Oidc\Services\AuthorizationCodeFlowService;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
@@ -55,10 +59,12 @@ use Qiick\Oidc\Services\RoleBreakGlassPolicyService;
 use Qiick\Oidc\Services\RoleMappingService;
 use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Services\SpatieRoleSynchronizationService;
+use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
 use Qiick\Oidc\Services\UserinfoService;
 use Qiick\Oidc\Services\UserLinkingService;
 use Qiick\Outbound\Ssrf\DnsHostResolver;
+use Throwable;
 
 /**
  * Registers the package in a Laravel app. Auto-discovered through
@@ -81,7 +87,20 @@ final class OidcServiceProvider extends ServiceProvider
         $this->mergeConfigDefaults();
 
         $this->app->bind(ProviderConfigurationRepositoryContract::class, ConfigProviderConfigurationRepository::class);
+        $this->app->bind(SsoSettingsContract::class, ConfigSsoSettingsRepository::class);
 
+        $this->registerIdentityProviderClients();
+        $this->registerLogin();
+        $this->registerSsoOnlyMode();
+        $this->registerLogout();
+        $this->registerErasure();
+    }
+
+    /**
+     * Calls to the IdP: the pinned HTTP stack, discovery, JWKS, token validation and the code flow.
+     */
+    private function registerIdentityProviderClients(): void
+    {
         $this->app->bind(OidcOutboundStackFactory::HostResolverBinding, DnsHostResolver::class);
 
         $this->app->bind(OidcOutboundStackFactory::class, fn (Application $app): OidcOutboundStackFactory => new OidcOutboundStackFactory(
@@ -96,8 +115,8 @@ final class OidcServiceProvider extends ServiceProvider
             return new IdentityProviderHttpService(
                 pinnedHttp: $stack->pinnedHttp,
                 urlGuardOptions: $stack->urlGuardOptions,
-                timeoutSeconds: $this->config($app)->integer('oidc.http.timeout'),
-                connectTimeoutSeconds: $this->config($app)->integer('oidc.http.connect_timeout'),
+                timeoutSeconds: $this->config($app)->integer('oidc.http.timeout_seconds'),
+                connectTimeoutSeconds: $this->config($app)->integer('oidc.http.connect_timeout_seconds'),
                 maxResponseBytes: max(1, $this->config($app)->integer('oidc.http.max_response_bytes')),
             );
         });
@@ -110,7 +129,7 @@ final class OidcServiceProvider extends ServiceProvider
                 remoteUrlGuard: $stack->remoteUrlGuard,
                 urlGuardOptions: $stack->urlGuardOptions,
                 cache: $this->cacheStore($app),
-                cacheSeconds: $this->config($app)->integer('oidc.cache.discovery_ttl'),
+                cacheSeconds: $this->config($app)->integer('oidc.cache.discovery_ttl_seconds'),
                 discoveryBase: $this->optionalString($app, 'oidc.http.discovery_base'),
                 serverOrigin: $this->optionalString($app, 'oidc.http.server_origin'),
             );
@@ -119,14 +138,14 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(JwksService::class, fn (Application $app): JwksService => new JwksService(
             identityProviderHttp: $app->make(IdentityProviderHttpService::class),
             cache: $this->cacheStore($app),
-            cacheSeconds: $this->config($app)->integer('oidc.cache.jwks_ttl'),
-            refetchCooldownSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown'),
+            cacheSeconds: $this->config($app)->integer('oidc.cache.jwks_ttl_seconds'),
+            refetchCooldownSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown_seconds'),
         ));
 
         $this->app->bind(JwtValidatorService::class, fn (Application $app): JwtValidatorService => new JwtValidatorService(
             jwks: $app->make(JwksService::class),
             allowedAlgorithms: $this->stringList($app, 'oidc.id_token.algorithms'),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway'),
+            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
             trustedAudiences: $this->stringList($app, 'oidc.id_token.trusted_audiences'),
         ));
 
@@ -137,19 +156,25 @@ final class OidcServiceProvider extends ServiceProvider
             idTokenValidator: $app->make(IdTokenValidatorService::class),
             userinfo: $app->make(UserinfoService::class),
             shouldFetchUserinfo: $this->config($app)->boolean('oidc.userinfo', true),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway'),
+            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
             isRequestedAcrRequired: $this->config($app)->boolean('oidc.mfa.require_requested_acr', false),
             cache: $this->cacheStore($app),
             isArrayCacheAllowed: $app->runningUnitTests(),
         ));
+    }
 
+    /**
+     * Linking, provisioning, role mapping and the second factor of an SSO login.
+     */
+    private function registerLogin(): void
+    {
         $this->app->bind(UserProvisioningContract::class, EloquentUserProvisioningService::class);
 
         $this->app->bind(UserLinkingService::class, fn (Application $app): UserLinkingService => new UserLinkingService(
             userProvisioning: $app->make(UserProvisioningContract::class),
             events: $app->make(Dispatcher::class),
-            isAutoLinkEnabled: $this->config($app)->boolean('oidc.auto_link'),
-            isJitEnabled: $this->config($app)->boolean('oidc.jit'),
+            isAutoLinkEnabled: $app->make(SsoSettingsContract::class)->isAutoLinkEnabled(),
+            isJitEnabled: $app->make(SsoSettingsContract::class)->isUserProvisioningEnabled(),
             isVerifiedEmailRequired: $this->config($app)->boolean('oidc.require_verified_email', true),
             allowedDomains: array_map(mb_strtolower(...), $this->stringList($app, 'oidc.allowed_domains')),
             emailColumn: $this->optionalString($app, 'oidc.users.email_column') ?? 'email',
@@ -164,9 +189,10 @@ final class OidcServiceProvider extends ServiceProvider
             roleSynchronization: $app->make(RoleSynchronizationContract::class),
             isEnabled: $this->config($app)->boolean('oidc.roles.enabled'),
             claimPath: $this->optionalString($app, 'oidc.roles.claim') ?? 'orgs',
-            organization: $this->optionalString($app, 'oidc.roles.organization'),
+            organisation: $this->optionalString($app, 'oidc.roles.organisation'),
             roleMap: $this->roleMap($app),
-            forbiddenRoles: $this->stringList($app, 'oidc.roles.forbidden'),
+            // Break-glass roles stay local: an IdP that could grant one could open SSO-only mode.
+            forbiddenRoles: [...$this->stringList($app, 'oidc.roles.forbidden'), ...$this->stringList($app, 'oidc.break_glass.roles')],
         ));
 
         $this->app->bind(SecondFactorChallengeContract::class, fn (Application $app): SecondFactorChallengeContract => new FortifySecondFactorChallengeService(
@@ -186,11 +212,27 @@ final class OidcServiceProvider extends ServiceProvider
             multiFactorClaims: $app->make(MultiFactorClaimService::class),
             secondFactorChallenge: $app->make(SecondFactorChallengeContract::class),
             identitySession: $app->make(IdentitySessionService::class),
+            authorizations: $app->make(SsoLoginAuthorizationService::class),
             auth: $app->make(AuthFactory::class),
             events: $app->make(Dispatcher::class),
             shouldRemember: $this->config($app)->boolean('oidc.remember'),
+            guardName: $this->optionalString($app, 'auth.defaults.guard') ?? 'web',
         ));
 
+        // Per request (F4): the proof of an SSO login must never outlive it.
+        $this->app->scoped(SsoLoginAuthorizationService::class);
+
+        $this->app->bind(RecordFortifySecondFactorListener::class, fn (Application $app): RecordFortifySecondFactorListener => new RecordFortifySecondFactorListener(
+            authorizations: $app->make(SsoLoginAuthorizationService::class),
+            fortifyGuard: $this->optionalString($app, 'fortify.guard') ?? 'web',
+        ));
+    }
+
+    /**
+     * SSO-only mode and the break-glass accounts that may still use a password.
+     */
+    private function registerSsoOnlyMode(): void
+    {
         $this->app->bind(BreakGlassPolicyContract::class, fn (Application $app): BreakGlassPolicyContract => new RoleBreakGlassPolicyService(
             roles: $this->stringList($app, 'oidc.break_glass.roles'),
             isTwoFactorRequired: $this->config($app)->boolean('oidc.break_glass.require_two_factor', true),
@@ -199,22 +241,32 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(SsoOnlyModeService::class, fn (Application $app): SsoOnlyModeService => new SsoOnlyModeService(
             configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
             breakGlassPolicy: $app->make(BreakGlassPolicyContract::class),
-            isOnlyModeConfigured: $this->config($app)->boolean('oidc.only'),
+            isOnlyModeConfigured: $this->isSsoOnlyEnabledOrUnreadable($app),
             buttonLabel: $this->optionalString($app, 'oidc.button_label'),
             breakGlassQueryParameter: $this->optionalString($app, 'oidc.break_glass.query_parameter') ?? 'local',
         ));
+    }
 
+    /** A settings outage keeps SSO-only mode on: see {@see SsoSettingsContract}. */
+    private function isSsoOnlyEnabledOrUnreadable(Application $app): bool
+    {
+        try {
+            return $app->make(SsoSettingsContract::class)->isSsoOnlyEnabled();
+        } catch (Throwable) {
+            return true;
+        }
+    }
+
+    /**
+     * Session revocation and the back-channel logout that feeds it.
+     */
+    private function registerLogout(): void
+    {
         $this->app->bind(SessionRevocationService::class, fn (Application $app): SessionRevocationService => new SessionRevocationService(
             cache: $this->cacheStore($app),
             revocationSeconds: OidcLogoutRevocation::maximumConfiguredLifetimeSeconds(),
             events: $app->make(Dispatcher::class),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway'),
-        ));
-
-        $this->app->bind(OidcEraser::class, fn (Application $app): OidcEraser => new OidcEraser(
-            cache: $this->cacheStore($app),
-            events: $app->make(Dispatcher::class),
-            cacheStoreName: $this->optionalString($app, 'oidc.cache.store') ?? $app->make(CacheManager::class)->getDefaultDriver(),
+            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
         ));
 
         $this->app->bind(BackChannelLogoutService::class, fn (Application $app): BackChannelLogoutService => new BackChannelLogoutService(
@@ -226,9 +278,21 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
+     * The personal-data eraser the product's erasure orchestrator calls.
+     */
+    private function registerErasure(): void
+    {
+        $this->app->bind(OidcEraser::class, fn (Application $app): OidcEraser => new OidcEraser(
+            cache: $this->cacheStore($app),
+            events: $app->make(Dispatcher::class),
+            cacheStoreName: $this->optionalString($app, 'oidc.cache.store') ?? $app->make(CacheManager::class)->getDefaultDriver(),
+        ));
+    }
+
+    /**
      * Laravel's mergeConfigFrom() fills only top-level keys, so an app that
      * published config/oidc.php before a nested key existed (for example
-     * `http.connect_timeout` or `mfa.max_age`) would read null for it. The
+     * `http.connect_timeout_seconds` or `mfa.max_age`) would read null for it. The
      * package defaults are merged into nested arrays too, so every key always
      * has a value. Lists (scopes, algorithms, role maps) are the app's own
      * choice and are never merged with the defaults.
@@ -239,7 +303,47 @@ final class OidcServiceProvider extends ServiceProvider
         $configured = $config->get('oidc', []);
 
         if (is_array($configured)) {
+            self::refuseRemovedKeys($configured);
             $config->set('oidc', $this->withDefaults($this->configurationDefaults(), $configured));
+        }
+    }
+
+    /**
+     * Config keys renamed during the betas are no longer read in 1.0. A config
+     * that still sets one stops the boot, because ignoring it could silently
+     * turn a security setting off (`only => true` would leave SSO-only mode off).
+     *
+     * Public for {@see FakeIdentityProvider::fake()}, whose overrides refuse
+     * the removed names too.
+     *
+     * @internal
+     *
+     * @param  array<array-key, mixed>  $configured  the `oidc` section
+     *
+     * @throws InvalidArgumentException when a config still sets a key removed in 1.0
+     */
+    public static function refuseRemovedKeys(array $configured): void
+    {
+        // Renamed during the betas and removed in 1.0, previous name => current
+        // name under `oidc.`; UPGRADING.md lists them.
+        $removedKeys = [
+            'jit' => 'provision_users',
+            'only' => 'sso_only',
+            'roles.organization' => 'roles.organisation',
+            'id_token.leeway' => 'id_token.leeway_seconds',
+            'cache.discovery_ttl' => 'cache.discovery_ttl_seconds',
+            'cache.jwks_ttl' => 'cache.jwks_ttl_seconds',
+            'cache.jwks_refetch_cooldown' => 'cache.jwks_refetch_cooldown_seconds',
+            'http.timeout' => 'http.timeout_seconds',
+            'http.connect_timeout' => 'http.connect_timeout_seconds',
+            'backchannel_logout.revocation_ttl' => 'backchannel_logout.revocation_ttl_seconds',
+            'backchannel_logout.rate_limit' => 'backchannel_logout.rejected_requests_per_minute',
+        ];
+
+        foreach ($removedKeys as $removedKey => $currentKey) {
+            if (Arr::has($configured, $removedKey)) {
+                throw new InvalidArgumentException("oidc.{$removedKey} was renamed to oidc.{$currentKey}; rename it in config/oidc.php (see UPGRADING.md).");
+            }
         }
     }
 
@@ -274,9 +378,11 @@ final class OidcServiceProvider extends ServiceProvider
     {
         $config = $this->config($this->app);
         $this->validateConfiguration($this->configurationDefaults(), $config->array('oidc'), 'oidc');
-        $isOidcEnabled = $config->boolean('oidc.enabled');
 
-        if ($isOidcEnabled && ! OidcLogoutRevocation::isSessionLifetimeCovered()) {
+        // Fails the deploy when the shipped config turns SSO on. A product setting is never read
+        // at boot (its store may not exist yet): oidc:configure runs the same check, and
+        // SessionRevocationService treats an uncovered session as revoked.
+        if ($config->boolean('oidc.enabled') && ! OidcLogoutRevocation::isSessionLifetimeCovered()) {
             throw new InvalidArgumentException(sprintf(
                 'session.lifetime exceeds oidc.backchannel_logout.max_retention_seconds (%d minutes versus %d seconds). Lower session.lifetime or raise the revocation retention ceiling.',
                 $this->config($this->app)->integer('session.lifetime'),
@@ -285,10 +391,26 @@ final class OidcServiceProvider extends ServiceProvider
         }
 
         $this->app->make(Dispatcher::class)->listen(Login::class, PromotePendingIdentityListener::class);
+        $this->app->make(Dispatcher::class)->listen(RecordFortifySecondFactorListener::FORTIFY_EVENT, RecordFortifySecondFactorListener::class);
         $this->app->make(Dispatcher::class)->listen(Validated::class, EnforceSsoOnlyListener::class);
 
-        $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
+        if ($config->boolean('oidc.migrations.load')) {
+            $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
+        }
 
+        $this->registerSessionMiddleware();
+        $this->registerRoutes();
+
+        if ($this->app->runningInConsole()) {
+            $this->registerConsole($config->boolean('oidc.backchannel_logout.schedule'));
+        }
+    }
+
+    /**
+     * Ends a session the IdP logged out, before `auth` lets the request through.
+     */
+    private function registerSessionMiddleware(): void
+    {
         $httpKernel = $this->app->make(HttpKernelContract::class);
 
         if ($httpKernel instanceof HttpKernel) {
@@ -306,37 +428,46 @@ final class OidcServiceProvider extends ServiceProvider
                 EnsureOidcSessionIsActiveMiddleware::class,
             );
         }
+    }
 
+    private function registerRoutes(): void
+    {
         if ($this->config($this->app)->boolean('oidc.routes.enabled', true) && ! $this->app->routesAreCached()) {
             Route::prefix($this->optionalString($this->app, 'oidc.routes.prefix') ?? 'auth/oidc')
                 ->group(__DIR__.'/../../routes/oidc.php');
         }
+    }
 
-        if ($this->app->runningInConsole()) {
-            $this->publishes([
-                __DIR__.'/../../config/oidc.php' => config_path('oidc.php'),
-            ], 'oidc-config');
+    /**
+     * Publishing, the commands and the hourly revocation pruning when it is on.
+     */
+    private function registerConsole(bool $shouldSchedulePruning): void
+    {
+        $this->publishes([
+            __DIR__.'/../../config/oidc.php' => config_path('oidc.php'),
+        ], 'oidc-config');
 
-            $this->commands([
-                CheckOidcCommand::class,
-                ConfigureOidcCommand::class,
-                ImportLegacySubjectsCommand::class,
-                PruneLogoutRevocationsCommand::class,
-            ]);
+        $this->commands([
+            CheckOidcCommand::class,
+            ConfigureOidcCommand::class,
+            ImportLegacySubjectsCommand::class,
+            PruneLogoutRevocationsCommand::class,
+        ]);
 
-            if ($isOidcEnabled && $config->boolean('oidc.backchannel_logout.schedule')) {
-                $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
-                    $schedule->command('oidc:prune-logout-revocations')
-                        ->hourly()
-                        ->onOneServer()
-                        ->withoutOverlapping();
-                });
-            }
-
-            $this->publishesMigrations([
-                __DIR__.'/../../database/migrations' => database_path('migrations'),
-            ], 'oidc-migrations');
+        if ($shouldSchedulePruning) {
+            $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
+                $schedule->command('oidc:prune-logout-revocations')
+                    // Read when the schedule runs: an administrator may have turned SSO on since boot.
+                    ->when(fn (): bool => $this->app->make(SsoSettingsContract::class)->isEnabled())
+                    ->hourly()
+                    ->onOneServer()
+                    ->withoutOverlapping();
+            });
         }
+
+        $this->publishesMigrations([
+            __DIR__.'/../../database/migrations' => database_path('migrations'),
+        ], 'oidc-migrations');
     }
 
     /**
@@ -384,7 +515,7 @@ final class OidcServiceProvider extends ServiceProvider
                     || ((is_int($value) || is_string($value)) && filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) !== false),
                 'a non-negative integer, an integer string, a blank string or null',
             ],
-            'oidc.backchannel_logout.revocation_ttl', 'oidc.backchannel_logout.rate_limit' => [
+            'oidc.backchannel_logout.revocation_ttl_seconds', 'oidc.backchannel_logout.rejected_requests_per_minute' => [
                 $value === null || (is_int($value) && $value >= 0), 'a non-negative integer or null',
             ],
             'oidc.backchannel_logout.max_retention_seconds', 'oidc.http.max_response_bytes' => [

@@ -9,6 +9,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 
@@ -20,7 +21,7 @@ use Qiick\Oidc\Models\OidcLogoutRevocation;
 
 beforeEach(function (): void {
     Date::setTestNow('2026-11-24 12:00:00');
-    Config::set(['session.lifetime' => 120, 'oidc.backchannel_logout.revocation_ttl' => null]);
+    Config::set(['session.lifetime' => 120, 'oidc.backchannel_logout.revocation_ttl_seconds' => null]);
 });
 
 function revocationRow(string $tokenId, string $receivedAt, string $expiresAt): OidcLogoutRevocation
@@ -56,6 +57,27 @@ it('keeps an expired row younger than the longest configured lifetime', function
     $this->artisan('oidc:prune-logout-revocations')->expectsOutput('Deleted 0 expired logout revocation(s).');
 
     expect(OidcLogoutRevocation::query()->count())->toBe(1);
+});
+
+it('compares both pruning boundaries in UTC in a non-UTC app', function (): void {
+    $previousTimezone = date_default_timezone_get();
+    Config::set('app.timezone', 'Europe/Rome');
+    date_default_timezone_set('Europe/Rome');
+
+    try {
+        Date::setTestNow(Date::parse('2026-11-24T12:00:00Z'));
+        revocationRow('expired', '2026-11-24T09:00:00Z', '2026-11-24T11:00:00Z');
+        revocationRow('live', '2026-11-24T09:00:00Z', '2026-11-24T12:30:00Z');
+        revocationRow('recent', '2026-11-24T10:30:00Z', '2026-11-24T11:30:00Z');
+
+        $this->artisan('oidc:prune-logout-revocations')
+            ->expectsOutput('Deleted 1 expired logout revocation(s).')
+            ->assertSuccessful();
+
+        expect(OidcLogoutRevocation::query()->orderBy('jti')->pluck('jti')->all())->toBe(['live', 'recent']);
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
 });
 
 it('reports the same count as real pruning without deleting any rows in a dry run', function (): void {
@@ -94,30 +116,46 @@ it('keeps a revocation refreshed after the batch selected it', function (): void
     expect(OidcLogoutRevocation::query()->whereKey($revocation->id)->exists())->toBeTrue();
 });
 
-it('only schedules pruning when OIDC and its schedule are enabled', function (bool $isOidcEnabled, bool $isScheduleEnabled, bool $shouldSchedulePruning): void {
+it('schedules pruning with its schedule flag and runs it only while SSO is on', function (bool $isOidcEnabled, bool $isScheduleEnabled, bool $shouldPrune): void {
     Config::set([
         'oidc.enabled' => $isOidcEnabled,
         'oidc.backchannel_logout.schedule' => $isScheduleEnabled,
     ]);
-    app()->register(OidcServiceProvider::class, force: true);
-
-    $scheduledPrunes = array_values(array_filter(
+    $prunes = fn (): array => array_values(array_filter(
         app(Schedule::class)->events(),
         fn (Event $event): bool => str_contains($event->command ?? '', 'oidc:prune-logout-revocations'),
     ));
+    // The test app's own boot already scheduled the shipped default; look at what this boot adds.
+    $alreadyScheduled = count($prunes());
+    app()->register(OidcServiceProvider::class, force: true);
+    $scheduledPrunes = array_slice($prunes(), $alreadyScheduled);
 
-    expect($scheduledPrunes)->toHaveCount($shouldSchedulePruning ? 1 : 0);
+    expect($scheduledPrunes)->toHaveCount($isScheduleEnabled ? 1 : 0);
 
-    if ($shouldSchedulePruning) {
+    if ($isScheduleEnabled) {
         expect($scheduledPrunes[0]->expression)->toBe('0 * * * *')
             ->and($scheduledPrunes[0]->onOneServer)->toBeTrue()
-            ->and($scheduledPrunes[0]->withoutOverlapping)->toBeTrue();
+            ->and($scheduledPrunes[0]->withoutOverlapping)->toBeTrue()
+            ->and($scheduledPrunes[0]->filtersPass(app()))->toBe($shouldPrune);
     }
 })->with([
     'both enabled' => [true, true, true],
     'schedule disabled' => [true, false, false],
     'OIDC disabled' => [false, true, false],
 ]);
+
+it('reads the SSO switch for pruning when the schedule runs, not at boot', function (): void {
+    Config::set(['oidc.enabled' => false, 'oidc.backchannel_logout.schedule' => true]);
+    $prune = collect(app(Schedule::class)->events())
+        ->first(fn (Event $event): bool => str_contains($event->command ?? '', 'oidc:prune-logout-revocations'));
+    expect($prune?->filtersPass(app()))->toBeFalse();
+
+    $settings = Mockery::mock(SsoSettingsContract::class);
+    $settings->shouldReceive('isEnabled')->andReturn(true);
+    app()->instance(SsoSettingsContract::class, $settings);
+
+    expect($prune->filtersPass(app()))->toBeTrue();
+});
 
 it('falls back to batches of 1000, and of at least 1, for an unusable --chunk', function (string $chunk): void {
     revocationRow('expired', '2026-11-24 08:00:00', '2026-11-24 10:00:00');
@@ -128,7 +166,7 @@ it('falls back to batches of 1000, and of at least 1, for an unusable --chunk', 
 })->with(['not a number' => ['many'], 'zero' => ['0'], 'negative' => ['-3']]);
 
 it('takes the longest of the revocation ttl and the session lifetime as the lifetime', function (mixed $revocationTtl, int $sessionMinutes, int $lifetimeSeconds): void {
-    Config::set(['oidc.backchannel_logout.revocation_ttl' => $revocationTtl, 'session.lifetime' => $sessionMinutes]);
+    Config::set(['oidc.backchannel_logout.revocation_ttl_seconds' => $revocationTtl, 'session.lifetime' => $sessionMinutes]);
 
     expect(OidcLogoutRevocation::maximumConfiguredLifetimeSeconds())->toBe($lifetimeSeconds);
 })->with([
@@ -146,7 +184,7 @@ it('takes the longest of the revocation ttl and the session lifetime as the life
 ]);
 
 it('uses a thirty-day ceiling when the host cached config without the new key', function (): void {
-    Config::set('oidc.backchannel_logout', ['revocation_ttl' => null]);
+    Config::set('oidc.backchannel_logout', ['revocation_ttl_seconds' => null]);
 
     expect(OidcLogoutRevocation::maximumRetentionSeconds())->toBe(2_592_000);
 });
@@ -186,6 +224,8 @@ it('deletes in as many batches as the chunk size needs', function (int $rowCount
         'channel' => 'backchannel',
         'received_at' => $receivedAt,
         'expires_at' => $receivedAt->addHours(2),
+        'created_at' => $receivedAt,
+        'updated_at' => $receivedAt,
     ], range(1, $rowCount));
 
     foreach (array_chunk($rows, 200) as $chunk) {

@@ -10,7 +10,7 @@ Read this first. The first four points are deliberate behaviour changes from the
 
 | Today | With the package | Why |
 | --- | --- | --- |
-| A matching verified email always links an unknown SSO identity to the local user. | Only with auto-link on (`OIDC_AUTO_LINK`, **off by default**, Decision Luca 2026-11-13). | An IdP that lets users choose their email could take over accounts. Existing SSO installs that still need email linking must turn auto-link on (or run `oidc:import-legacy-subjects`; see step 4). |
+| A matching verified email always links an unknown SSO identity to the local user. | Only with auto-link on (`SsoSettingsContract::isAutoLinkEnabled()`, **off by default**, Decision Luca 2026-11-13). | An IdP that lets users choose their email could take over accounts. Existing SSO installs that still need email linking must turn auto-link on (or run `oidc:import-legacy-subjects`; see step 4). |
 | An SSO login skips the app's 2FA, even with `two_factor_required`. | With `two_factor_required`, an SSO login counts only if the `id_token` shows MFA (`amr` in `oidc.mfa.amr_values` or `acr` in `oidc.mfa.acr_values`); otherwise the app's TOTP challenge runs. | Closes the documented gap. Release notes: SSO does not skip the app's 2FA. |
 | SSO logins set the remember-me cookie (Externa: `Auth::login($user, remember: true)`). | No remember-me cookie (`oidc.remember` is off). | A remember cookie would outlive the IdP session and a back-channel logout. |
 | Identity data comes from userinfo only, without `id_token` validation, PKCE or `nonce`. | Authorization code flow with PKCE `S256`, `state` and `nonce`; the `id_token` is validated; userinfo is added on top. | Protocol profile, design section 3. |
@@ -72,15 +72,15 @@ $this->app->bind(ProviderConfigurationRepositoryContract::class, OidcSettingsRep
 
 - **Issuer:** today both apps `rtrim('/')` the issuer before discovery. The package compares the issuer with the discovery document exactly. Keep the `rtrim` only if the IdP publishes its issuer without a trailing slash (Keycloak, Zitadel, Signaculum). Entra ID and Google publish none either. `oidc:configure` says which one is right.
 - **Other settings** come from config, set in `config/oidc.php` or at runtime in the same provider:
-  - `jit` ← `oidc_jit_provisioning`;
+  - `provision_users` ← `oidc_jit_provisioning`;
   - `allowed_domains` ← **Externa** `allowedDomains()`;
   - `auto_link`: see step 4;
   - `users.active_column` = `is_active` (both apps).
-- **Docker settings:** `config/services.php` `oidc.discovery_base`, `server_origin` and `allow_private_hosts` move to `oidc.http.*`. The env var names stay the same (`OIDC_DISCOVERY_BASE`, `OIDC_SERVER_ORIGIN`, `OIDC_ALLOW_PRIVATE_HOSTS`), so `compose.oidc.yaml` keeps working.
+- **Docker settings:** `config/services.php` `oidc.discovery_base`, `server_origin` and `allow_private_hosts` move to `oidc.http.*`. Keep `OIDC_DISCOVERY_BASE` and `OIDC_SERVER_ORIGIN` for the network addresses. Remove `OIDC_ALLOW_PRIVATE_HOSTS` and use the config key for local development.
 
 ## 4. Linking and JIT
 
-- **Auto-link.** Package default `oidc.auto_link` / `OIDC_AUTO_LINK` is **`false`** (Decision Luca, 2026-11-13): opt in per provider for a trusted IdP. Today Externa/Excubia always auto-link by email; after migration keep logins working for users who have never signed in through SSO only by turning auto-link on (or by running `oidc:import-legacy-subjects` so identities already exist). Show the switch next to JIT with the warning from the README.
+- **Auto-link.** Package default `oidc.auto_link` (bound through `SsoSettingsContract`) is **`false`** (Decision Luca, 2026-11-13): opt in per provider for a trusted IdP. Today Externa/Excubia always auto-link by email; after migration keep logins working for users who have never signed in through SSO only by turning auto-link on (or by running `oidc:import-legacy-subjects` so identities already exist). Show the switch next to JIT with the warning from the README.
 - **Provisioning.** Bind `UserProvisioningContract` with the user creation each app does today. Take the names from `$identity->personName()`: it returns `given_name` → `first_name` and `family_name` → `last_name`, the rule agreed with Signaculum (its `profile` scope sends both). For IdPs without `given_name` it splits `name`, with the **last** word as the last name.
   - **Externa:** first and last name from `personName()`, `password = null`, `email_verified_at = now()`, `is_active = true`, then `default_user_role()` if it exists and `is_assignable`;
   - **Excubia App:** the same fields, plus the `reader` role (`RoleEnum::Reader`).
@@ -113,11 +113,13 @@ final readonly class SsoSecondFactorChallengeService implements SecondFactorChal
 
 ## 6. SSO-only mode (optional)
 
-Both apps check `is_active` in `Fortify::authenticateUsing()` (**Excubia App**) and `Passkeys::authorizeLoginUsing()`. Add the package check there, or SSO-only mode cannot stop those logins:
+The package refuses every local login in SSO-only mode on the `Login` event, including logins through `Fortify::authenticateUsing()` and `Passkeys::authorizeLoginUsing()`; nothing has to be wired. Keep a check in both callbacks, so they refuse before the two-factor challenge:
 
 ```php
 && app(SsoOnlyModeService::class)->canUseLocalLogin($user)
 ```
+
+Remember-me cookies of users who are not break-glass accounts stop restoring a session while the mode is on.
 
 Break-glass accounts are `super-admin` users with confirmed 2FA (both apps have the Spatie role `super-admin`). Add an `oidc_only` setting next to the other SSO settings if the UI should control it.
 
@@ -207,7 +209,7 @@ Add tests for:
 - [ ] `composer require qiick/laravel-oidc`, `migrate`, `oidc:import-legacy-subjects`
 - [ ] `ProviderConfigurationRepositoryContract` reads the `oidc_*` settings
 - [ ] `oidc.users.active_column = is_active`, `jit`, `allowed_domains`
-- [ ] Auto-link default applied (`OIDC_AUTO_LINK=false`; opt in only for a trusted IdP)
+- [ ] Auto-link default applied (auto-link setting off; opt in only for a trusted IdP)
 - [ ] `UserProvisioningContract` (names, password `null`, default role)
 - [ ] `SecondFactorChallengeContract` reads `two_factor_required`
 - [ ] `canUseLocalLogin()` in `authenticateUsing` / `authorizeLoginUsing`

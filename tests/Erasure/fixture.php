@@ -15,7 +15,7 @@ use Qiick\Standards\Erasure\Support\ErasurePerson;
 
 /**
  * Exercises both package tables. SessionRevocationService writes the two
- * personal cache keys, `oidc:revoked-sub:<sha256>` and `oidc:revoked-sid:<sha256>`,
+ * personal cache keys, `oidc:v1:revoked-sub:<sha256>` and `oidc:v1:revoked-sid:<sha256>`,
  * on the named OIDC cache store. Login state markers store only a random,
  * single-use transaction key. Discovery and JWKS describe the provider. The
  * product owns the session store.
@@ -66,7 +66,7 @@ return new class implements ErasureFixture
                 'last_acr' => 'personal',
                 'last_amr' => 'personal',
                 'last_id_token_alg' => 'personal',
-                'format_version' => 'other',
+                'schema_version' => 'other',
                 'metadata' => 'personal',
                 'created_at' => 'personal',
                 'updated_at' => 'personal',

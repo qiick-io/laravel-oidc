@@ -1,22 +1,52 @@
 <?php
 
 declare(strict_types=1);
+use Illuminate\Support\Env;
 
 /*
  * qiick/laravel-oidc configuration.
  *
  * Every value here is a default. An app that keeps its OIDC settings in the
  * database (Externa, Excubia App) overrides them at runtime; the env vars are
- * for automated and agent-driven setups. The names follow the accepted
- * Signaculum SSO design (2026-11-05), section 4 "Configuration".
+ * for automated and agent-driven setups. Keys that are durations end with their
+ * unit (`_seconds`).
  */
+
+/*
+ * The variables renamed during the betas, and the SSO switches that became
+ * settings, are no longer read. Ignoring one would fail open: `OIDC_SSO_ONLY=true`
+ * would silently leave SSO-only mode off, and `OIDC_FRONTCHANNEL_LOGOUT=true`
+ * front-channel logout. (`OIDC_ENABLED`, `OIDC_PROVISION_USERS` and
+ * `OIDC_AUTO_LINK` fail closed when ignored, so they are not refused.) So a
+ * removed name that is present, with any value (`null` and empty included),
+ * stops the load of this file: every uncached boot, `config:cache` and
+ * `oidc:check` fail with the name to use. A config cache built after the
+ * upgrade therefore never holds a legacy name. This is where Laravel itself
+ * reads the environment; the provider loads this file on every boot, also
+ * when the app published its own copy.
+ */
+foreach (['OIDC_ONLY', 'OIDC_JIT', 'OIDC_SSO_ONLY', 'OIDC_FRONTCHANNEL_LOGOUT'] as $removedVariable) {
+    // The raw repository, not env(): env() turns `null` and `(null)` into PHP null.
+    if (Env::getRepository()->get($removedVariable) !== null) {
+        throw new InvalidArgumentException("The environment variable {$removedVariable} is no longer read: SSO switches are application settings (SsoSettingsContract); remove it (see UPGRADING.md).");
+    }
+}
+
+if (Env::getRepository()->get('OIDC_ALLOW_PRIVATE_HOSTS') !== null) {
+    throw new InvalidArgumentException('Remove OIDC_ALLOW_PRIVATE_HOSTS and use oidc.http.allow_private_hosts in local development config (see UPGRADING.md).');
+}
+
 return [
 
     /*
      * Turns the SSO login on. Off by default: every qiick app works fully
-     * standalone with local login.
+     * standalone with local login. This switch and `provision_users`,
+     * `auto_link`, `sso_only` and `frontchannel_logout.enabled` read no
+     * environment variable: they are the defaults of the bound
+     * SsoSettingsContract, which a product connects to audited settings in
+     * its UI.
      */
-    'enabled' => (bool) env('OIDC_ENABLED', false),
+    'enabled' => false,
 
     /*
      * The issuer identifier, exactly as the IdP publishes it in its discovery
@@ -41,21 +71,21 @@ return [
      * Just-in-time provisioning: create a local user on the first SSO login.
      * Off by default.
      */
-    'jit' => (bool) env('OIDC_JIT', false),
+    'provision_users' => false,
 
     /*
      * Link an SSO identity to an existing local user with the same verified
      * email. Off by default: turn it on only for an IdP that does not let
      * users choose an arbitrary email, or it becomes an account takeover path.
      */
-    'auto_link' => (bool) env('OIDC_AUTO_LINK', false),
+    'auto_link' => false,
 
     /*
      * SSO-only mode: hide the password form. A local break-glass admin can
      * always sign in with password and 2FA, so a broken IdP never locks out
      * the owner.
      */
-    'only' => (bool) env('OIDC_ONLY', false),
+    'sso_only' => false,
 
     /*
      * Where the IdP sends the browser back. Null means `{APP_URL}/auth/oidc/callback`,
@@ -116,7 +146,7 @@ return [
 
     /*
      * The local accounts that can still sign in with a password in SSO-only
-     * mode (`OIDC_ONLY`), so a broken IdP never locks out the owner. A user
+     * mode (`sso_only`), so a broken IdP never locks out the owner. A user
      * qualifies with one of `roles` and, when `require_two_factor` is on, a
      * confirmed second factor (Fortify `two_factor_confirmed_at`, or
      * `two_factor_secret` when the app does not confirm 2FA).
@@ -141,10 +171,10 @@ return [
      * `super-admin` can never be granted (break-glass stays local).
      *
      * Signaculum (`qiick.orgs` scope) sends `orgs: [{id, slug, roles: [...]}]`:
-     * set `claim` to `orgs` and `organization` to the id or slug of the org
+     * set `claim` to `orgs` and `organisation` to the immutable id of the org
      * this app belongs to. Other IdPs send a flat list of role or group names,
      * for example Keycloak `realm_access.roles` or Entra ID `roles`: set
-     * `claim` to that path and leave `organization` null.
+     * `claim` to that path and leave `organisation` null.
      *
      * Without the claim in the login, local roles stay as they are.
      */
@@ -154,7 +184,7 @@ return [
 
         'claim' => 'orgs',
 
-        'organization' => null,
+        'organisation' => null,
 
         /*
          * IdP role => app role, or a list of app roles. For example Externa:
@@ -198,7 +228,7 @@ return [
         /*
          * Sent as `max_age` (seconds) to ask the IdP for a recent login. When
          * it is sent, the id_token must carry `auth_time`, and a login older
-         * than max_age plus `id_token.leeway` is refused (OIDC Core 3.1.2.1,
+         * than max_age plus `id_token.leeway_seconds` is refused (OIDC Core 3.1.2.1,
          * 3.1.3.7 step 13). Null sends nothing.
          */
         'max_age' => null,
@@ -262,7 +292,8 @@ return [
 
         /*
          * Named package routes the app registers itself (for example
-         * ['oidc.callback']). Every other package route still registers (S4).
+         * ['oidc.callback']). Every other package route still registers, so an app can own one route
+         * without losing the rest.
          */
         'except' => [],
 
@@ -274,30 +305,30 @@ return [
         'schedule' => true,
 
         /* Rejected requests per minute per sender IP. Null disables the limit. */
-        'rate_limit' => 600,
+        'rejected_requests_per_minute' => 600,
 
         /*
          * How long a back-channel logout is remembered, in seconds. It must
          * cover the longest OIDC session. Null uses `session.lifetime`.
          */
-        'revocation_ttl' => null,
+        'revocation_ttl_seconds' => null,
 
         /*
          * App-selected ceiling for durable logout records in seconds (default 30 days).
          * Choose it to cover the session lifetime and the longest accepted logout replay window.
          */
-        'max_retention_seconds' => 2_592_000,
+        'max_retention_seconds' => 30 * 24 * 60 * 60,
 
     ],
 
     /*
      * Front-channel logout (OIDC Front-Channel Logout 1.0). Off by default:
      * back-channel covers server sessions; turn on only when the IdP is
-     * registered with frontchannel_logout_session_required (S3).
+     * registered with frontchannel_logout_session_required, so it sends `iss` and `sid`.
      */
     'frontchannel_logout' => [
 
-        'enabled' => (bool) env('OIDC_FRONTCHANNEL_LOGOUT', false),
+        'enabled' => false,
 
     ],
 
@@ -326,7 +357,7 @@ return [
         /*
          * Clock skew tolerated on `exp`, `iat` and `nbf`, in seconds.
          */
-        'leeway' => 60,
+        'leeway_seconds' => 60,
 
         /*
          * Audiences besides the client id that may appear in `aud`. OIDC Core
@@ -343,15 +374,26 @@ return [
          */
         'store' => null,
 
-        'discovery_ttl' => 21600,
+        'discovery_ttl_seconds' => 6 * 60 * 60,
 
-        'jwks_ttl' => 3600,
+        'jwks_ttl_seconds' => 60 * 60,
 
         /*
          * Minimum seconds between two JWKS refetches triggered by an unknown
          * `kid`, so forged tokens cannot make the app hammer the IdP.
          */
-        'jwks_refetch_cooldown' => 30,
+        'jwks_refetch_cooldown_seconds' => 30,
+
+    ],
+
+    'migrations' => [
+
+        /*
+         * Load the package migrations (`user_identities`,
+         * `oidc_logout_revocations`). Turn off when the app publishes them
+         * with the `oidc-migrations` tag or creates the tables itself.
+         */
+        'load' => (bool) env('OIDC_MIGRATIONS_LOAD', true),
 
     ],
 
@@ -361,13 +403,13 @@ return [
          * Per-hop timeout for IdP calls (seconds). `0` means no practical limit
          * (mapped to a 24h ceiling so outbound's ≥1s contract still holds).
          */
-        'timeout' => (int) env('OIDC_HTTP_TIMEOUT', 10),
+        'timeout_seconds' => (int) env('OIDC_HTTP_TIMEOUT', 10),
 
         /*
          * TCP connect timeout for IdP calls (seconds). `0` means no practical
          * limit (same ceiling as timeout). Defaults to 10s as before.
          */
-        'connect_timeout' => (int) env('OIDC_HTTP_CONNECT_TIMEOUT', 10),
+        'connect_timeout_seconds' => (int) env('OIDC_HTTP_CONNECT_TIMEOUT', 10),
 
         /*
          * Cap on IdP response bodies (discovery, JWKS, token, userinfo).
@@ -386,12 +428,10 @@ return [
         'server_origin' => env('OIDC_SERVER_ORIGIN'),
 
         /*
-         * Mapped onto qiick/laravel-outbound UrlGuardOptions: when true, private
-         * / loopback / link-local hosts and plain http are allowed together.
-         * Cloud metadata hosts stay blocked either way. Prefer the OIDC key
-         * over OUTBOUND_ALLOW_PRIVATE_HOSTS for this package.
+         * Local development only. Allow private, loopback and link-local
+         * IdP addresses and plain HTTP together. Cloud metadata stays blocked.
          */
-        'allow_private_hosts' => (bool) env('OIDC_ALLOW_PRIVATE_HOSTS', false),
+        'allow_private_hosts' => false,
 
     ],
 

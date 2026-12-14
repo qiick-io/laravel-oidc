@@ -7,9 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **The SSO switches are application settings** (Team Leader item 250). `OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. Bind the new `SsoSettingsContract` to audited settings in the app's UI. Unbound, the default `ConfigSsoSettingsRepository` reads the config defaults (all off). `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` stop the boot while set, because ignoring them would fail open. A binding throws when its store cannot be read; SSO-only mode then stays enforced, back-channel and RP-initiated logouts are still delivered, and the post-logout return (`{prefix}/logged-out`) still redirects the browser. Rebuild the config cache during the cutover. See [UPGRADING](./UPGRADING.md#sso-switches-are-application-settings).
+- **Requires `qiick/laravel-outbound:^1.0.0-rc.1`.** An app that rebinds `OidcOutboundStackFactory::HostResolverBinding` binds a `Qiick\Outbound\Contracts\HostResolverContract`.
+- **Remove `OIDC_ALLOW_PRIVATE_HOSTS` from the environment and from published config, then rebuild the config cache.** Use `oidc.http.allow_private_hosts` in local development config only. The default allows public HTTPS providers.
+- **Recreate both package tables** on existing beta installations. The `create_` migrations now include `TEXT` for `last_id_token_alg`, `name_at_link` and `preferred_username_at_link`. Back up both tables, review any timestamps written by a non-UTC app, and follow the [beta upgrade steps](./UPGRADING.md#upgrading-from-a-beta).
+- Set `oidc.roles.organisation` to the immutable provider organisation ID. Update login event listeners to read `identityPublicId`, and logout activity log consumers to accept `v1:sha256:<hex>` for `sessionIdHash`.
+- **The beta config keys and environment variables are removed** (`only`, `jit`, `roles.organization`, the unit-less durations, `OIDC_ONLY`, `OIDC_JIT`). A published config that still sets a removed key, or an environment that still sets `OIDC_ONLY` or `OIDC_JIT`, stops the boot (and `oidc:check` and `config:cache`) with the current name; rename them before deploying, and rebuild or clear the config cache as part of the deploy.
+
+### Security
+
+- **Explicit JWT typing (RFC 8725 §3.11).** The back-channel endpoint refuses a `logout_token` whose header `typ` is not `logout+jwt` (OIDC Back-Channel Logout 1.0 §2.4; case-insensitive, `application/logout+jwt` accepted), including a token without `typ` or typed `JWT`. The `id_token` is refused when typed `at+jwt` or `logout+jwt`, when its `typ` is present but not a string (JSON `null` included), or when it carries the back-channel logout event. **Back-channel logout stops working with an IdP that types logout tokens `JWT`**, such as Keycloak 24 and earlier, and possibly Auth0, whose documentation shows `typ: JWT`. The logout is refused with 400 and local sessions stay active; check before deploying ([UPGRADING](./UPGRADING.md#logout-token-type)). Tests that build logout tokens with `FakeIdentityProvider::sign()` pass `['typ' => 'logout+jwt']`; the new `isTypeOmitted` argument signs a token whose header has no `typ`.
+- The logout event member of a `logout_token` must be a JSON object (BCL §2.4). A signed token whose member value was a JSON array, such as `[]`, was accepted before, because objects and arrays both decode to PHP arrays. Strings, booleans and other primitives were already refused.
+- Require Guzzle `^7.17.4 || ^8.6.4` to include the fix for [PKSA-3vmw-783p-b41f](https://github.com/guzzle/guzzle/security/advisories/GHSA-q8xj-qg45-4pvq).
+- OIDC identity and revocation timestamps use UTC across database writes, reads, and comparisons. Logout notices continue to revoke sessions after a cache clear in apps with non-UTC time zones.
+- The three login and linking events carry the linked identity's public UUID, keeping credentials and user attributes out of queued listener payloads. Logout activity correlation uses a versioned digest.
+- Organisation role mapping checks the immutable membership ID. The session revocation middleware is supported for session-authenticated routes outside `web`, including Sanctum SPA routes.
+- **SSO never links to or re-provisions over a soft-deleted account.** With a host user model that uses `SoftDeletes`, auto-link and JIT looked the email up without trashed rows: auto-link fell through to JIT, which then failed on the host's unique email (a server error) or, without one, created a second account for a deleted person's address. A soft-deleted account with the verified email now refuses the login with the new `LoginRefusalReasonEnum::DeletedUser` (`deleted_user`, "An account with this email was deleted. Ask an admin to restore it."), and nothing is written. Apps that map refusal reasons to their own messages add the new case.
+- Every stored digest and ciphertext names its algorithm and version, so a later change needs no migration (docs/stored-formats.md). Logout replay keys are `v2:jti:sha256:…` / `v2:sid:sha256:…` in a `VARCHAR(255)` column, and the legacy keys of restored rows are still enforced, also after erasure cleared the raw `jti`. The session `id_token` envelope is `format_version` 3 and names its cipher; versions 1 and 2 are still read and upgraded, and an unknown version or cipher ends the session. The back-channel rate limiter key is versioned. A signed logout token is refused while an erased revocation holds a replay key version this release cannot compute, and an explicit `null` session `format_version` ends the session. Deploy every instance at once; no rollback across this release.
+- Over https, the RP-initiated logout state cookie is now `__Host-oidc_logout_state`: Secure, `Path=/` and no `Domain`, also when `session.domain` is set or the app runs under a sub-path. Over plain http it keeps its name and route-directory path but no longer takes the session domain (#122).
+- SSO-only mode is now enforced on every session login, so apps that sign in through `Fortify::authenticateUsing()`, `Passkeys::authorizeLoginUsing()`, `Auth::login()` or a remember-me cookie can no longer bypass it; a refused login, or one whose check fails, is rolled back for the refused user only. A parked SSO identity counts only with request-local proof that the app's second factor passed (Fortify's `ValidTwoFactorAuthenticationCodeProvided`, or `SsoLoginAuthorizationService::recordSecondFactor()` for a custom challenge). Remember-me cookies of users who are not break-glass accounts no longer restore a session while the mode is on. `oidc.break_glass.roles` are never granted by IdP role mapping (#41).
+
+### Fixed
+
+- Front-channel logout keeps its `frame-ancestors <issuer origin>` policy under laravel-http-basics' strict CSP profile, which replaced it with `frame-ancestors 'none'` and blocked the IdP's iframe (#151).
+- Long display claims no longer fail sign-in on strict databases. Link-time `name` and `preferred_username` snapshots retain up to 1024 characters. Default JIT provisioning fits the name to Laravel's 255-character host column.
+- ID-token `acr` values longer than 255 characters or containing a NUL are ignored with a warning before step-up, MFA or persistence.
+- Auto-link and JIT email lookups treat wildcard characters in verified email addresses as literal characters.
+
 ### Added
 
+- Root `llms.txt` and a README "what / who / not for" section so agents, GitHub and Packagist share one description.
+- The back-channel logout `429` (rejection budget used up) sends `RateLimit-Policy` and `RateLimit` (draft-ietf-httpapi-ratelimit-headers-12, policy `"oidc-backchannel-logout"`) next to `Retry-After`, as `qiick/laravel-http-basics`' throttle does on API routes. The body is unchanged.
+- `Export\OidcExporter` exports one person's OIDC data (identities and attributable logout revocations) for GDPR access and portability requests, mirroring `OidcEraser` (fleet rule F37, #157).
 - Schedule logout revocation pruning hourly when OIDC is enabled, and support `--dry-run` to preview eligible rows.
+- `oidc.migrations.load` / `OIDC_MIGRATIONS_LOAD` (default `true`) turns off loading the package migrations, for apps that publish them (#156); the variable follows the fleet's `<PACKAGE>_MIGRATIONS_LOAD` name.
+
+### Changed
+
+- Require PHP 8.4 or later.
+
+- **Schema (pre-RC freeze):** `user_identities.format_version` is now `schema_version`; `provider_key` is never `NULL` (`'default'`) and joins the per-user unique key (`user_id`, `issuer`, `provider_key`) while (`issuer`, `subject`) stays unique; `created_at` / `updated_at` are never `NULL`; `issuer`, `subject`, `provider_key`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`); every date column is `DATETIME` instead of MySQL `TIMESTAMP` (2038).
+- Cache keys carry a format version segment (`oidc:v1:…`).
+- `docs/public-api.md` marks every `Contracts\*Contract` as implemented by the app: adding a method or parameter to one is a major change, and new capabilities come as new interfaces. The previous sentence said adding a method was not breaking.
+- Config keys say what they do and durations carry their unit: `only` → `sso_only`, `jit` → `provision_users`, `roles.organization` → `roles.organisation`, `*_ttl`, `leeway`, `timeout` and `jwks_refetch_cooldown` take `_seconds`, `backchannel_logout.rate_limit` → `rejected_requests_per_minute`. Move the old `OIDC_ONLY` and `OIDC_JIT` values to application settings through `SsoSettingsContract` (#156).
+- The commands moved to `Console\Commands`, the provider registers one feature per method, front-channel logout runs in `FrontChannelLogoutService`, and comments explain the implementation. No behaviour changes (#156).
+- Pint now requires a blank line before control-flow statements (#156).
+
+### Removed
+
+- The beta names of the renamed config keys and environment variables are no longer read. A published config or an environment that sets one stops the boot with the current name, and `FakeIdentityProvider::fake()` refuses them in its overrides. `OidcServiceProvider::DEPRECATED_CONFIG_KEYS` and `withCurrentKeyNames()` are gone.
 
 ## [1.0.0-beta.9] - 2026-11-27
 

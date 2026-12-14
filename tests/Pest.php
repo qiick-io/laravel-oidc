@@ -6,6 +6,8 @@ use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Process;
 use Illuminate\Testing\TestResponse;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Data\IdentitySessionData;
@@ -20,6 +22,24 @@ use Qiick\Oidc\Tests\Support\User;
 
 pest()->extend(PackageTestCase::class)->in('Feature', 'Unit', 'Integration', 'Erasure');
 pest()->extend(ConcurrencyTestCase::class)->in('Concurrency');
+
+pest()->in('Feature', 'Unit', 'Concurrency', 'Erasure')->beforeEach(function (): void {
+    Http::preventStrayRequests();
+    Process::preventStrayProcesses();
+});
+
+// Both commands reach oidc:configure. A mutant can bypass its --write-env
+// guard, so each test needs a file that later Testbench processes cannot load.
+pest()->in('Feature/CheckOidcSchemaTest.php', 'Feature/ConfigureCommandTest.php')
+    ->beforeEach(function (): void {
+        $this->environmentDirectory = sys_get_temp_dir().'/oidc-configure-'.bin2hex(random_bytes(4));
+        mkdir($this->environmentDirectory);
+        app()->useEnvironmentPath($this->environmentDirectory);
+    })
+    ->afterEach(function (): void {
+        @unlink($this->environmentDirectory.'/.env');
+        rmdir($this->environmentDirectory);
+    });
 
 /**
  * A request on the app with the given session, as the browser would send it.
@@ -66,6 +86,32 @@ function completeLogin(FakeIdentityProvider $identityProvider, array $claims = [
     $callbackUrl = $identityProvider->authorize(startLogin($session), $claims);
 
     return app(AuthorizationCodeFlowService::class)->handleCallback(browserRequest($callbackUrl, $session));
+}
+
+/**
+ * Promotes the identity parked for this user on the web guard, as an allowed login does.
+ */
+function promoteParkedIdentity(Session $session, int|string $userId): void
+{
+    $identitySession = app(IdentitySessionService::class);
+    $pendingIdentity = $identitySession->pullPending($session, $userId, 'web');
+
+    if ($pendingIdentity !== null) {
+        $identitySession->promote($session, $pendingIdentity);
+    }
+}
+
+/**
+ * A session holding the SSO identity of a completed login, as after the callback.
+ */
+function sessionAfterSsoLogin(FakeIdentityProvider $identityProvider): Session
+{
+    $session = browserSession();
+    $callbackUrl = $identityProvider->authorize(startLogin($session));
+    $identity = app(AuthorizationCodeFlowService::class)->handleCallback(browserRequest($callbackUrl, $session));
+    app(IdentitySessionService::class)->remember($session, $identity);
+
+    return $session;
 }
 
 /**

@@ -90,8 +90,19 @@ function withoutIdTokenClaims(FakeIdentityProvider $identityProvider, array $cla
     });
 }
 
+it('rejects invalid email claims at the callback boundary before a host can use them', function (string $claim, string $value): void {
+    $identityProvider = fakeProvider();
+    withoutIdTokenClaims($identityProvider, ['email', 'email_verified']);
+
+    expect(fn () => loginWithUserinfo($identityProvider, userinfoClaims: [$claim => $value]))
+        ->toThrow(InvalidTokenException::class, 'account-linking claim contains invalid characters');
+})->with([
+    'UserInfo email' => ['email', "\x00ada@example.com"],
+    'UserInfo email verification' => ['email_verified', "tr\u{0085}ue"],
+]);
+
 it('provisions a user from the email and names released at userinfo only', function (): void {
-    $identityProvider = fakeProvider(['jit' => true]);
+    $identityProvider = fakeProvider(['provision_users' => true]);
     withoutIdTokenClaims($identityProvider, ['email', 'email_verified', 'name', 'given_name', 'family_name']);
     $authorizationUrl = (string) $this->get('/auth/oidc/redirect')->headers->get('Location');
 
@@ -107,7 +118,7 @@ it('provisions a user from the email and names released at userinfo only', funct
 });
 
 it('refuses with a clear reason when the IdP released no email and userinfo is off', function (): void {
-    $identityProvider = fakeProvider(['jit' => true, 'userinfo' => false]);
+    $identityProvider = fakeProvider(['provision_users' => true, 'userinfo' => false]);
     withoutIdTokenClaims($identityProvider, ['email', 'email_verified']);
 
     assertRefused(ssoLogin($this, $identityProvider), LoginRefusalReasonEnum::EmailNotReleased);

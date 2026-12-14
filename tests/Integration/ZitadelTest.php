@@ -210,11 +210,11 @@ beforeEach(function (): void {
     Config::set('oidc.id_token.trusted_audiences', [$credentials['project_id']]);
     Config::set('oidc.post_logout_redirect_uri', 'http://localhost');
     Config::set('oidc.http.allow_private_hosts', true);
-    Config::set('oidc.jit', true);
+    Config::set('oidc.provision_users', true);
     Config::set('oidc.roles', [
         'enabled' => true,
         'claim' => $credentials['role_claim'],
-        'organization' => null,
+        'organisation' => null,
         'map' => ['admin' => 'admin', 'member' => 'editor'],
         'forbidden' => [],
     ]);

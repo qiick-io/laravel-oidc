@@ -16,7 +16,6 @@ return [
 
     // Roles of this package beyond the shared table.
     'suffixes' => [
-        'Console' => 'Command',
         'Repositories' => 'Repository',
         'Factories' => 'Factory',
     ],

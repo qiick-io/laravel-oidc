@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Qiick\Oidc\Services;
 
 use Firebase\JWT\JWT;
+use Illuminate\Support\Facades\Log;
+use Qiick\Oidc\Data\ClaimStorageLimitsData;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
@@ -16,8 +18,14 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
  * login sent.
  *
  * When `at_hash` is present it is checked against the access token (OIDC Core
- * 3.1.3.8 / 3.2.2.9; standards review S1). Absent `at_hash` is allowed in the
+ * 3.1.3.8 / 3.2.2.9). Absent `at_hash` is allowed in the
  * code flow.
+ *
+ * Explicit typing (RFC 8725 §3.11): a token typed `at+jwt` (RFC 9068) or
+ * `logout+jwt` (Back-Channel Logout 1.0 §2.4), or carrying the back-channel
+ * logout event, is another kind of JWT and is refused, even if the IdP signed
+ * it for this client. OIDC Core defines no `typ` for the id_token, so an
+ * absent `typ` or `JWT` stays accepted.
  *
  * The nonce binds the token to the browser session that started the login,
  * so a token captured elsewhere cannot be replayed into another session.
@@ -62,6 +70,18 @@ final readonly class IdTokenValidatorService
         #[\SensitiveParameter] ?string $accessToken = null,
     ): array {
         $claims = $this->jwtValidator->validate($idToken, $discovery, $configuration);
+
+        // JwtValidatorService::headerType() values of JWTs that are never id_tokens.
+        if (in_array($this->jwtValidator->headerType($idToken), ['at+jwt', BackChannelLogoutService::LOGOUT_TOKEN_TYPE], true)) {
+            throw new InvalidTokenException('id_token header [typ] names another kind of JWT.');
+        }
+
+        $events = $claims['events'] ?? null;
+
+        if (is_array($events) && array_key_exists(BackChannelLogoutService::LOGOUT_EVENT, $events)) {
+            throw new InvalidTokenException('id_token carries the back-channel logout event.');
+        }
+
         $subject = $claims['sub'] ?? null;
 
         // OIDC Core 2: `sub` is at most 255 ASCII characters.
@@ -69,11 +89,24 @@ final readonly class IdTokenValidatorService
             throw new InvalidTokenException('id_token has no valid [sub].');
         }
 
-        // OIDC Core 2 makes `sub` opaque, so no IdP needs surrounding whitespace in it, and the
-        // MySQL family's PAD SPACE collations compare `sub ` equal to `sub`: such a `sub` would
-        // sign in as another user's identity. The callback logs the refusal.
+        // OIDC Core 2 makes `sub` opaque, so no IdP needs surrounding whitespace in it. The
+        // identity columns are NO PAD, but a published migration or an app's own table may still
+        // use a PAD SPACE collation, which compares `sub ` equal to `sub`: such a `sub` would sign
+        // in as another user's identity. The callback logs the refusal.
         if (trim($subject) !== $subject) {
             throw new InvalidTokenException('id_token [sub] has leading or trailing whitespace.');
+        }
+
+        // Preserve the complete subject (OIDC Core 2) and the session identifier
+        // (OIDC Back-Channel Logout 1.0 §2.1) through database comparisons.
+        if (IdentityIdentifierService::hasInvalidCharacters($subject)) {
+            throw new InvalidTokenException('id_token [sub] contains invalid characters.');
+        }
+
+        $sessionId = $claims['sid'] ?? null;
+
+        if (is_string($sessionId) && IdentityIdentifierService::hasInvalidCharacters($sessionId)) {
+            throw new InvalidTokenException('id_token [sid] contains invalid characters.');
         }
 
         $claims['sub'] = $subject;
@@ -89,6 +122,16 @@ final readonly class IdTokenValidatorService
             }
 
             $this->assertAccessTokenHash($idToken, $accessToken, $claims['at_hash']);
+        }
+
+        // OIDC Core 2 identifies an authentication context by its complete acr.
+        // Drop one that cannot fit last_acr before any step-up or MFA decision.
+        $authenticationContext = $claims['acr'] ?? null;
+
+        if (is_string($authenticationContext)
+            && (str_contains($authenticationContext, "\0") || mb_strlen($authenticationContext, 'UTF-8') > ClaimStorageLimitsData::AUTHENTICATION_CONTEXT)) {
+            Log::warning('OIDC ignored an ID token acr claim that does not fit the storage contract.');
+            unset($claims['acr']);
         }
 
         return $claims;

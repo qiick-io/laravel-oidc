@@ -9,7 +9,7 @@ use Qiick\Outbound\Http\HttpRequestOptions;
 use Qiick\Outbound\Http\OutboundHttpException;
 use Qiick\Outbound\Http\OutboundRequest;
 use Qiick\Outbound\Http\PinnedHttpClient;
-use Qiick\Outbound\Ssrf\UnsafeUrl;
+use Qiick\Outbound\Ssrf\UnsafeUrlException;
 use Qiick\Outbound\Ssrf\UrlGuardOptions;
 
 /**
@@ -35,7 +35,7 @@ final readonly class IdentityProviderHttpService
 
     /**
      * @param  array<string, string>  $headers
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws IdentityProviderRequestException
      */
@@ -55,7 +55,7 @@ final readonly class IdentityProviderHttpService
      *
      * @param  array<string, string>  $form
      * @param  array<string, string>  $headers
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws IdentityProviderRequestException
      */
@@ -71,10 +71,10 @@ final readonly class IdentityProviderHttpService
     }
 
     /**
-     * Maps outbound {@see UnsafeUrl} reasons onto the package's public wording.
+     * Maps outbound {@see UnsafeUrlException} reasons onto the package's public wording.
      * Used by {@see DiscoveryService} for browser endpoints as well.
      */
-    public static function messageForUnsafeUrl(UnsafeUrl $exception, string $host): string
+    public static function messageForUnsafeUrl(UnsafeUrlException $exception, string $host): string
     {
         $reason = $exception->reason();
 
@@ -85,10 +85,10 @@ final readonly class IdentityProviderHttpService
             str_contains($reason, 'absolute') => 'OIDC endpoint is not an absolute URL.',
             str_contains($reason, 'could not be resolved') => "OIDC endpoint host [{$host}] does not resolve.",
             str_contains($reason, 'disallowed address') => "OIDC endpoint host [{$host}] resolves to a disallowed address. "
-                .'Set OIDC_ALLOW_PRIVATE_HOSTS=true only for an IdP on a private network.',
+                .'Use oidc.http.allow_private_hosts only in local development config.',
             str_contains($reason, 'invalid') => "OIDC endpoint host [{$host}] is invalid.",
             default => "OIDC endpoint host [{$host}] is not allowed (private, loopback or metadata address). "
-                .'Set OIDC_ALLOW_PRIVATE_HOSTS=true only for an IdP on a private network.',
+                .'Use oidc.http.allow_private_hosts only in local development config.',
         };
     }
 
@@ -107,7 +107,7 @@ final readonly class IdentityProviderHttpService
 
     /**
      * @param  callable(OutboundRequest): void  $configure
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws IdentityProviderRequestException
      */
@@ -134,7 +134,7 @@ final readonly class IdentityProviderHttpService
                     urlOptions: $this->urlGuardOptions,
                 ),
             );
-        } catch (UnsafeUrl $exception) {
+        } catch (UnsafeUrlException $exception) {
             throw new IdentityProviderRequestException(
                 self::messageForUnsafeUrl($exception, $host),
                 previous: $exception,
@@ -160,7 +160,6 @@ final readonly class IdentityProviderHttpService
             throw new IdentityProviderRequestException("OIDC response from [{$host}] is not a JSON object.");
         }
 
-        /** @var array<string, mixed> $payload */
         return $payload;
     }
 }

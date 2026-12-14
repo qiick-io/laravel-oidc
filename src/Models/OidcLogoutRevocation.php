@@ -9,14 +9,16 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
+use Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait;
 
 /**
  * One validated OIDC logout revocation (back-channel or front-channel).
  *
  * Rows are never exposed outside the package: no public_id. The unique
  * (issuer, jti) key is the durable BCL replay check; the cache only
- * accelerates reads (standards review M10).
+ * accelerates reads.
  *
  * @property int $id
  * @property string $issuer
@@ -35,6 +37,7 @@ class OidcLogoutRevocation extends Model
 {
     use GuardsIdByDefaultTrait;
     use MassPrunable;
+    use StoresUtcDatesTrait;
 
     protected $table = 'oidc_logout_revocations';
 
@@ -53,6 +56,43 @@ class OidcLogoutRevocation extends Model
     }
 
     /**
+     * The subject's revocations at an issuer whose session ID no other subject
+     * claims: they corroborate that the SID belongs to this person. A SID that
+     * two subjects claim cannot be attributed to either.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeCorroboratingSessionsOf(Builder $query, string $issuer, string $subject): Builder
+    {
+        return $query->where('issuer', $issuer)
+            ->where('sub', $subject)
+            ->whereNotIn('sid', self::query()->where('issuer', $issuer)->where('sub', '<>', $subject)->whereNotNull('sid')->select('sid'));
+    }
+
+    /**
+     * The revocations attributable to one person: the subject's own rows at the
+     * issuer, and the subject-less (front-channel) rows whose SID the subject
+     * corroborates. The eraser removes this set; the exporter discloses only the
+     * subject's own rows, because the inference can change once a competing
+     * subject's rows are erased.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeAttributableTo(Builder $query, string $issuer, string $subject): Builder
+    {
+        return $query->where('issuer', $issuer)->where(function (Builder $query) use ($issuer, $subject): void {
+            $query->where('sub', $subject)->orWhere(function (Builder $query) use ($issuer, $subject): void {
+                $query->whereNull('sub')->whereIn(
+                    'sid',
+                    self::query()->corroboratingSessionsOf($issuer, $subject)->whereNotNull('sid')->select('sid'),
+                );
+            });
+        });
+    }
+
+    /**
      * Rows past their write-time expires_at (and older than the max of the
      * configured lifetimes) can no longer revoke a live session or be replayed.
      *
@@ -60,13 +100,15 @@ class OidcLogoutRevocation extends Model
      */
     public function prunable(): Builder
     {
+        $now = Date::now('UTC');
+
         return static::query()
-            ->where('expires_at', '<', now())
-            ->where('received_at', '<', now()->subSeconds(self::maximumConfiguredLifetimeSeconds()));
+            ->where('expires_at', '<', $now)
+            ->where('received_at', '<', $now->avoidMutation()->subSeconds(self::maximumConfiguredLifetimeSeconds()));
     }
 
     /**
-     * Larger of `oidc.backchannel_logout.revocation_ttl` and the host's session
+     * Larger of `oidc.backchannel_logout.revocation_ttl_seconds` and the host's session
      * lifetime, subject to the configured ceiling for the revocation ledger.
      */
     public static function maximumConfiguredLifetimeSeconds(): int
@@ -74,7 +116,7 @@ class OidcLogoutRevocation extends Model
         $maximumRetentionSeconds = self::maximumRetentionSeconds();
         $sessionLifetimeMinutes = min(max(1, Config::integer('session.lifetime')), intdiv($maximumRetentionSeconds, 60));
         $sessionLifetimeSeconds = $sessionLifetimeMinutes * 60;
-        $configuredSeconds = Config::get('oidc.backchannel_logout.revocation_ttl');
+        $configuredSeconds = Config::get('oidc.backchannel_logout.revocation_ttl_seconds');
 
         return min($maximumRetentionSeconds, max($sessionLifetimeSeconds, is_int($configuredSeconds) ? $configuredSeconds : $sessionLifetimeSeconds));
     }

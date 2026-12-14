@@ -194,7 +194,7 @@ it('records the used state per issuer for as long as a pending login lives', fun
 
     callback($callbackUrl, $session);
 
-    expect(Cache::get('oidc:state:'.hash('sha256', $identityProvider->issuer."\n".queryParameters($callbackUrl)['state'])))->toBeTrue();
+    expect(Cache::get('oidc:v1:state:'.hash('sha256', $identityProvider->issuer."\n".queryParameters($callbackUrl)['state'])))->toBeTrue();
 });
 
 it('accepts a shared cache store outside tests', function (): void {

@@ -34,7 +34,8 @@ use Throwable;
  * - `exp` and `iat` are required; `exp`, `iat` and `nbf` are checked with the
  *   configured leeway.
  *
- * Token-specific claims (`nonce`, `sub`, `events`, ...) are the caller's job.
+ * Token-specific claims (`nonce`, `sub`, `events`, ...) and the explicit type
+ * (`typ`, read with headerType()) are the caller's job.
  *
  * @internal Not part of the public API (docs/public-api.md); it can change in any release.
  */
@@ -65,7 +66,7 @@ final readonly class JwtValidatorService
     }
 
     /**
-     * @return array<string, mixed> the verified claims
+     * @return array<array-key, mixed> the verified claims
      *
      * @throws InvalidTokenException when the token fails any check
      * @throws IdentityProviderRequestException when the JWKS cannot be fetched
@@ -101,10 +102,43 @@ final readonly class JwtValidatorService
             throw new InvalidTokenException('Token [iss] does not match the issuer.');
         }
 
+        // The exact issuer required by OIDC Core 3.1.3.7 and BCL 2.6 is a database key.
+        if (IdentityIdentifierService::hasInvalidCharacters($discovery->issuer)) {
+            throw new InvalidTokenException('Token [iss] contains invalid characters.');
+        }
+
         $this->assertAudience($claims, $configuration->clientId);
         $this->assertTimestamps($claims);
 
         return $claims;
+    }
+
+    /**
+     * The JOSE `typ` header in canonical form, for explicit typing (RFC 8725
+     * §3.11): lowercased and without the `application/` prefix, which RFC 7515
+     * §4.1.9 lets a sender omit and makes case-insensitive. Null only when the
+     * member is absent.
+     *
+     * @throws InvalidTokenException when the header is malformed or `typ` is not a string
+     */
+    public function headerType(#[\SensitiveParameter] string $token): ?string
+    {
+        $header = $this->decodeHeader($token);
+
+        if (! array_key_exists('typ', $header)) {
+            return null;
+        }
+
+        // A present member must be a string (RFC 7515 §4.1.9); JSON null is malformed, not absent.
+        $type = $header['typ'];
+
+        if (! is_string($type)) {
+            throw new InvalidTokenException('Token header [typ] is not a string.');
+        }
+
+        $type = strtolower($type);
+
+        return str_starts_with($type, 'application/') ? substr($type, strlen('application/')) : $type;
     }
 
     /**
@@ -139,7 +173,7 @@ final readonly class JwtValidatorService
      * set from Laravel's clock (so `Date::setTestNow()` works) and restored
      * afterwards, so other users of php-jwt in the app are not affected.
      *
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws InvalidTokenException
      */
@@ -192,12 +226,11 @@ final readonly class JwtValidatorService
             throw new InvalidTokenException('Token payload is not a JSON object.');
         }
 
-        /** @var array<string, mixed> $claims */
         return $claims;
     }
 
     /**
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      *
      * @throws InvalidTokenException
      */
@@ -235,7 +268,7 @@ final readonly class JwtValidatorService
      * php-jwt checks `exp` and `iat` only when present, and skips `iat` when
      * `nbf` is set. Both are required by OIDC, so they are checked here too.
      *
-     * @param  array<string, mixed>  $claims
+     * @param  array<array-key, mixed>  $claims
      *
      * @throws InvalidTokenException
      */

@@ -72,7 +72,7 @@ it('stores a logout token once when two deliveries of the same jti race', functi
 });
 
 it('provisions one user when two first logins of the same subject race', function (): void {
-    config()->set('oidc.jit', true);
+    config()->set('oidc.provision_users', true);
     $resolveUserId = fn (): int => (int) app(UserLinkingService::class)->resolve(firstLoginIdentity('user-42'))->user_id;
 
     $results = ProcessRace::run(afterInsertInto('user_identities'), $resolveUserId, $resolveUserId);
@@ -151,7 +151,7 @@ it('accepts a state once when two callbacks carrying it race on one session', fu
     // The parent has read "state not used yet" and not written its marker.
     $results = ProcessRace::run(
         fn (QueryExecuted $query): bool => str_starts_with($query->sql, 'select')
-            && array_filter($query->bindings, fn (mixed $binding): bool => is_string($binding) && str_contains($binding, 'oidc:state:')) !== [],
+            && array_filter($query->bindings, fn (mixed $binding): bool => is_string($binding) && str_contains($binding, 'oidc:v1:state:')) !== [],
         $handleCallback,
         $handleCallback,
     );

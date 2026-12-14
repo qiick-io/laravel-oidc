@@ -3,10 +3,13 @@
 declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
+use Qiick\HttpBasics\Laravel\HttpBasicsServiceProvider;
+use Qiick\HttpBasics\Security\SetSecurityHeadersMiddleware;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
@@ -24,6 +27,22 @@ use Qiick\Oidc\Testing\FakeIdentityProvider;
 beforeEach(function (): void {
     $this->identityProvider = FakeIdentityProvider::fake();
     Route::middleware('web')->get('/probe', fn () => auth()->check() ? 'signed-in' : 'guest');
+});
+
+it('keeps its frame-ancestors under the laravel-http-basics strict CSP profile', function (): void {
+    Config::set('oidc.frontchannel_logout.enabled', true);
+    Config::set('http-basics.security.csp.profile', 'strict');
+    app()->register(HttpBasicsServiceProvider::class);
+    app(HttpKernel::class)->prependMiddleware(SetSecurityHeadersMiddleware::class);
+
+    $this->get('/auth/oidc/frontchannel-logout?iss='.urlencode($this->identityProvider->issuer).'&sid=front-sid-1')
+        ->assertOk()
+        ->assertHeader('Content-Security-Policy', 'frame-ancestors https://idp.example.com');
+
+    // Every other response gets the strict policy, which forbids framing.
+    expect((string) $this->get('/probe')->headers->get('Content-Security-Policy'))
+        ->toContain("frame-ancestors 'none'")
+        ->toContain("'strict-dynamic'");
 });
 
 it('answers 404 for front-channel logout while the flag is off', function (): void {
@@ -126,8 +145,42 @@ it('keeps front-channel SID keys separate from signed back-channel JTI keys', fu
 
     $frontChannelRevocation = OidcLogoutRevocation::query()->where('channel', 'frontchannel')->sole();
 
-    expect($frontChannelRevocation->replay_key)->toStartWith('front:')
+    expect($frontChannelRevocation->replay_key)->toBe('v2:sid:sha256:'.hash('sha256', $sessionId))
         ->and(OidcLogoutRevocation::query()->distinct()->count('replay_key'))->toBe(2);
+});
+
+it('acknowledges a SID still revoked under the legacy front: key without a second row', function (): void {
+    Event::fake([OidcLogoutReceivedEvent::class]);
+    Config::set('oidc.frontchannel_logout.enabled', true);
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'sid' => 'legacy-sid',
+        'replay_key' => 'front:'.hash('sha224', 'legacy-sid'),
+        'channel' => 'frontchannel',
+        'received_at' => Date::now(),
+        'expires_at' => Date::now()->addHour(),
+    ]);
+
+    $this->get('/auth/oidc/frontchannel-logout?'.http_build_query(['iss' => $this->identityProvider->issuer, 'sid' => 'legacy-sid']))->assertOk();
+
+    expect(OidcLogoutRevocation::query()->sole()->replay_key)->toBe('front:'.hash('sha224', 'legacy-sid'));
+    Event::assertNotDispatched(OidcLogoutReceivedEvent::class);
+});
+
+it('replaces an expired legacy front: row with a current-format revocation', function (): void {
+    Config::set('oidc.frontchannel_logout.enabled', true);
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'sid' => 'legacy-sid',
+        'replay_key' => 'front:'.hash('sha224', 'legacy-sid'),
+        'channel' => 'frontchannel',
+        'received_at' => Date::now()->subHours(2),
+        'expires_at' => Date::now()->subHour(),
+    ]);
+
+    $this->get('/auth/oidc/frontchannel-logout?'.http_build_query(['iss' => $this->identityProvider->issuer, 'sid' => 'legacy-sid']))->assertOk();
+
+    expect(OidcLogoutRevocation::query()->sole()->replay_key)->toBe('v2:sid:sha256:'.hash('sha256', 'legacy-sid'));
 });
 
 it('refuses front-channel logout without both iss and sid', function (string $query): void {
@@ -185,6 +238,8 @@ it('refuses empty or padded values even in an app without the TrimStrings middle
     'padded sid' => [null, ' s1', 'Front-channel logout [sid] has leading or trailing whitespace.'],
     'empty sid' => [null, '', 'Front-channel logout requires both [iss] and [sid].'],
     'empty iss' => ['', 's1', 'Front-channel logout requires both [iss] and [sid].'],
+    'invalid issuer characters' => ["https://idp.example.com/a\tb", 's1', 'Front-channel logout [iss] or [sid] contains invalid characters.'],
+    'invalid session characters' => [null, "session\x7Fidentifier", 'Front-channel logout [iss] or [sid] contains invalid characters.'],
 ]);
 
 it('lets only the issuer origin frame the endpoint', function (string $issuer, string $frameAncestors): void {

@@ -21,7 +21,7 @@ use Throwable;
  * Remembers OIDC logouts until every local session they concern has expired,
  * and answers whether a local session was logged out.
  *
- * Source of truth is `oidc_logout_revocations` (standards review M10). The
+ * Source of truth is `oidc_logout_revocations`. The
  * cache is only an accelerator: a miss never means "not revoked", and a
  * failed table read fails closed (treated as revoked). A unique key per
  * issuer enforces BCL §2.6 replay protection and FCL §2 idempotence.
@@ -46,26 +46,34 @@ final readonly class SessionRevocationService
      */
     public function revoke(LogoutTokenData $logoutToken): void
     {
-        $receivedAt = Date::now();
+        $receivedAt = Date::now('UTC');
         $expiresAt = $this->expiresAt($receivedAt->getTimestamp(), $logoutToken->expiresAt);
-        $replayKey = match (true) {
-            $logoutToken->tokenId !== null => hash('sha256', $logoutToken->tokenId),
-            // A non-hex prefix separates SID keys from every signed JTI digest
-            // and SHA-224 leaves room for it in the existing 64-character column.
-            $logoutToken->channel === LogoutTokenData::FrontChannel && $logoutToken->sessionId !== null => 'front:'.hash('sha224', $logoutToken->sessionId),
-            default => null,
-        };
+        $replayKeys = self::replayKeys($logoutToken);
+        $replayKey = $replayKeys[0] ?? null;
         $hasFrontChannelReplayKey = $logoutToken->tokenId === null && $replayKey !== null;
 
         try {
-            DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $hasFrontChannelReplayKey): void {
+            $isRecorded = DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $replayKeys, $hasFrontChannelReplayKey): bool {
                 if ($hasFrontChannelReplayKey) {
                     // Use a new row ID so an overlapping prune of the expired row
                     // cannot delete the renewed revocation.
                     OidcLogoutRevocation::query()->where('issuer', $logoutToken->issuer)
-                        ->where('replay_key', $replayKey)
+                        ->whereIn('replay_key', $replayKeys)
                         ->where('expires_at', '<=', $receivedAt)
                         ->delete();
+                }
+
+                // A row written in a legacy format holds the same claim under
+                // another key (and maybe no raw jti, after erasure), so the
+                // unique index alone cannot see it.
+                $legacyReplayKeys = array_slice($replayKeys, 1);
+
+                if ($legacyReplayKeys !== [] && OidcLogoutRevocation::query()->where('issuer', $logoutToken->issuer)->whereIn('replay_key', $legacyReplayKeys)->exists()) {
+                    return false;
+                }
+
+                if ($logoutToken->tokenId !== null && $this->hasUnreadableReplayEvidence($logoutToken->issuer)) {
+                    throw new InvalidTokenException('logout_token [jti] cannot be checked against a replay key format this release does not know.');
                 }
 
                 OidcLogoutRevocation::query()->create([
@@ -77,10 +85,16 @@ final readonly class SessionRevocationService
                     // Callers set backchannel or frontchannel; the DB default is backchannel.
                     'channel' => $logoutToken->channel,
                     'received_at' => $receivedAt,
-                    'expires_at' => Date::createFromTimestamp($expiresAt),
+                    'expires_at' => Date::createFromTimestamp($expiresAt, 'UTC'),
                 ]);
+
+                return true;
             }, attempts: 3);
         } catch (UniqueConstraintViolationException) {
+            $isRecorded = false;
+        }
+
+        if (! $isRecorded) {
             if ($hasFrontChannelReplayKey) {
                 return;
             }
@@ -99,6 +113,55 @@ final readonly class SessionRevocationService
     }
 
     /**
+     * The replay keys of a logout, current format first, then the legacy
+     * formats still read: a signed token's `jti` (BCL §2.6 replay check) or a
+     * front-channel `sid` (FCL §2 idempotence). An empty list means the
+     * logout has no replay key.
+     *
+     * The current format names its version, claim and digest
+     * (`v2:jti:sha256:<hex>`, `v2:sid:sha256:<hex>`), so a later digest is
+     * a new prefix in the same column, never a migration. The legacy
+     * formats are pinned here for as long as a row written by beta.9 or
+     * earlier can live (`oidc.backchannel_logout.max_retention_seconds`):
+     * bare SHA-256 hex of the `jti`, and `front:` plus SHA-224 hex of the
+     * `sid`. docs/stored-formats.md says when one can be dropped.
+     *
+     * @return list<string>
+     */
+    public static function replayKeys(LogoutTokenData $logoutToken): array
+    {
+        if ($logoutToken->tokenId !== null) {
+            return ['v2:jti:sha256:'.hash('sha256', $logoutToken->tokenId), hash('sha256', $logoutToken->tokenId)];
+        }
+
+        if ($logoutToken->channel === LogoutTokenData::FrontChannel && $logoutToken->sessionId !== null) {
+            return ['v2:sid:sha256:'.hash('sha256', $logoutToken->sessionId), 'front:'.hash('sha224', $logoutToken->sessionId)];
+        }
+
+        return [];
+    }
+
+    /**
+     * Whether an active signed revocation of this issuer is only findable by a
+     * replay key in a version this release cannot compute (written by a newer
+     * release, with its raw `jti` erased). Such a row may hold this very token,
+     * so the token is refused rather than accepted as new (fail closed, BCL
+     * §2.6). Only an unsupported rollback leaves such rows behind
+     * (docs/stored-formats.md); a row that still holds its `jti` is covered by
+     * the unique (`issuer`, `jti`) index.
+     */
+    private function hasUnreadableReplayEvidence(string $issuer): bool
+    {
+        return OidcLogoutRevocation::query()
+            ->where('issuer', $issuer)
+            ->whereNull('jti')
+            ->where('replay_key', 'like', 'v%')
+            ->where('replay_key', 'not like', 'v2:%')
+            ->where('expires_at', '>', Date::now('UTC'))
+            ->exists();
+    }
+
+    /**
      * Tells the app about a stored logout. The logout is already committed
      * and cached, so an app listener that throws must not turn it into an
      * error answer: the IdP would retry and hit the `jti` replay check, and
@@ -112,7 +175,7 @@ final readonly class SessionRevocationService
                 channel: $logoutToken->channel,
                 issuer: $logoutToken->issuer,
                 subject: $logoutToken->subject,
-                sessionIdHash: $logoutToken->sessionId !== null ? hash('sha256', $logoutToken->sessionId) : null,
+                sessionIdHash: $logoutToken->sessionId !== null ? 'v1:sha256:'.hash('sha256', $logoutToken->sessionId) : null,
             ));
         } catch (Throwable $throwable) {
             Log::error('OidcLogoutReceivedEvent listener failed; the logout itself is stored.', [
@@ -161,7 +224,7 @@ final readonly class SessionRevocationService
      */
     private function isRevokedInTable(IdentitySessionData $identity): bool
     {
-        $now = Date::now();
+        $now = Date::now('UTC');
 
         if ($identity->sessionId !== null) {
             $sessionRevocation = OidcLogoutRevocation::query()
@@ -187,7 +250,7 @@ final readonly class SessionRevocationService
             ->where('sub', $identity->subject)
             ->whereNull('sid')
             ->where('expires_at', '>', $now)
-            ->where('received_at', '>=', Date::createFromTimestamp($identity->authenticatedAt))
+            ->where('received_at', '>=', Date::createFromTimestamp($identity->authenticatedAt, 'UTC'))
             ->orderByDesc('received_at')
             ->first();
 
@@ -209,7 +272,7 @@ final readonly class SessionRevocationService
      * token exp + max(120 s, clock leeway)). The validator accepts a token
      * until exp + leeway, so the row, whose unique (issuer, jti) refuses a
      * replay, must outlive that. The configured lifetime is already the max
-     * of `oidc.backchannel_logout.revocation_ttl` and `session.lifetime`;
+     * of `oidc.backchannel_logout.revocation_ttl_seconds` and `session.lifetime`;
      * prune deletes by this stored expires_at and never recomputes the TTL.
      */
     private function expiresAt(int $receivedAt, int|float|null $tokenExpiresAt): int
@@ -250,6 +313,6 @@ final readonly class SessionRevocationService
      */
     public static function cacheKey(string $kind, string $issuer, string $value): string
     {
-        return sprintf('oidc:revoked-%s:%s', $kind, hash('sha256', sprintf('%s|%s', $issuer, $value)));
+        return sprintf('oidc:v1:revoked-%s:%s', $kind, hash('sha256', sprintf('%s|%s', $issuer, $value)));
     }
 }

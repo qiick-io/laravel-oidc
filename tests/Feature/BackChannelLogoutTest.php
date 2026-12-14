@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Firebase\JWT\JWT;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel;
@@ -14,6 +15,7 @@ use Illuminate\Testing\TestResponse;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
+use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 use Tests\TestCase;
 
@@ -62,12 +64,15 @@ it('accepts a valid logout_token without session or CSRF token', function (): vo
 });
 
 it('rate limits only rejected back-channel requests and allows a valid token on the same IP', function (): void {
-    Config::set('oidc.backchannel_logout.rate_limit', 2);
+    $this->freezeSecond();
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 2);
     Log::spy();
     $this->post('/auth/oidc/backchannel-logout')->assertBadRequest();
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => 'invalid'])->assertBadRequest();
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => 'also-invalid'])->assertTooManyRequests()
-        ->assertHeader('Retry-After')
+        ->assertHeader('Retry-After', '60')
+        ->assertHeader('RateLimit-Policy', '"oidc-backchannel-logout";q=2;w=60')
+        ->assertHeader('RateLimit', '"oidc-backchannel-logout";a=0;w=60')
         ->assertHeader('Cache-Control', 'no-store, private')
         ->assertExactJson(['error' => 'too_many_requests']);
     expect(OidcLogoutRevocation::query()->count())->toBe(0);
@@ -90,7 +95,7 @@ it('accepts an IdP burst of 100 valid back-channel tokens within one minute', fu
 });
 
 it('disables back-channel rejection rate limiting when the limit is null', function (): void {
-    Config::set('oidc.backchannel_logout.rate_limit', null);
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', null);
     $this->freezeTime();
 
     for ($attempt = 0; $attempt < 61; $attempt++) {
@@ -157,6 +162,62 @@ it('refuses invalid logout tokens with 400', function (array $overrides): void {
     'expired' => [['iat' => 1, 'exp' => 2]],
 ]);
 
+it('accepts the logout+jwt type case-insensitively and with the application/ prefix', function (string $type): void {
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), ['typ' => $type]),
+    ])->assertOk();
+})->with(['Logout+JWT', 'application/logout+jwt', 'Application/Logout+Jwt']);
+
+/**
+ * @return array<string, mixed>
+ */
+function jwtHeader(string $token): array
+{
+    return (array) json_decode(JWT::urlsafeB64Decode(explode('.', $token)[0]), true);
+}
+
+it('refuses a logout_token whose header has no typ member', function (): void {
+    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), isTypeOmitted: true);
+    expect(jwtHeader($logoutToken))->not->toHaveKey('typ');
+
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])
+        ->assertStatus(400)
+        ->assertJson(['error_description' => 'logout_token header [typ] is not logout+jwt.']);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+});
+
+it('refuses a logout_token whose logout event value is not a JSON object', function (mixed $value): void {
+    postLogoutToken($this, $this->identityProvider, ['events' => [BackChannelLogoutService::LOGOUT_EVENT => $value]])
+        ->assertStatus(400)
+        ->assertJson(['error_description' => 'logout_token has no back-channel logout event.']);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+})->with(['empty array' => [[]], 'list' => [['a']], 'string' => ['x'], 'true' => [true]]);
+
+it('accepts a logout event whose value is an object with members, next to other events', function (): void {
+    postLogoutToken($this, $this->identityProvider, ['events' => [
+        BackChannelLogoutService::LOGOUT_EVENT => (object) ['note' => 'kept'],
+        'https://example.com/other-event' => [],
+    ]])->assertOk();
+});
+
+it('refuses a logout_token whose typ names another kind of JWT or is malformed', function (array $header): void {
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), $header),
+    ])->assertStatus(400);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+})->with([
+    'JWT' => [['typ' => 'JWT']],
+    'null' => [['typ' => null]],
+    'at+jwt' => [['typ' => 'at+jwt']],
+    'application/at+jwt' => [['typ' => 'application/at+jwt']],
+    'empty' => [['typ' => '']],
+    'suffixed' => [['typ' => 'logout+jwt+extra']],
+    'not a string' => [['typ' => ['logout+jwt']]],
+]);
+
 it('refuses an id_token posted as a logout_token', function (): void {
     $this->post('/auth/oidc/backchannel-logout', [
         'logout_token' => $this->identityProvider->sign($this->identityProvider->idTokenClaims(['nonce' => 'n'])),
@@ -168,19 +229,79 @@ it('refuses a forged signature and a missing token', function (): void {
     $currentKeyId = $this->identityProvider->jwks()['keys'][0]['kid'];
 
     $this->post('/auth/oidc/backchannel-logout', [
-        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), keyId: $currentKeyId, privateKey: $foreignKey),
-    ])->assertStatus(400);
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), ['typ' => 'logout+jwt'], keyId: $currentKeyId, privateKey: $foreignKey),
+    ])->assertStatus(400)->assertJson(['error_description' => 'Token signature is invalid.']);
 
     $this->post('/auth/oidc/backchannel-logout')->assertStatus(400)->assertJson(['error_description' => 'Missing logout_token.']);
 });
 
 it('accepts each jti once', function (): void {
-    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'only-once']));
+    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'only-once']), ['typ' => 'logout+jwt']);
 
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])->assertOk();
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])
         ->assertStatus(400)
         ->assertJson(['error_description' => 'logout_token [jti] was already used.']);
+});
+
+it('stores the jti replay key with its version and digest', function (): void {
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'versioned']), ['typ' => 'logout+jwt']),
+    ])->assertOk();
+
+    expect(OidcLogoutRevocation::query()->sole()->replay_key)->toBe('v2:jti:sha256:'.hash('sha256', 'versioned'));
+});
+
+it('refuses a jti recorded under the legacy bare SHA-256 key, even after erasure cleared the raw jti', function (): void {
+    // A row written by beta.9 or earlier, restored across the upgrade, with its jti erased.
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'sub' => 'erased-subject',
+        'jti' => null,
+        'replay_key' => hash('sha256', 'legacy-jti'),
+        'channel' => 'backchannel',
+        'received_at' => Date::now(),
+        'expires_at' => Date::now()->addHour(),
+    ]);
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'legacy-jti']), ['typ' => 'logout+jwt']),
+    ])->assertStatus(400)->assertJson(['error_description' => 'logout_token [jti] was already used.']);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(1);
+});
+
+it('refuses a signed logout while an erased revocation holds a replay key version it cannot compute', function (): void {
+    // Left by a newer release after an unsupported rollback: the raw jti is erased.
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'jti' => null,
+        'replay_key' => 'v3:jti:sha512:'.hash('sha512', 'maybe-this-token'),
+        'channel' => 'backchannel',
+        'received_at' => Date::now(),
+        'expires_at' => Date::now()->addHour(),
+    ]);
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'maybe-this-token']), ['typ' => 'logout+jwt']),
+    ])->assertStatus(400);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(1);
+});
+
+it('accepts a signed logout once that unknown replay evidence has expired', function (): void {
+    OidcLogoutRevocation::query()->create([
+        'issuer' => $this->identityProvider->issuer,
+        'jti' => null,
+        'replay_key' => 'v3:jti:sha512:'.hash('sha512', 'old-token'),
+        'channel' => 'backchannel',
+        'received_at' => Date::now()->subHours(2),
+        'expires_at' => Date::now()->subHour(),
+    ]);
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'new-token']), ['typ' => 'logout+jwt']),
+    ])->assertOk();
 });
 
 it('answers 404 while SSO is off', function (): void {
@@ -226,6 +347,14 @@ it('accepts a sub, sid and jti of exactly 255 characters', function (): void {
         ->assertOk();
 });
 
+it('rejects logout identifiers with invalid characters without writing a revocation', function (string $claim): void {
+    postLogoutToken($this, $this->identityProvider, [$claim => "logout\x00identifier"])
+        ->assertBadRequest()
+        ->assertJson(['error' => 'invalid_request']);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+})->with(['sub', 'sid', 'jti']);
+
 it('keeps the revocation until the logout token itself expires, plus two minutes', function (): void {
     Date::setTestNow(Date::now()->startOfSecond());
     $tokenExpiresAt = Date::now()->addHours(23)->getTimestamp();
@@ -238,7 +367,7 @@ it('keeps the revocation until the logout token itself expires, plus two minutes
 it('keeps the revocation for the clock leeway past exp when the leeway is longer than two minutes', function (): void {
     // The validator accepts the token until exp + leeway; pruning the row
     // sooner would let a replay through (unique jti only holds while stored).
-    Config::set('oidc.id_token.leeway', 300);
+    Config::set('oidc.id_token.leeway_seconds', 300);
     Date::setTestNow(Date::now()->startOfSecond());
     $tokenExpiresAt = Date::now()->addHours(23)->getTimestamp();
 

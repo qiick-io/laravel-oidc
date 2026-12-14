@@ -19,9 +19,9 @@ concurrency:
 
 jobs:
   package-matrix:
-    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@94753d4fb73913f6b5a3a5d0a685357b70829391 # develop after #295
+    uses: qiick-io/app-ui/.github/workflows/package-matrix.yml@2fa4ea698619ca1e51eb45a616e252af53d3dc45 # develop after #339
     with:
-      app-ui-ref: 94753d4fb73913f6b5a3a5d0a685357b70829391
+      app-ui-ref: 2fa4ea698619ca1e51eb45a616e252af53d3dc45
 
   tests:
     name: PHP ${{ matrix.php }} Laravel ${{ matrix.laravel }} ${{ matrix.dependency-version }}
@@ -107,9 +107,9 @@ jobs:
 
       - run: node tests/Erasure/run.mjs
 
-  # Keep a dedicated 0.2 check. The default matrix can select Outbound 1.x
-  # once a stable tag is available.
-  outbound-0-2:
+  # Test the minimum Outbound version even after newer 1.x releases appear.
+  # Keep the protected check's historical name until its ruleset is updated.
+  outbound-minimum:
     name: Pest on laravel-outbound 0.2
     needs: package-matrix
     runs-on: ubuntu-latest
@@ -131,7 +131,7 @@ jobs:
       - name: Install dependencies
         if: needs.package-matrix.outputs.docs-only != 'true'
         run: |
-          composer require --no-interaction --no-update "qiick/laravel-outbound:^0.2.0-beta.4"
+          composer require --no-interaction --no-update "qiick/laravel-outbound:1.0.0-rc.1"
           composer update --no-interaction --prefer-dist --with-all-dependencies
           composer show qiick/laravel-outbound | grep -E '^versions'
 
@@ -152,9 +152,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - guzzle: '7.8'
+          - guzzle: '7.17.4'
             prefer: lowest
-          - guzzle: '8.5'
+          - guzzle: '8.6.4'
             prefer: stable
     steps:
       - name: Checkout
@@ -173,12 +173,9 @@ jobs:
       - name: Install dependencies
         if: needs.package-matrix.outputs.docs-only != 'true'
         run: |
-          # Packagist advisories block older Guzzle 7 installs; this job exists
-          # to exercise that line under real curl, so advisory blocking is off here only.
-          composer config audit.block-insecure false
           composer require --dev --no-interaction --no-update "orchestra/testbench:^11.0"
           composer require --no-interaction --no-update "illuminate/support:^13.0" "illuminate/http:^13.0" "illuminate/cache:^13.0"
-          composer require --no-interaction --no-update "guzzlehttp/guzzle:^${{ matrix.guzzle }}"
+          composer require --no-interaction --no-update "guzzlehttp/guzzle:${{ matrix.guzzle }}"
           if [ "${{ matrix.prefer }}" = "lowest" ]; then
             composer update --no-interaction --prefer-dist --prefer-lowest --with-all-dependencies
           else
@@ -191,10 +188,9 @@ jobs:
         run: vendor/bin/pest --group=real-transport --fail-on-empty-test-suite
 
   # Per-class mutation gate over every class with logic in src/ (packages 1.0
-  # checklist item 3): one pest --mutate per class, split round-robin across
-  # parallel shards so no job runs near its timeout. The shard count is the
-  # matrix length only (strategy.job-total): add a leg before the longest
-  # shard passes 30 minutes.
+  # checklist item 3): one pest --mutate per class. The last shard runs the
+  # service provider on its own. Other shards split the remaining classes
+  # round-robin. The matrix length (strategy.job-total) is the shard count.
   mutation-shards:
     name: Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: package-matrix
@@ -203,7 +199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - name: Checkout
         if: needs.package-matrix.outputs.mutate-scope == 'all' || needs.package-matrix.outputs.mutate-classes != '[]'
@@ -368,7 +364,7 @@ jobs:
           extensions: bcmath, intl, pcntl, pdo_sqlite, zip
 
       - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: npm
@@ -392,7 +388,6 @@ jobs:
           SIGNACULUM_DIR: ${{ github.workspace }}/.signaculum
           SIGNACULUM_URL: http://127.0.0.1:8090
           SIGNACULUM_PORT: '8090'
-          BACKCHANNEL_PORT: '8091'
           SIGNACULUM_RUN_STATE_DIR: ${{ runner.temp }}/laravel-oidc-signaculum-run
           SIGNACULUM_CREDENTIALS: ${{ runner.temp }}/laravel-oidc-signaculum-run/credentials.json
           SIGNACULUM_BACKCHANNEL_CAPTURE: ${{ runner.temp }}/laravel-oidc-signaculum-logout-token.txt
@@ -404,16 +399,19 @@ jobs:
         run: |
           # shellcheck disable=SC1090
           source "${SIGNACULUM_RUN_STATE_DIR}/env.sh"
-          php -S "127.0.0.1:${BACKCHANNEL_PORT}" tests/Fixtures/signaculum/backchannel-receiver.php > "${RUNNER_TEMP}/backchannel-receiver.log" 2>&1 &
-          (cd "${SIGNACULUM_DIR}" && php artisan serve --host=127.0.0.1 --port="${SIGNACULUM_PORT}") > "${RUNNER_TEMP}/signaculum-serve.log" 2>&1 &
+          # Signaculum only delivers to HTTPS port 443. Let the unprivileged receiver bind on this runner.
+          sudo sysctl -w net.ipv4.ip_unprivileged_port_start=443
+          node tests/Fixtures/signaculum/backchannel-receiver.mjs > "${RUNNER_TEMP}/backchannel-receiver.log" 2>&1 &
+          (cd "${SIGNACULUM_DIR}" && PHP_INI_SCAN_DIR="${SIGNACULUM_PHP_INI_SCAN_DIR}" php artisan serve --no-reload --host=127.0.0.1 --port="${SIGNACULUM_PORT}") > "${RUNNER_TEMP}/signaculum-serve.log" 2>&1 &
           for _attempt in $(seq 1 60); do
             discovery_status="$(curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' "${SIGNACULUM_URL}/.well-known/openid-configuration" || true)"
-            if [[ "${discovery_status}" == 200 ]]; then
+            receiver_status="$(curl --silent --max-time 2 --cacert "${SIGNACULUM_BACKCHANNEL_CERTIFICATE}" --output /dev/null --write-out '%{http_code}' https://127.0.0.1/health || true)"
+            if [[ "${discovery_status}" == 200 && "${receiver_status}" == 204 ]]; then
               exit 0
             fi
             sleep 2
           done
-          printf 'Signaculum discovery did not become ready (HTTP %s).\n' "${discovery_status}" >&2
+          printf 'Signaculum discovery (HTTP %s) or back-channel receiver (HTTP %s) did not become ready.\n' "${discovery_status}" "${receiver_status}" >&2
           exit 1
 
       - name: Pest (Signaculum)
@@ -484,14 +482,17 @@ jobs:
 
   # The qiick standards pack (agent files, architecture test) must match app-ui.
   app-ui-drift:
-    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@94753d4fb73913f6b5a3a5d0a685357b70829391 # develop after #295
+    uses: qiick-io/app-ui/.github/workflows/drift-check.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
     with:
       standards: true
       registry: false
 
+  reuse:
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
+
   nightly-failure:
     name: Report nightly failure
-    needs: [php-matrix, erasure, outbound-0-2, real-transport, mutate, databases, keycloak, signaculum, zitadel, app-ui-drift]
+    needs: [php-matrix, erasure, outbound-minimum, real-transport, mutate, databases, keycloak, signaculum, zitadel, app-ui-drift, reuse]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5

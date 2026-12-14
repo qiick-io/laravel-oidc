@@ -247,7 +247,7 @@ it('honours key_ops when the JWKS sets it', function (mixed $keyOperations, bool
 it('skips a cached JWKS entry that is not a key object', function (): void {
     $privateKey = rsaKey(2048);
     $identityProvider = serveJwks([rsaJwk($privateKey, 'rsa-key')], 'RS256');
-    $cacheKey = 'oidc:jwks:'.hash('sha256', KEY_POLICY_JWKS_URI);
+    $cacheKey = 'oidc:v1:jwks:'.hash('sha256', KEY_POLICY_JWKS_URI);
     cache()->put($cacheKey, ['not-a-key', rsaJwk($privateKey, 'rsa-key')], 3600);
     // No refetch may rescue the lookup: the cached set alone must be read correctly.
     cache()->put("{$cacheKey}:refetch", true, 3600);

@@ -16,12 +16,14 @@ use Throwable;
  * only lives for the current request (userinfo) and is not stored.
  *
  * Trust-sensitive claims (`auth_time`, `amr`, `acr`) are read from this
- * validated id_token payload only (OIDC Core 2; standards review M2).
+ * validated id_token payload only (OIDC Core 2).
  */
 final readonly class AuthenticatedIdentityData
 {
     /**
-     * @param  array<string, mixed>  $claims  the validated id_token claims
+     * PHP decodes numeric JSON claim names as integer array keys.
+     *
+     * @param  array<array-key, mixed>  $claims  verified claims plus permitted UserInfo claims
      * @param  bool  $isRequestedAuthenticationContextMet  false when the login asked for an `acr` and the
      *                                                     id_token has none of the requested values
      */

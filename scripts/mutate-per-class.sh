@@ -3,10 +3,10 @@
 # (default 95) on its own. One pest --mutate invocation per class (pcov).
 # Never --covered-only, never || true, and no @pest-mutate-ignore in src/.
 #
-# CI splits the list into parallel shards: MUTATE_SHARD=i MUTATE_SHARDS=n runs
-# the classes at positions i, i+n, i+2n, ... (1-based). Without them, every
-# class runs, as locally. The shared PR plan can restrict the same list to
-# changed source paths through MUTATE_SCOPE=changed and MUTATE_CLASSES.
+# CI reserves the final shard for OidcServiceProvider and distributes the
+# remaining classes round-robin by list position. With one shard, every class
+# runs. The shared PR plan can restrict the same list to changed source paths
+# through MUTATE_SCOPE=changed and MUTATE_CLASSES.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -45,9 +45,9 @@ if ! [[ "${shards}" =~ ^[1-9][0-9]*$ && "${shard}" =~ ^[1-9][0-9]*$ ]] || (( sha
 fi
 
 classes=(
-  'Qiick\Oidc\Console\ConfigureOidcCommand'
-  'Qiick\Oidc\Console\ImportLegacySubjectsCommand'
-  'Qiick\Oidc\Console\PruneLogoutRevocationsCommand'
+  'Qiick\Oidc\Console\Commands\ConfigureOidcCommand'
+  'Qiick\Oidc\Console\Commands\ImportLegacySubjectsCommand'
+  'Qiick\Oidc\Console\Commands\PruneLogoutRevocationsCommand'
   'Qiick\Oidc\Data\AuthenticatedIdentityData'
   'Qiick\Oidc\Data\DiscoveryDocumentData'
   'Qiick\Oidc\Data\IdentitySessionData'
@@ -65,28 +65,35 @@ classes=(
   'Qiick\Oidc\Laravel\OidcServiceProvider'
   'Qiick\Oidc\Listeners\EnforceSsoOnlyListener'
   'Qiick\Oidc\Listeners\PromotePendingIdentityListener'
+  'Qiick\Oidc\Listeners\RecordFortifySecondFactorListener'
   'Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait'
+  'Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait'
   'Qiick\Oidc\Models\OidcLogoutRevocation'
   'Qiick\Oidc\Models\UserIdentity'
   'Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository'
+  'Qiick\Oidc\Repositories\ConfigSsoSettingsRepository'
   'Qiick\Oidc\Services\AuthorizationCodeFlowService'
   'Qiick\Oidc\Services\BackChannelLogoutService'
   'Qiick\Oidc\Services\Concerns\ChecksTwoFactorSecretTrait'
   'Qiick\Oidc\Services\DiscoveryService'
   'Qiick\Oidc\Services\EloquentUserProvisioningService'
   'Qiick\Oidc\Services\FortifySecondFactorChallengeService'
+  'Qiick\Oidc\Services\FrontChannelLogoutService'
   'Qiick\Oidc\Services\IdTokenValidatorService'
+  'Qiick\Oidc\Services\IdentityIdentifierService'
   'Qiick\Oidc\Services\IdentityProviderHttpService'
   'Qiick\Oidc\Services\IdentitySessionService'
   'Qiick\Oidc\Services\JwksService'
   'Qiick\Oidc\Services\JwtValidatorService'
   'Qiick\Oidc\Services\MultiFactorClaimService'
   'Qiick\Oidc\Services\OidcLoginService'
+  'Qiick\Oidc\Services\OidcSchemaService'
   'Qiick\Oidc\Services\RoleBreakGlassPolicyService'
   'Qiick\Oidc\Services\RoleMappingService'
   'Qiick\Oidc\Services\RpInitiatedLogoutService'
   'Qiick\Oidc\Services\SessionRevocationService'
   'Qiick\Oidc\Services\SpatieRoleSynchronizationService'
+  'Qiick\Oidc\Services\SsoLoginAuthorizationService'
   'Qiick\Oidc\Services\SsoOnlyModeService'
   'Qiick\Oidc\Services\UserLinkingService'
   'Qiick\Oidc\Services\UserinfoService'
@@ -94,17 +101,25 @@ classes=(
   'Qiick\Oidc\Enums\LoginRefusalReasonEnum'
   'Qiick\Oidc\Erasure\ErasureReport'
   'Qiick\Oidc\Erasure\OidcEraser'
-  'Qiick\Oidc\Console\CheckOidcCommand'
+  'Qiick\Oidc\Export\OidcExporter'
+  'Qiick\Oidc\Console\Commands\CheckOidcCommand'
 )
 
 status=0
 
 for index in "${!classes[@]}"; do
-  if (( index % shards != shard - 1 )); then
-    continue
+  class="${classes[$index]}"
+  if (( shards > 1 )); then
+    class_shard=$(( index % (shards - 1) + 1 ))
+    if [[ "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
+      # Its mutants rerun most feature tests and take over 30 minutes in CI.
+      class_shard=$shards
+    fi
+    if (( class_shard != shard )); then
+      continue
+    fi
   fi
 
-  class="${classes[$index]}"
   relative_path="${class#Qiick\\Oidc\\}"
   source_path="src/${relative_path//\\//}.php"
   if [[ "$scope" == changed && $'\n'"$selected_paths"$'\n' != *$'\n'"$source_path"$'\n'* ]]; then
@@ -119,6 +134,11 @@ for index in "${!classes[@]}"; do
   if [[ "$class" == 'Qiick\Oidc\Enums\LoginRefusalReasonEnum' ]]; then
     # Pest currently produces zero mutants for the enum's literal match arms.
     # The feature suite checks every case, and any future mutants still need 95%.
+    class_options+=(--ignore-min-score-on-zero-mutations)
+  fi
+  if [[ "$class" == 'Qiick\Oidc\Services\SsoLoginAuthorizationService' ]]; then
+    # Only array writes, isset() and unset(), which Pest does not mutate.
+    # SsoOnlyModeTest checks guard, user and one-time use; future mutants still need 95%.
     class_options+=(--ignore-min-score-on-zero-mutations)
   fi
   echo "==> mutate ${class} (min=${min}, shard ${shard}/${shards})"

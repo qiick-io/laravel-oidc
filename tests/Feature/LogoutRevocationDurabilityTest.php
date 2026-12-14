@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Scope;
 use Illuminate\Database\QueryException;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
@@ -15,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Data\LogoutTokenData;
+use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
@@ -153,6 +155,68 @@ it('still revokes after a cache flush because only the table answers not-revoked
         ->withSession(durableSsoSession('fake-session-1'))
         ->get('/probe')
         ->assertSeeText('guest');
+});
+
+it('keeps revocations effective with a cold cache in the app time zone', function (string $timezone, ?string $logoutSessionId, int $sessionAgeMinutes, int $minutesAfterLogout): void {
+    $previousTimezone = date_default_timezone_get();
+    Config::set('app.timezone', $timezone);
+    date_default_timezone_set($timezone);
+
+    try {
+        Config::set('session.lifetime', 120);
+        Date::setTestNow(Date::parse('2026-12-06T14:00:00Z'));
+        $authenticatedAt = Date::now()->subMinutes($sessionAgeMinutes)->getTimestamp();
+        $this->post('/auth/oidc/backchannel-logout', [
+            'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims([
+                'sid' => $logoutSessionId,
+                'sub' => $logoutSessionId === null ? 'fake-subject-1' : null,
+            ]), ['typ' => 'logout+jwt']),
+        ])->assertOk();
+
+        $row = OidcLogoutRevocation::query()->sole();
+        expect($row->getRawOriginal('received_at'))->toBe('2026-12-06 14:00:00')
+            ->and($row->getRawOriginal('expires_at'))->toBe('2026-12-06 16:00:00')
+            ->and($row->getRawOriginal('created_at'))->toBe('2026-12-06 14:00:00')
+            ->and($row->getRawOriginal('updated_at'))->toBe('2026-12-06 14:00:00')
+            ->and($row->received_at->toIso8601String())->toBe('2026-12-06T14:00:00+00:00')
+            ->and($row->expires_at->toIso8601String())->toBe('2026-12-06T16:00:00+00:00');
+
+        Cache::flush();
+        $this->travel($minutesAfterLogout)->minutes();
+        $session = durableSsoSession($logoutSessionId ?? 'subject-session', authenticatedAt: $authenticatedAt);
+
+        // Check a second request too, after the first warmed the cache from the ledger.
+        for ($requestNumber = 0; $requestNumber < 2; $requestNumber++) {
+            $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
+                ->withSession($session)
+                ->get('/probe')->assertOk()->assertSeeText('guest');
+        }
+    } finally {
+        date_default_timezone_set($previousTimezone);
+    }
+})->with([
+    'subject only in UTC' => ['UTC', null, 60, 1],
+    'subject only west of UTC' => ['America/New_York', null, 60, 1],
+    'session only in UTC' => ['UTC', 'fake-session-1', 1, 90],
+    'session only east of UTC' => ['Europe/Rome', 'fake-session-1', 1, 90],
+]);
+
+it('refuses a revoked session on a protected route outside web when the middleware is installed', function (): void {
+    Route::middleware([StartSession::class, 'auth', EnsureOidcSessionIsActiveMiddleware::class])
+        ->get('/api/me', fn () => 'protected response');
+
+    $user = new GenericUser(['id' => 1, 'remember_token' => null]);
+    $session = durableSsoSession(authenticatedAt: Date::now()->subMinute()->getTimestamp());
+
+    $this->actingAs($user)->withSession($session)
+        ->getJson('/api/me')->assertOk()->assertSeeText('protected response');
+
+    $this->post('/auth/oidc/backchannel-logout', [
+        'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), ['typ' => 'logout+jwt']),
+    ])->assertOk();
+
+    $this->actingAs($user)->withSession($session)
+        ->getJson('/api/me')->assertUnauthorized()->assertDontSeeText('protected response');
 });
 
 it('treats a failed table read as revoked and logs only the exception type', function (): void {

@@ -32,10 +32,12 @@ use Symfony\Component\HttpFoundation\Response;
  *   git -C ../signaculum-core worktree add /tmp/signaculum-oidc-e2e origin/develop
  *   SIGNACULUM_DIR=/tmp/signaculum-oidc-e2e bash tests/Fixtures/signaculum/prepare.sh
  *   source "${TMPDIR:-/tmp}/laravel-oidc-signaculum-run/env.sh"
- *   php -S 127.0.0.1:${BACKCHANNEL_PORT} tests/Fixtures/signaculum/backchannel-receiver.php &
- *   (cd "${SIGNACULUM_DIR}" && php artisan serve --host=127.0.0.1 --port="${SIGNACULUM_PORT}") &
+ *   node tests/Fixtures/signaculum/backchannel-receiver.mjs &
+ *   (cd "${SIGNACULUM_DIR}" && PHP_INI_SCAN_DIR="${SIGNACULUM_PHP_INI_SCAN_DIR}" php artisan serve --no-reload --host=127.0.0.1 --port="${SIGNACULUM_PORT}") &
  *   vendor/bin/pest --group=signaculum
  *
+ * The receiver binds to loopback HTTPS port 443 with a throwaway certificate.
+ * Local runs need permission to bind that port.
  * The browser step is Guzzle: Fortify login (+ optional TOTP), then the
  * first-party authorize redirect back to the package callback.
  */
@@ -47,7 +49,7 @@ pest()->group('signaculum');
  *   issuer: string,
  *   client_id: string,
  *   client_secret: string,
- *   organization_slug: string,
+ *   organisation_id: string,
  *   users: array{ada: array{email: string, password: string}, mfa: array{email: string, password: string, totp_secret: string}}
  * }
  */
@@ -56,7 +58,7 @@ function signaculumCredentials(): array
     $path = getenv('SIGNACULUM_CREDENTIALS');
 
     if (is_string($path) && $path !== '' && is_file($path)) {
-        /** @var array{issuer: string, client_id: string, client_secret: string, organization_slug: string, users: array{ada: array{email: string, password: string}, mfa: array{email: string, password: string, totp_secret: string}}} $credentials */
+        /** @var array{issuer: string, client_id: string, client_secret: string, organisation_id: string, users: array{ada: array{email: string, password: string}, mfa: array{email: string, password: string, totp_secret: string}}} $credentials */
         $credentials = json_decode((string) file_get_contents($path), true, 512, JSON_THROW_ON_ERROR);
 
         return $credentials;
@@ -65,18 +67,18 @@ function signaculumCredentials(): array
     $issuer = getenv('SIGNACULUM_URL');
     $clientId = getenv('SIGNACULUM_CLIENT_ID');
     $clientSecret = getenv('SIGNACULUM_CLIENT_SECRET');
-    $organizationSlug = getenv('SIGNACULUM_ORG_SLUG') ?: 'acme';
+    $organisationId = getenv('SIGNACULUM_ORGANISATION_ID');
     $totpSecret = getenv('SIGNACULUM_TOTP_SECRET');
 
-    if (! is_string($issuer) || $issuer === '' || ! is_string($clientId) || $clientId === '' || ! is_string($clientSecret) || $clientSecret === '') {
-        throw new RuntimeException('Signaculum credentials are missing (SIGNACULUM_CREDENTIALS or SIGNACULUM_URL/CLIENT_ID/CLIENT_SECRET).');
+    if (! is_string($issuer) || $issuer === '' || ! is_string($clientId) || $clientId === '' || ! is_string($clientSecret) || $clientSecret === '' || ! is_string($organisationId) || $organisationId === '') {
+        throw new RuntimeException('Signaculum credentials are missing (SIGNACULUM_CREDENTIALS or SIGNACULUM_URL/CLIENT_ID/CLIENT_SECRET/ORGANISATION_ID).');
     }
 
     return [
         'issuer' => rtrim($issuer, '/'),
         'client_id' => $clientId,
         'client_secret' => $clientSecret,
-        'organization_slug' => is_string($organizationSlug) ? $organizationSlug : 'acme',
+        'organisation_id' => $organisationId,
         'users' => [
             'ada' => ['email' => 'ada@example.com', 'password' => 'password'],
             'mfa' => [
@@ -364,14 +366,14 @@ beforeEach(function (): void {
     Config::set('oidc.client_id', $credentials['client_id']);
     Config::set('oidc.client_secret', $credentials['client_secret']);
     Config::set('oidc.http.allow_private_hosts', true);
-    Config::set('oidc.jit', true);
+    Config::set('oidc.provision_users', true);
     Config::set('oidc.scopes', ['openid', 'profile', 'email', 'qiick.orgs']);
     Config::set('oidc.userinfo', true);
     Config::set('oidc.post_logout_redirect_uri', 'http://localhost/');
     Config::set('oidc.roles', [
         'enabled' => true,
         'claim' => 'orgs',
-        'organization' => $credentials['organization_slug'],
+        'organisation' => $credentials['organisation_id'],
         'map' => [
             'admin' => 'admin',
             'member' => 'editor',

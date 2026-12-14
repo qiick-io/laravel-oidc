@@ -37,7 +37,7 @@ No module failed and none warned, so no `[conformance]` issue was opened for thi
 ### What the harness does differently from an application
 
 - **One linked user.** The suite's user has `email_verified: false`. JIT provisioning and auto-linking refuse that by design, so `conformance/harness/seed.php` links the suite's `sub` to a local user (step 1 of the linking rules).
-- **Cache flush per module.** Every suite module publishes new signing keys at the same issuer within seconds. The package caches the JWKS and refetches on an unknown `kid` at most once per `oidc.cache.jwks_refetch_cooldown` (30 s), so `/harness/reset` clears the cache before each module. The key-rotation modules run without that reset, and they pass.
+- **Cache flush per module.** Every suite module publishes new signing keys at the same issuer within seconds. The package caches the JWKS and refetches on an unknown `kid` at most once per `oidc.cache.jwks_refetch_cooldown_seconds` (30 s), so `/harness/reset` clears the cache before each module. The key-rotation modules run without that reset, and they pass.
 - **Discovery-only modules.** `oidcc-client-test-discovery-openid-config` and `-jwks-uri-keys` finish as soon as discovery and the JWKS are fetched. The driver calls `/harness/discover`, which fetches them through `DiscoveryService` and `JwksService`, instead of a full login, which the finished module would report as an illegal state change.
 - **TLS.** The suite's certificate is issued to `localhost`. The RP container forwards `localhost:8443` to the suite and trusts that certificate through `curl.cainfo`, and `OIDC_DISCOVERY_BASE` / `OIDC_SERVER_ORIGIN` point server-side calls there while the issuer stays `https://nginx:8443/...`. Certificate checks are never switched off.
 
@@ -47,7 +47,7 @@ Prerequisites: Docker. Everything runs in containers on the suite's Compose netw
 
 1. **Suite.** Clone `https://gitlab.com/openid/conformance-suite.git` at a release tag (this run: `release-v5.1.43`) and build it in a container with a named Maven volume:
    `docker run --rm -v oidf-m2:/root/.m2 -v "$PWD":/src -w /src maven:3-eclipse-temurin-21 mvn -B -q -DskipTests package`.
-2. **Harness app.** Next to this checkout (a directory named `laravel-oidc`): `composer create-project laravel/laravel rp-app`, then in `rp-app`: `composer config repositories.oidc path ../laravel-oidc`, `composer require "qiick/laravel-oidc:*@dev"`, `php artisan vendor:publish --tag=oidc-config`, set `APP_URL=http://rp:8000` in `.env`, copy `conformance/harness/web.php` over `routes/web.php`, and copy `conformance/harness/seed.php` to the app root.
+2. **Harness app.** Next to this checkout (a directory named `laravel-oidc`), run `composer create-project laravel/laravel rp-app`. From `rp-app`, run `composer config repositories.oidc path ../laravel-oidc`, `composer require 'qiick/laravel-oidc:*@dev' 'qiick/laravel-outbound:^1.0.0-rc.1'` and `php artisan vendor:publish --tag=oidc-config`. Set `enabled`, `frontchannel_logout.enabled` and `http.allow_private_hosts` to `true` in the published `config/oidc.php`. The HTTP setting permits the harness's loopback connection to the suite. Set `APP_URL=http://rp:8000` in `.env`, copy `conformance/harness/web.php` over `routes/web.php`, and copy `conformance/harness/seed.php` to the app root.
 3. **Start**, from the suite directory, with the absolute paths exported:
 
     ```bash

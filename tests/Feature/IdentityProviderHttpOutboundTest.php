@@ -64,13 +64,13 @@ it('maps every UnsafeUrl reason to the public OIDC exception wording', function 
     'disallowed address' => [
         'https://idp.example.com/token',
         ['idp.example.com' => ['10.0.0.5']],
-        'OIDC endpoint host [idp.example.com] resolves to a disallowed address. Set OIDC_ALLOW_PRIVATE_HOSTS=true only for an IdP on a private network.',
+        'OIDC endpoint host [idp.example.com] resolves to a disallowed address. Use oidc.http.allow_private_hosts only in local development config.',
     ],
     'invalid spelling' => ['https://[not:an:ip]/token', [], 'OIDC endpoint host [[not:an:ip]] is invalid.'],
     'private loopback literal' => [
         'https://127.0.0.1/token',
         [],
-        'OIDC endpoint host [127.0.0.1] is not allowed (private, loopback or metadata address). Set OIDC_ALLOW_PRIVATE_HOSTS=true only for an IdP on a private network.',
+        'OIDC endpoint host [127.0.0.1] is not allowed (private, loopback or metadata address). Use oidc.http.allow_private_hosts only in local development config.',
     ],
 ]);
 
