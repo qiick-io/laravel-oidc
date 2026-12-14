@@ -2,6 +2,8 @@
 
 Date: 2026-12-14
 
+Pull request: [#206](https://github.com/qiick-io/laravel-oidc/pull/206)
+
 ## Context
 
 OIDC 1.0.0-rc.1 requires phpseclib 3, while Passport 13.12.0
