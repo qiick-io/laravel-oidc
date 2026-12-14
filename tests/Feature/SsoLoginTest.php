@@ -12,6 +12,7 @@ use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
 use Qiick\Oidc\Events\OidcIdentityLinkedEvent;
 use Qiick\Oidc\Events\OidcLoginSucceededEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
+use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
@@ -68,6 +69,26 @@ it('lets a host resolve and provision a verified identity without a callback', f
     expect($linkedIdentity->user?->getAuthIdentifier())->toBe(User::query()->sole()->id)
         ->and($linkedIdentity->subject)->toBe($identity->subject);
 });
+
+it('refuses invalid account identifiers before the linking service queries the database', function (string $claim, string $value): void {
+    fakeProvider(['auto_link' => true, 'provision_users' => true]);
+    $claims = ['iss' => 'https://idp.example.com/realms/test', 'sub' => 'subject', 'email' => 'ada@example.com', 'email_verified' => true, 'sid' => null, $claim => $value];
+    $identity = new AuthenticatedIdentityData($claims['iss'], $claims['sub'], $claims, '', '', $claims['sid']);
+    $queries = [];
+    DB::listen(function (QueryExecuted $query) use (&$queries): void {
+        $queries[] = $query->sql;
+    });
+
+    expect(fn () => app(UserLinkingService::class)->resolve($identity))
+        ->toThrow(InvalidTokenException::class, 'account-linking claim contains invalid characters')
+        ->and($queries)->toBe([]);
+})->with([
+    'issuer' => ['iss', "https://idp.example.com/a\tb"],
+    'subject' => ['sub', "subject\x00identifier"],
+    'session id' => ['sid', "session\x7Fidentifier"],
+    'email' => ['email', "\x00ada@example.com"],
+    'email verification' => ['email_verified', "tr\u{0085}ue"],
+]);
 
 it('regenerates the session and sets no remember cookie by default', function (): void {
     $identityProvider = fakeProvider();

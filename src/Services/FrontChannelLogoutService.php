@@ -45,6 +45,11 @@ final readonly class FrontChannelLogoutService
             throw new InvalidCallbackException('Front-channel logout [sid] has leading or trailing whitespace.');
         }
 
+        // FCL §2 uses the complete issuer and session ID to identify a session.
+        if (IdentityIdentifierService::hasInvalidCharacters($issuer) || IdentityIdentifierService::hasInvalidCharacters($sessionId)) {
+            throw new InvalidCallbackException('Front-channel logout [iss] or [sid] contains invalid characters.');
+        }
+
         // An app repository can say enabled yet fail to build its settings.
         try {
             $configuredIssuer = $this->configurationRepository->configuration()->issuer;

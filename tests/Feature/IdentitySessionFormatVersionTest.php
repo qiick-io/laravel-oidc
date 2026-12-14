@@ -92,6 +92,9 @@ it('refuses a payload missing or mistyping any required field', function (string
 })->with([
     'issuer' => ['issuer', null],
     'subject' => ['subject', 42],
+    'issuer with invalid characters' => ['issuer', "https://idp.example.com/a\tb"],
+    'subject with invalid characters' => ['subject', "subject\x00identifier"],
+    'session ID with invalid characters' => ['session_id', "session\u{0085}identifier"],
     'id_token' => ['id_token', ['header.payload.signature']],
     'authenticated_at' => ['authenticated_at', '1700000000'],
     'amr not a list' => ['amr', 'mfa'],
