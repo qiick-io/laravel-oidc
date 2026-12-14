@@ -176,16 +176,32 @@ function jwtHeader(string $token): array
     return (array) json_decode(JWT::urlsafeB64Decode(explode('.', $token)[0]), true);
 }
 
-it('refuses a logout_token whose header has no typ member', function (): void {
+it('ends the local session for a valid logout_token whose header has no typ member', function (): void {
     $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), isTypeOmitted: true);
     expect(jwtHeader($logoutToken))->not->toHaveKey('typ');
 
-    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])
-        ->assertStatus(400)
-        ->assertJson(['error_description' => 'logout_token header [typ] is not logout+jwt.']);
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])->assertOk();
 
-    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+    expect(OidcLogoutRevocation::query()->count())->toBe(1);
+
+    $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
+        ->withSession(ssoSession())
+        ->get('/probe')
+        ->assertSeeText('guest');
 });
+
+it('enforces the logout event and nonce checks when typ is absent', function (array $overrides, string $reason): void {
+    $claims = $this->identityProvider->logoutTokenClaims($overrides);
+    $logoutToken = $this->identityProvider->sign($claims, isTypeOmitted: true);
+
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])
+        ->assertBadRequest()
+        ->assertJson(['error_description' => $reason]);
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
+})->with([
+    'no logout event' => [['events' => null], 'logout_token has no back-channel logout event.'],
+    'nonce present' => [['nonce' => 'login-nonce'], 'logout_token must not contain [nonce].'],
+]);
 
 it('refuses a logout_token whose logout event value is not a JSON object', function (mixed $value): void {
     postLogoutToken($this, $this->identityProvider, ['events' => [BackChannelLogoutService::LOGOUT_EVENT => $value]])
