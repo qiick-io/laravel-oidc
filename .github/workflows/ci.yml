@@ -107,9 +107,9 @@ jobs:
 
       - run: node tests/Erasure/run.mjs
 
-  # Keep a dedicated 0.2 check. The default matrix can select Outbound 1.x
-  # once a stable tag is available.
-  outbound-0-2:
+  # Test the minimum Outbound version even after newer 1.x releases appear.
+  # Keep the protected check's historical name until its ruleset is updated.
+  outbound-minimum:
     name: Pest on laravel-outbound 0.2
     needs: package-matrix
     runs-on: ubuntu-latest
@@ -131,7 +131,7 @@ jobs:
       - name: Install dependencies
         if: needs.package-matrix.outputs.docs-only != 'true'
         run: |
-          composer require --no-interaction --no-update "qiick/laravel-outbound:^0.2.0-beta.4"
+          composer require --no-interaction --no-update "qiick/laravel-outbound:1.0.0-rc.1"
           composer update --no-interaction --prefer-dist --with-all-dependencies
           composer show qiick/laravel-outbound | grep -E '^versions'
 
@@ -487,9 +487,12 @@ jobs:
       standards: true
       registry: false
 
+  reuse:
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
+
   nightly-failure:
     name: Report nightly failure
-    needs: [php-matrix, erasure, outbound-0-2, real-transport, mutate, databases, keycloak, signaculum, zitadel, app-ui-drift]
+    needs: [php-matrix, erasure, outbound-minimum, real-transport, mutate, databases, keycloak, signaculum, zitadel, app-ui-drift, reuse]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -18,6 +18,16 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.17.4 on the 7.x line or 8.6.4 on the 8.x line.
 
+### Outbound and local IdP hosts
+
+The first release candidate requires `qiick/laravel-outbound:^1.0.0-rc.1`.
+Remove `OIDC_ALLOW_PRIVATE_HOSTS` from the environment and any published
+`config/oidc.php`, then clear and rebuild the config cache. The upgrade
+rejects the old variable during config loading. For local development with a
+private or HTTP identity provider, set `oidc.http.allow_private_hosts` to
+`true` in local configuration. In deployed environments, use an HTTPS IdP
+address that the package's public-address guard can reach.
+
 ### Logout token type
 
 The back-channel endpoint now accepts a `logout_token` only when its header `typ` is `logout+jwt` (OIDC Back-Channel Logout 1.0 §2.4). There is no setting to relax this. An IdP that sends `typ: JWT` or no `typ` has its logouts refused: the endpoint answers `400 invalid_request`, stores no revocation, and **local sessions stay active after the user signs out at the IdP**.
@@ -43,6 +53,7 @@ Published betas are disposable. The changes are folded into the two create migra
 | `user_identities` | `format_version` is renamed `schema_version` (the fleet's name for a row-format version). |
 | `user_identities` | `provider_key` is `NOT NULL` with default `'default'`; the unique keys are (`issuer`, `subject`) and (`user_id`, `issuer`, `provider_key`). |
 | `user_identities` | `last_id_token_alg` is nullable `TEXT` with room for longer signing algorithm identifiers. |
+| `user_identities` | `name_at_link` and `preferred_username_at_link` are nullable `TEXT`. New snapshots retain up to 1024 characters. `last_acr` remains `VARCHAR(255)`. |
 | both | `issuer`, `subject`, `sid`, `sub` and `jti` use the NO PAD binary collation on MySQL (`utf8mb4_0900_bin`) and MariaDB (`utf8mb4_nopad_bin`) instead of `utf8mb4_bin`, so a trailing space no longer folds two identifiers into one. |
 | `oidc_logout_revocations` | `replay_key` is `VARCHAR(255)` instead of `CHAR(64)`; new rows store `v2:jti:sha256:<hex>` or `v2:sid:sha256:<hex>`. Restored rows keep their legacy keys, which are still enforced ([docs/stored-formats.md](./docs/stored-formats.md)). |
 | both | Every date column (`last_login_at`, `last_auth_time_at`, `received_at`, `created_at`, `updated_at`) is `DATETIME` instead of MySQL `TIMESTAMP`, which ends on 2038-01-19. |
@@ -160,9 +171,8 @@ The package migrations still load by default. An app that publishes them
 
 ## From any beta to 1.0.0-beta.9, in one pass
 
-Before adopting the first release candidate or stable 1.0, move the host to
-stable `qiick/laravel-outbound:^1.0`. The commands below target the beta line.
-See [OIDC issue #82](https://github.com/qiick-io/laravel-oidc/issues/82).
+The commands below target the beta line. Follow the [current upgrade
+notes](#unreleased) when preparing for the first release candidate.
 
 1. Update OIDC and Outbound together. If the app still uses the Outbound beta, require it explicitly in the root project.
 

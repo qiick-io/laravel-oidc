@@ -54,7 +54,6 @@ services:
             # local forward to nginx and trusts that certificate, instead of skipping TLS checks.
             OIDC_DISCOVERY_BASE: https://localhost:8443/test/a/${RP_ALIAS}/
             OIDC_SERVER_ORIGIN: https://localhost:8443
-            OIDC_ALLOW_PRIVATE_HOSTS: 'true'
         depends_on: [nginx]
         entrypoint:
             - /bin/sh

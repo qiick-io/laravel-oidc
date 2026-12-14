@@ -34,20 +34,18 @@ OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mappi
 - PHP 8.4 or later in the 8.x series (`^8.4` in `composer.json`)
 - Laravel 12 or 13 (`illuminate/*` `^12.0 || ^13.0`)
 - A host user table with a bigint `id` for the identity foreign key
-- `qiick/laravel-outbound` `^0.2.0-beta.5 || ^1.0` on `develop`
+- `qiick/laravel-outbound` `^1.0.0-rc.1` on `develop`
 
 CI runs Pest on every cell of PHP 8.4/8.5 × Laravel 12/13 × lowest/stable, plus end-to-end jobs against Keycloak 26, Signaculum and Zitadel.
 
 ## Installation
 
-**1.0 release blocker.** The first release candidate and stable 1.0 require
-stable `qiick/laravel-outbound:^1.0`. Outbound 1.0 must ship first. See
-[OIDC issue #82](https://github.com/qiick-io/laravel-oidc/issues/82).
-
-To install the latest tagged beta with a compatible Outbound beta:
+Once Laravel OIDC 1.0.0-rc.1 is published, install it with Outbound 1.0.0-rc.1
+or a compatible 1.x release. Listing both packages permits Composer to select
+their release candidates in a project that defaults to stable versions.
 
 ```bash
-composer require 'qiick/laravel-oidc:1.0.0-beta.9' 'qiick/laravel-outbound:^0.2.0-beta.5@beta'
+composer require 'qiick/laravel-oidc:^1.0.0-rc.1' 'qiick/laravel-outbound:^1.0.0-rc.1'
 php artisan vendor:publish --tag=oidc-config
 php artisan migrate   # user_identities and oidc_logout_revocations
 php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client-id=my-app --client-secret=...
@@ -364,7 +362,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.cache.jwks_refetch_cooldown_seconds` | `30` | Minimum seconds between JWKS refetches on an unknown `kid`. |
 | `oidc.http.discovery_base` (`OIDC_DISCOVERY_BASE`) | `null` | Docker: fetch discovery from this base instead of the issuer. |
 | `oidc.http.server_origin` (`OIDC_SERVER_ORIGIN`) | `null` | Docker: scheme and host for the token, userinfo and JWKS calls. |
-| `oidc.http.allow_private_hosts` (`OIDC_ALLOW_PRIVATE_HOSTS`) | `false` | Allow an IdP on a private network and plain http. Cloud metadata stays blocked. Mapped onto `qiick/laravel-outbound` `UrlGuardOptions`. |
+| `oidc.http.allow_private_hosts` | `false` | Local development config only. Allows private IdP hosts and plain HTTP. Cloud metadata stays blocked. |
 | `oidc.http.timeout_seconds` (`OIDC_HTTP_TIMEOUT`) | `10` | Per-hop IdP timeout in seconds; `0` means no practical limit. |
 | `oidc.http.connect_timeout_seconds` (`OIDC_HTTP_CONNECT_TIMEOUT`) | `10` | TCP connect timeout in seconds; `0` means no practical limit. |
 | `oidc.http.max_response_bytes` (`OIDC_MAX_RESPONSE_BYTES`) | `1048576` | Cap on IdP response bodies (discovery, JWKS, token, userinfo). |

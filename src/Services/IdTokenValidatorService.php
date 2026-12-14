@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Qiick\Oidc\Services;
 
 use Firebase\JWT\JWT;
+use Illuminate\Support\Facades\Log;
+use Qiick\Oidc\Data\ClaimStorageLimitsData;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
@@ -108,6 +110,16 @@ final readonly class IdTokenValidatorService
             }
 
             $this->assertAccessTokenHash($idToken, $accessToken, $claims['at_hash']);
+        }
+
+        // OIDC Core 2 identifies an authentication context by its complete acr.
+        // Drop one that cannot fit last_acr before any step-up or MFA decision.
+        $authenticationContext = $claims['acr'] ?? null;
+
+        if (is_string($authenticationContext)
+            && (str_contains($authenticationContext, "\0") || mb_strlen($authenticationContext, 'UTF-8') > ClaimStorageLimitsData::AUTHENTICATION_CONTEXT)) {
+            Log::warning('OIDC ignored an ID token acr claim that does not fit the storage contract.');
+            unset($claims['acr']);
         }
 
         return $claims;

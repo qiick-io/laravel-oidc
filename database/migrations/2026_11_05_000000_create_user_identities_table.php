@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
+use Qiick\Oidc\Data\ClaimStorageLimitsData;
 use Qiick\Oidc\Models\UserIdentity;
 
 /*
@@ -66,11 +67,11 @@ return new class extends Migration
             $table->string('link_method', 32)->nullable();
             $table->string('email_at_link')->nullable();
             $table->boolean('email_verified_at_link')->nullable();
-            $table->string('preferred_username_at_link')->nullable();
-            $table->string('name_at_link')->nullable();
+            $table->text('preferred_username_at_link')->nullable();
+            $table->text('name_at_link')->nullable();
             $table->dateTime('last_login_at')->nullable();
             $table->dateTime('last_auth_time_at')->nullable();
-            $table->string('last_acr')->nullable();
+            $table->string('last_acr', ClaimStorageLimitsData::AUTHENTICATION_CONTEXT)->nullable();
             $table->json('last_amr')->nullable();
             $table->text('last_id_token_alg')->nullable();
             $table->unsignedSmallInteger('schema_version')->default(1);

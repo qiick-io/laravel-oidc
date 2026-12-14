@@ -16,6 +16,7 @@ use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
 use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
+use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
 use Qiick\Oidc\Services\IdentitySessionService;
@@ -75,6 +76,38 @@ it('accepts MFA proven by the IdP', function (array $configOverrides, array $cla
     'amr otp when accepted' => [['mfa.amr_values' => ['otp', 'hwk']], ['amr' => ['pwd', 'otp']]],
     'acr when accepted' => [['mfa.acr_values' => ['gold']], ['acr' => 'gold']],
     'configured Signaculum acr' => [['mfa.acr_values' => ['urn:qiick:loa:mfa']], ['acr' => 'urn:qiick:loa:mfa']],
+]);
+
+it('stores and trusts a complete acr at the storage limit', function (): void {
+    bindAppSecondFactor();
+    $authenticationContext = str_repeat('é', 255);
+
+    ssoLogin($this, fakeProvider([
+        'mfa.trust_provider' => true,
+        'mfa.acr_values' => [$authenticationContext],
+    ]), ['acr' => $authenticationContext])->assertRedirect('/');
+
+    expect(auth()->id())->toBe($this->user->id)
+        ->and(UserIdentity::query()->sole()->last_acr)->toBe($authenticationContext);
+});
+
+it('ignores an acr that cannot be stored before deciding MFA', function (string $previousContext, string $suffix): void {
+    bindAppSecondFactor();
+    $invalidContext = $previousContext.$suffix;
+    UserIdentity::query()->sole()->forceFill(['last_acr' => $previousContext])->save();
+    Log::spy();
+
+    ssoLogin($this, fakeProvider([
+        'mfa.trust_provider' => true,
+        'mfa.acr_values' => [$previousContext, $invalidContext],
+    ]), ['acr' => $invalidContext])->assertRedirect('/two-factor-challenge');
+
+    $this->assertGuest();
+    expect(UserIdentity::query()->sole()->last_acr)->toBeNull();
+    Log::shouldHaveReceived('warning')->once()->with('OIDC ignored an ID token acr claim that does not fit the storage contract.');
+})->with([
+    'oversized acr' => [str_repeat('é', 255), 'x'],
+    'acr with a NUL' => [str_repeat('é', 254), "\0"],
 ]);
 
 it('requires local MFA until the app opts in and configures accepted IdP claims', function (array $configOverrides, array $claims): void {

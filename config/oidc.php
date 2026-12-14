@@ -32,6 +32,10 @@ foreach (['OIDC_ONLY', 'OIDC_JIT', 'OIDC_SSO_ONLY', 'OIDC_FRONTCHANNEL_LOGOUT'] 
     }
 }
 
+if (Env::getRepository()->get('OIDC_ALLOW_PRIVATE_HOSTS') !== null) {
+    throw new InvalidArgumentException('Remove OIDC_ALLOW_PRIVATE_HOSTS and use oidc.http.allow_private_hosts in local development config (see UPGRADING.md).');
+}
+
 return [
 
     /*
@@ -424,12 +428,10 @@ return [
         'server_origin' => env('OIDC_SERVER_ORIGIN'),
 
         /*
-         * Mapped onto qiick/laravel-outbound UrlGuardOptions: when true, private
-         * / loopback / link-local hosts and plain http are allowed together.
-         * Cloud metadata hosts stay blocked either way. Prefer the OIDC key
-         * over OUTBOUND_ALLOW_PRIVATE_HOSTS for this package.
+         * Local development only. Allow private, loopback and link-local
+         * IdP addresses and plain HTTP together. Cloud metadata stays blocked.
          */
-        'allow_private_hosts' => (bool) env('OIDC_ALLOW_PRIVATE_HOSTS', false),
+        'allow_private_hosts' => false,
 
     ],
 

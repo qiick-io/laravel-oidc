@@ -10,11 +10,14 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
+use Illuminate\Database\Query\Expression;
+use Illuminate\Database\Query\Grammars\PostgresGrammar;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\UserProvisioningContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
+use Qiick\Oidc\Data\ClaimStorageLimitsData;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
 use Qiick\Oidc\Events\OidcIdentityLinkedEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
@@ -217,13 +220,22 @@ final readonly class UserLinkingService
             'link_method' => $linkMethod,
             'email_at_link' => $email,
             'email_verified_at_link' => $this->emailVerifiedClaim($identity),
-            'preferred_username_at_link' => is_string($preferredUsername) && $preferredUsername !== ''
-                ? $preferredUsername
-                : null,
-            'name_at_link' => is_string($displayName) && $displayName !== '' ? $displayName : null,
+            'preferred_username_at_link' => $this->displaySnapshot($preferredUsername),
+            'name_at_link' => $this->displaySnapshot($displayName),
         ]);
 
         return $linkedIdentity->setRelation('user', $user);
+    }
+
+    /** OIDC Core 5.1 display claims can be shortened for storage. */
+    private function displaySnapshot(mixed $claim): ?string
+    {
+        // PostgreSQL text cannot store a NUL in an otherwise valid JSON string.
+        $display = is_string($claim) ? str_replace("\0", '', $claim) : '';
+
+        return $display !== ''
+            ? mb_substr($display, 0, ClaimStorageLimitsData::DISPLAY_SNAPSHOT, 'UTF-8')
+            : null;
     }
 
     /**
@@ -267,9 +279,9 @@ final readonly class UserLinkingService
     }
 
     /**
-     * Case-insensitive email lookup on any database. LIKE narrows the
-     * candidates (its `_` and `%` wildcards can only add candidates); the exact
-     * comparison in PHP decides, so `a_b@example.com` never matches `axb@...`.
+     * Case-insensitive lookup with a literal LIKE pattern. An explicit escape
+     * character keeps backslashes literal on all engines. The final PHP
+     * comparison protects the match from collations that also ignore accents.
      */
     private function findUserByEmail(string $email): (Model&Authenticatable)|null
     {
@@ -280,9 +292,14 @@ final readonly class UserLinkingService
             $users->withoutGlobalScope(SoftDeletingScope::class);
         }
 
+        $query = $users->getQuery();
+        $operator = $query->getGrammar() instanceof PostgresGrammar ? 'ilike' : 'like';
+        $pattern = strtr($email, ['!' => '!!', '%' => '!%', '_' => '!_']);
+        $users->where($this->emailColumn, $operator, new Expression("? escape '!'"));
+        $query->addBinding($pattern, 'where');
+
         /** @var (Model&Authenticatable)|null */
         return $users
-            ->whereLike($this->emailColumn, $email, caseSensitive: false)
             ->get()
             ->first(fn (Model $candidate): bool => is_string($candidateEmail = $candidate->getAttribute($this->emailColumn))
                 && mb_strtolower($candidateEmail) === $email);

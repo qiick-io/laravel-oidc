@@ -15,6 +15,7 @@ use Qiick\Oidc\Events\OidcUserProvisionedEvent;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
+use Qiick\Oidc\Services\UserLinkingService;
 use Qiick\Oidc\Tests\Support\User;
 
 beforeEach(function (): void {
@@ -39,6 +40,33 @@ it('signs in the user linked to (issuer, sub), whatever the email says', functio
         ->and(app(IdentitySessionService::class)->current(session()->driver())?->subject)->toBe('user-42');
 
     Event::assertDispatched(OidcLoginSucceededEvent::class, fn (OidcLoginSucceededEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => $identity->public_id]);
+});
+
+it('uses an existing subject link without calling the configured provisioner', function (): void {
+    $user = localUser();
+    linkIdentity($user);
+    app()->instance(UserProvisioningContract::class, Mockery::mock(UserProvisioningContract::class)->shouldNotReceive('provision')->getMock());
+
+    ssoLogin($this, fakeProvider(['provision_users' => true]))->assertRedirect('/');
+
+    $this->assertAuthenticatedAs($user);
+});
+
+it('lets a host resolve and provision a verified identity without a callback', function (): void {
+    fakeProvider(['provision_users' => true]);
+    $identity = new AuthenticatedIdentityData(
+        'https://idp.example.com/realms/test',
+        'new-user',
+        ['email' => 'new-user@example.com', 'email_verified' => true],
+        '',
+        '',
+        null,
+    );
+
+    $linkedIdentity = app(UserLinkingService::class)->resolve($identity);
+
+    expect($linkedIdentity->user?->getAuthIdentifier())->toBe(User::query()->sole()->id)
+        ->and($linkedIdentity->subject)->toBe($identity->subject);
 });
 
 it('regenerates the session and sets no remember cookie by default', function (): void {
@@ -80,6 +108,36 @@ it('auto-links an existing user by verified email, case-insensitively', function
 
     Event::assertDispatched(OidcIdentityLinkedEvent::class, fn (OidcIdentityLinkedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
 });
+
+it('hydrates only literal matches for a verified email containing LIKE wildcards', function (string $email, bool $isRegistered): void {
+    localUser('sso.user@example.com');
+    localUser('ab@example.com');
+    $matchedUser = $isRegistered ? localUser(strtoupper($email)) : null;
+    $hydratedEmails = [];
+
+    User::retrieved(function (User $user) use (&$hydratedEmails): void {
+        $hydratedEmails[] = $user->email;
+    });
+
+    $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => $email]);
+
+    if ($matchedUser === null) {
+        assertRefused($response, LoginRefusalReasonEnum::NoLinkedUser);
+        expect($hydratedEmails)->toBe([]);
+
+        return;
+    }
+
+    $response->assertRedirect('/');
+    expect(auth()->id())->toBe($matchedUser->id)
+        ->and(array_unique($hydratedEmails))->toBe([$matchedUser->email]);
+})->with([
+    'percent without an owner' => ['%@example.com', false],
+    'underscore with an owner' => ['a_@example.com', true],
+    'literal escape character' => ['a!%@example.com', true],
+    'standalone escape character' => ['a!b@example.com', true],
+    'quoted local part with backslash' => ['"quoted\\local"@example.com', true],
+]);
 
 it('never auto-links or provisions from an unverified email', function (array $configOverrides, mixed $emailVerified): void {
     localUser('sso.user@example.com');
