@@ -20,10 +20,9 @@ use stdClass;
  *
  * Validation (section 2.6), on top of the shared JWT checks (signature, `iss`,
  * `aud`, `exp`, `iat`):
- * - the header `typ` is `logout+jwt` (section 2.4, RFC 8725 §3.11). The spec
- *   only RECOMMENDS it, but Keycloak 25+, Duende IdentityServer and Signaculum
- *   send it, so a token without it, or typed as another JWT (`JWT`, `at+jwt`),
- *   is refused rather than trusted on its claims alone;
+ * - the header `typ`, when present, is `logout+jwt` (section 2.4, RFC 8725 §3.11).
+ *   Sections 2.4 and 4.1 allow issuers to omit it. The logout event and nonce
+ *   rules apply to both typed and untyped tokens to prevent cross-JWT confusion;
  * - `events` has the back-channel logout member, a JSON object, so an id_token or another
  *   JWT for this client cannot be replayed as a logout;
  * - `nonce` is absent, for the same reason;
@@ -61,7 +60,9 @@ final readonly class BackChannelLogoutService
         $discovery = $this->discovery->discover($configuration);
         $claims = $this->jwtValidator->validate($logoutToken, $discovery, $configuration);
 
-        if ($this->jwtValidator->headerType($logoutToken) !== self::LOGOUT_TOKEN_TYPE) {
+        $type = $this->jwtValidator->headerType($logoutToken);
+
+        if ($type !== null && $type !== self::LOGOUT_TOKEN_TYPE) {
             throw new InvalidTokenException('logout_token header [typ] is not logout+jwt.');
         }
 

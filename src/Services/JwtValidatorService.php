@@ -11,7 +11,7 @@ use Firebase\JWT\Key;
 use Firebase\JWT\SignatureInvalidException;
 use Illuminate\Support\Facades\Date;
 use JsonException;
-use phpseclib3\Crypt\RSA;
+use phpseclib4\Crypt\RSA;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
