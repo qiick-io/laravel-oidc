@@ -33,7 +33,7 @@ use Symfony\Component\HttpFoundation\Response;
  *   SIGNACULUM_DIR=/tmp/signaculum-oidc-e2e bash tests/Fixtures/signaculum/prepare.sh
  *   source "${TMPDIR:-/tmp}/laravel-oidc-signaculum-run/env.sh"
  *   node tests/Fixtures/signaculum/backchannel-receiver.mjs &
- *   (cd "${SIGNACULUM_DIR}" && PHP_INI_SCAN_DIR="${SIGNACULUM_PHP_INI_SCAN_DIR}" php artisan serve --no-reload --host=127.0.0.1 --port="${SIGNACULUM_PORT}") &
+ *   (cd "${SIGNACULUM_DIR}" && PHP_INI_SCAN_DIR="${SIGNACULUM_PHP_INI_SCAN_DIR}" php -S "127.0.0.1:${SIGNACULUM_PORT}" -t public conformance/server.php) &
  *   vendor/bin/pest --group=signaculum
  *
  * The receiver binds to loopback HTTPS port 443 with a throwaway certificate.
