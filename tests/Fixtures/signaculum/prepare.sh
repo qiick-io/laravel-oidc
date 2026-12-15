@@ -58,7 +58,6 @@ export SESSION_DRIVER=file
 export CACHE_STORE=file
 export BROADCAST_CONNECTION=null
 export MAIL_MAILER=array
-export OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS=true
 export OIDC_TOKEN_ENCRYPTION_KEY="$(php -r 'echo bin2hex(random_bytes(32));')"
 
 : > "${DB_DATABASE}"
@@ -82,7 +81,6 @@ $pairs = [
   "CACHE_STORE" => "file",
   "BROADCAST_CONNECTION" => "null",
   "MAIL_MAILER" => "array",
-  "OIDC_BACKCHANNEL_LOGOUT_ALLOW_PRIVATE_HOSTS" => "true",
   "OIDC_TOKEN_ENCRYPTION_KEY" => getenv("OIDC_TOKEN_ENCRYPTION_KEY"),
 ];
 foreach ($pairs as $key => $value) {
