@@ -11,6 +11,8 @@ The fleet naming rules (role suffixes, `organisation`, descriptive names, boolea
 | `Services\RpInitiatedLogoutService`, `JwksService`, and the claim names `acr`, `amr`, `sid`, `sub`, `jti` in config keys, columns and the export | Descriptive names, no abbreviations | Protocol names: OpenID Connect RP-Initiated Logout 1.0, RFC 7517 and the registered JWT claim names. |
 | `authorization`, `synchronization` in class names | none | Only `organisation` has a fixed spelling; `authorization` is the OAuth 2.0 term (RFC 6749). |
 
+Classes without a role suffix: `Erasure\ErasureReport`, `Erasure\OidcEraser`, `Export\OidcExporter`, `Testing\FakeIdentityProvider`. `tests/Arch/UnsuffixedClassesTest.php` fails on any other class without a role suffix and on any entry that no longer exists.
+
 Already in line: `roles.organisation` (the `roles.organization` key was removed during the betas and stops the boot), every contract ends in `Contract`, every boolean method and DTO property of the public API starts with `is`, `has`, `can` or `should`.
 
 Fixed with this review: three comments that cited documents a reader of this repository cannot open (two migration headers and one CHANGELOG entry).
