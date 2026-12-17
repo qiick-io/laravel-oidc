@@ -64,6 +64,8 @@ it('X2: returns every personal column of every store, and nothing internal', fun
         expect($export[$table]['rows'])->not->toBeEmpty();
 
         foreach ($export[$table]['rows'] as $row) {
+            // F37: every cell is a JSON scalar or null, never a nested array or an object.
+            expect(array_filter($row, fn (mixed $cell): bool => $cell !== null && ! is_scalar($cell)))->toBe([]);
             expect(array_diff($personalColumns, array_keys($row)))->toBe([])
                 ->and(array_diff(array_keys($row), $exportableColumns))->toBe([])
                 ->and(array_intersect(array_keys($row), EXPORT_EXCLUDED_COLUMNS))->toBe([]);
