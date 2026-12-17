@@ -152,9 +152,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - guzzle: '7.17.4'
+          - guzzle: '7.19.1'
             prefer: lowest
-          - guzzle: '8.6.4'
+          - guzzle: '8.8.1'
             prefer: stable
     steps:
       - name: Checkout
