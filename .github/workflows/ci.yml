@@ -256,7 +256,7 @@ jobs:
         database: ${{ fromJSON(needs.package-matrix.outputs.databases) }}
     services:
       database:
-        image: ${{ needs.package-matrix.outputs.run-databases == 'true' && matrix.database.image || '' }}
+        image: ${{ needs.package-matrix.outputs.run-databases == 'true' && matrix.database.image && (contains(matrix.database.image, '/') && matrix.database.image || format('mirror.gcr.io/library/{0}', matrix.database.image)) || '' }}
         env: ${{ matrix.database.environment }}
         ports:
           - ${{ matrix.database.port }}:${{ matrix.database.port }}
@@ -489,7 +489,7 @@ jobs:
       registry: false
 
   reuse:
-    uses: qiick-io/app-ui/.github/workflows/reuse.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
+    uses: qiick-io/app-ui/.github/workflows/reuse.yml@50994e08fef1dccc54c5764767d7deeb89aee560 # app-ui PR 480
 
   nightly-failure:
     name: Report nightly failure
