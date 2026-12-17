@@ -4,6 +4,20 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.0.0-rc.3 (from 1.0.0-rc.2)
+
+This release requires `guzzlehttp/guzzle:^7.19.1 || ^8.8.1` (PKSA-m2sm-vwsc-j9wy). Update it with OIDC:
+
+```sh
+composer update qiick/laravel-oidc guzzlehttp/guzzle --with-dependencies
+```
+
+Remove or raise any root constraint that pins Guzzle below 7.19.1 on the 7.x line or 8.8.1 on the 8.x line. There are no config or database changes. The back-channel `typ` rule and the other changes since `1.0.0-rc.2` need no action; the sections below cover an app that skipped earlier release candidates.
+
+## 1.0.0-rc.2 and earlier
+
 ### phpseclib 4
 
 This update requires `phpseclib/phpseclib:^4.0.4` and
@@ -35,7 +49,7 @@ This dependency upgrade needs no OIDC config or database changes.
 6. `oidc:configure --write-env` no longer writes `OIDC_ENABLED`. The command checks the setup as if SSO were on, without changing the setting, and now fails when `session.lifetime` exceeds `oidc.backchannel_logout.max_retention_seconds`. The boot-time version of that check still runs only when the config turns SSO on.
 7. `oidc:prune-logout-revocations` is scheduled whenever `oidc.backchannel_logout.schedule` is on. It runs only while `isEnabled()` is true at that time.
 
-Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.17.4 on the 7.x line or 8.6.4 on the 8.x line.
+Update `guzzlehttp/guzzle` with Composer if the app still locks a release below 7.19.1 on the 7.x line or 8.8.1 on the 8.x line.
 
 ### Outbound and local IdP hosts
 
