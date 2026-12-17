@@ -42,12 +42,12 @@ use Qiick\Oidc\Models\UserIdentity;
  * a fresh UUID.
  *
  * Every date column is DATETIME, never MySQL TIMESTAMP: TIMESTAMP ends on
- * 2038-01-19, and this table outlives that (pre-RC freeze decision 5). The
- * package writes them in UTC; created_at and updated_at are never NULL.
+ * 2038-01-19, and this table outlives that. The package writes them in UTC;
+ * created_at and updated_at are never NULL.
  *
- * Every schema change before 1.0.0 edits this create migration (knowledge
- * decision 2026-11-22-package-migrations-before-stable); a beta install
- * recreates the table (UPGRADING.md).
+ * Every schema change before the first 1.0.0 release candidate edits this
+ * create migration (docs/decisions/2026-11-30-migration-freeze-starts-at-1-0-rc.md);
+ * a beta install recreates the table (UPGRADING.md).
  */
 return new class extends Migration
 {
