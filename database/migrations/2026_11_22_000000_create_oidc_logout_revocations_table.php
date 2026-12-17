@@ -19,7 +19,7 @@ use Qiick\Oidc\Models\UserIdentity;
  * allowed (front-channel).
  *
  * Every date column is DATETIME, never MySQL TIMESTAMP, which ends on
- * 2038-01-19 (pre-RC freeze decision 5); expires_at is a future pruning date.
+ * 2038-01-19; expires_at is a future pruning date.
  * The package writes them in UTC; created_at and updated_at are never NULL.
  */
 return new class extends Migration
