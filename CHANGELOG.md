@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] - 2026-12-17
+
 ### Upgrade notes
 
+- **Requires `guzzlehttp/guzzle` `^7.19.1 || ^8.8.1`** (was `^7.17.4 || ^8.6.4`). From `1.0.0-rc.2`, update Guzzle with OIDC. See [UPGRADING](./UPGRADING.md#100-rc3-from-100-rc2).
 - **Requires phpseclib `^4.0.4` and firebase/php-jwt `^7.3.0`.** Update both dependencies with OIDC to allow installation alongside Laravel Passport 13.12 or later and MCP OAuth. See [UPGRADING](./UPGRADING.md#phpseclib-4).
 - **The SSO switches are application settings.** `OIDC_ENABLED`, `OIDC_PROVISION_USERS`, `OIDC_AUTO_LINK`, `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` are no longer read. Bind the new `SsoSettingsContract` to audited settings in the app's UI. Unbound, the default `ConfigSsoSettingsRepository` reads the config defaults (all off). `OIDC_SSO_ONLY` and `OIDC_FRONTCHANNEL_LOGOUT` stop the boot while set, because ignoring them would fail open. A binding throws when its store cannot be read; SSO-only mode then stays enforced, back-channel and RP-initiated logouts are still delivered, and the post-logout return (`{prefix}/logged-out`) still redirects the browser. Rebuild the config cache during the cutover. See [UPGRADING](./UPGRADING.md#sso-switches-are-application-settings).
 - **Requires `qiick/laravel-outbound:^1.0.0-rc.1`.** An app that rebinds `OidcOutboundStackFactory::HostResolverBinding` binds a `Qiick\Outbound\Contracts\HostResolverContract`.
@@ -22,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Require phpseclib 4.0.4 or later on the 4.x line to include the fixes for PKSA-pk8b-hbrx-nn4d, PKSA-6mz8-zz6m-8jbg and PKSA-5x6q-bzm1-kg3t. PS256 still requires a 32-byte salt (RFC 7518 §3.5).
 - **Explicit JWT typing (RFC 8725 §3.11).** If a `logout_token` includes `typ`, it must be `logout+jwt` (case-insensitive, with `application/logout+jwt` also accepted). OIDC Back-Channel Logout 1.0 §2.4 recommends explicit typing. Untyped logout tokens can pass the same signature, claim and replay checks. The `id_token` is refused when typed `at+jwt` or `logout+jwt`, when it supplies a non-string `typ` (including JSON `null`), or when it carries the back-channel logout event. IdPs that send `typ: JWT` for logout receive HTTP 400. See [UPGRADING](./UPGRADING.md#logout-token-type).
 - The logout event member of a `logout_token` must be a JSON object (BCL §2.4). A signed token whose member value was a JSON array, such as `[]`, was accepted before, because objects and arrays both decode to PHP arrays. Strings, booleans and other primitives were already refused.
-- Require Guzzle `^7.17.4 || ^8.6.4` to include the fix for [PKSA-3vmw-783p-b41f](https://github.com/guzzle/guzzle/security/advisories/GHSA-q8xj-qg45-4pvq).
+- Require Guzzle `^7.19.1 || ^8.8.1` to include the fixes for [PKSA-3vmw-783p-b41f](https://github.com/guzzle/guzzle/security/advisories/GHSA-q8xj-qg45-4pvq) and PKSA-m2sm-vwsc-j9wy.
 - OIDC identity and revocation timestamps use UTC across database writes, reads, and comparisons. Logout notices continue to revoke sessions after a cache clear in apps with non-UTC time zones.
 - The three login and linking events carry the linked identity's public UUID, keeping credentials and user attributes out of queued listener payloads. Logout activity correlation uses a versioned digest.
 - Organisation role mapping checks the immutable membership ID. The session revocation middleware is supported for session-authenticated routes outside `web`, including Sanctum SPA routes.
@@ -318,7 +321,10 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-beta.9...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.3...HEAD
+[1.0.0-rc.3]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.2...v1.0.0-rc.3
+[1.0.0-rc.2]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.1...v1.0.0-rc.2
+[1.0.0-rc.1]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-beta.9...v1.0.0-rc.1
 [1.0.0-beta.9]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-beta.8...v1.0.0-beta.9
 [1.0.0-beta.8]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-beta.7...v1.0.0-beta.8
 [1.0.0-beta.7]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-beta.6...v1.0.0-beta.7
