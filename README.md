@@ -225,10 +225,16 @@ $challenge = app(OidcLoginService::class)->login($request, $identity);          
 
 ### Logout
 
-RP-initiated logout ends the IdP session too. Read the URL before invalidating the session, because it needs the stored `id_token`:
+RP-initiated logout also asks the IdP to end its session. Resolve the URL before clearing the local session so the service can read the stored `id_token`. If the service fails, the app still signs the user out locally.
 
 ```php
-$endSessionUrl = app(RpInitiatedLogoutService::class)->endSessionUrl($request->session()); // null for a local login
+use Qiick\Oidc\Services\RpInitiatedLogoutService;
+
+try {
+    $endSessionUrl = app(RpInitiatedLogoutService::class)->endSessionUrl($request->session());
+} catch (\Throwable) {
+    $endSessionUrl = null;
+}
 
 Auth::logout();
 $request->session()->invalidate();

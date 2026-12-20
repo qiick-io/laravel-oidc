@@ -64,6 +64,20 @@ it('turns SSO on and off from the bound setting, over the config switch', functi
     expect(app(ProviderConfigurationRepositoryContract::class)->isEnabled())->toBeTrue();
 });
 
+it('passes the deploy check when the bound setting disables SSO despite stale published config', function (): void {
+    config([
+        'oidc.enabled' => true,
+        'database.default' => 'oidc-check',
+        'database.connections.oidc-check' => ['driver' => 'sqlite', 'database' => ':memory:'],
+    ]);
+    bindSsoSettings(isEnabled: false);
+
+    $this->artisan('oidc:check')
+        ->expectsOutputToContain('Remove the stale oidc.enabled override')
+        ->expectsOutput('OIDC is disabled.')
+        ->assertSuccessful();
+});
+
 it('provisions and auto-links only when the bound setting says so', function (): void {
     $identityProvider = fakeProvider(['provision_users' => true, 'auto_link' => true]);
     localUser('ada@example.com');

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The default callback URI follows the named `oidc.callback` route when an app changes the prefix or registers its own callback. Register that route's URI at the IdP. An explicit `oidc.redirect_uri` takes precedence.
+- `oidc:check` follows the application's active setting when an old `oidc.enabled` override is still present. A stale override produces a warning when the application has disabled OIDC.
 
 ## [1.0.0-rc.3] - 2026-12-17
 
