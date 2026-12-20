@@ -312,6 +312,17 @@ it('reads an empty sid as no IdP session', function (): void {
     expect(completeLogin(FakeIdentityProvider::fake(), ['sid' => ''])->sessionId)->toBeNull();
 });
 
+it('accepts a pending login one second before it expires', function (): void {
+    $identityProvider = FakeIdentityProvider::fake();
+    Date::setTestNow(Date::now()->startOfSecond());
+    $session = browserSession();
+    $callbackUrl = $identityProvider->authorize(startLogin($session));
+
+    Date::setTestNow(Date::now()->addSeconds(599));
+
+    expect(callback($callbackUrl, $session)->subject)->toBe('fake-subject-1');
+});
+
 it('refuses a pending login exactly when it expires', function (): void {
     $identityProvider = FakeIdentityProvider::fake();
     Date::setTestNow(Date::now()->startOfSecond());

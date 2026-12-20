@@ -136,11 +136,17 @@ In `resources/js/pages/auth/login.tsx`, regenerate Wayfinder and import `redirec
 
 ## 8. Logout
 
-In the app's logout (Fortify `LogoutResponse` or the logout controller), read the IdP logout URL before the session is invalidated, then redirect there:
+In the app's logout handler, read the IdP logout URL before invalidating the session. Always complete local logout. The service returns `null` when the IdP cannot be discovered, so the browser can go to the app's local destination.
 
 ```php
+use Qiick\Oidc\Services\RpInitiatedLogoutService;
+
 $endSessionUrl = app(RpInitiatedLogoutService::class)->endSessionUrl($request->session());
-// ... Auth::logout(), invalidate, regenerateToken ...
+
+Auth::logout();
+$request->session()->invalidate();
+$request->session()->regenerateToken();
+
 return $endSessionUrl !== null ? redirect()->away($endSessionUrl) : redirect('/');
 ```
 
@@ -214,7 +220,7 @@ Add tests for:
 - [ ] `SecondFactorChallengeContract` reads `two_factor_required`
 - [ ] `canUseLocalLogin()` in `authenticateUsing` / `authorizeLoginUsing`
 - [ ] Login page props and Wayfinder import
-- [ ] Logout redirects to `endSessionUrl()`; URIs registered at the IdP
+- [ ] Logout ends the local session during discovery outages and redirects to `endSessionUrl()` when available. Register the URIs at the IdP.
 - [ ] Shared cache store for back-channel logout
 - [ ] Copies, routes and Socialite removed; tests ported
 - [ ] Release notes list the behaviour changes of section 1

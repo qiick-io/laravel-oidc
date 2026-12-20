@@ -88,8 +88,8 @@ return [
     'sso_only' => false,
 
     /*
-     * Where the IdP sends the browser back. Null means `{APP_URL}/auth/oidc/callback`,
-     * the path Externa and Excubia App already register at their IdPs.
+     * Where the IdP sends the browser back. Null uses the named `oidc.callback`
+     * route if registered, or `{APP_URL}/auth/oidc/callback` otherwise.
      */
     'redirect_uri' => null,
 

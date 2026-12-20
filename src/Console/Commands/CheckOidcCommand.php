@@ -8,6 +8,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Services\OidcSchemaService;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
@@ -20,9 +21,16 @@ final class CheckOidcCommand extends Command
 
     protected $description = 'Validate the active OpenID Connect setup for deployment';
 
-    public function handle(ProviderConfigurationRepositoryContract $configurationRepository, OidcSchemaService $schema): int
+    public function handle(ProviderConfigurationRepositoryContract $configurationRepository, SsoSettingsContract $settings, OidcSchemaService $schema): int
     {
-        $isEnabled = Config::boolean('oidc.enabled') || $configurationRepository->isEnabled();
+        // A repository can require credentials before reporting readiness. The switch
+        // still requests deploy checks when an enabled installation is incomplete.
+        $isEnabled = $configurationRepository->isEnabled() || $settings->isEnabled();
+
+        if (! $isEnabled && Config::boolean('oidc.enabled')) {
+            $this->warn('Remove the stale oidc.enabled override. The active application settings disable OIDC.');
+        }
+
         $problems = $schema->problems(Schema::connection(null), $isEnabled);
 
         if ($problems !== []) {

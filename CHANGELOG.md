@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The default callback URI follows the named `oidc.callback` route when an app changes the prefix or registers its own callback. Register that route's URI at the IdP. An explicit `oidc.redirect_uri` takes precedence.
+- `oidc:check` reports missing provider credentials when the application enables OIDC, including with a custom provider repository. A stale `oidc.enabled` override produces a warning when the application has disabled OIDC.
+- RP-initiated logout returns no provider redirect when discovery fails, so the app can still complete local logout.
+- The [beta restore guide](./UPGRADING.md#upgrading-from-a-beta) covers UUID v7 backfills for beta.5 and earlier and duplicate identity links for beta.6 and earlier.
+
 ## [1.0.0-rc.3] - 2026-12-17
 
 ### Upgrade notes
