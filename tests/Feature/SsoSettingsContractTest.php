@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
+use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\SsoOnlyModeService;
@@ -77,6 +78,18 @@ it('passes the deploy check when the bound setting disables SSO despite stale pu
         ->expectsOutput('OIDC is disabled.')
         ->assertSuccessful();
 });
+
+it('uses the enable switch to diagnose incomplete credentials in a custom provider repository', function (bool $isEnabled): void {
+    bindSsoSettings(isEnabled: $isEnabled);
+    $repository = Mockery::mock(ProviderConfigurationRepositoryContract::class);
+    $repository->allows('isEnabled')->andReturnFalse();
+    $repository->allows('configuration')->andThrow(OidcNotConfiguredException::class);
+    app()->instance(ProviderConfigurationRepositoryContract::class, $repository);
+
+    $this->artisan('oidc:check')
+        ->expectsOutputToContain($isEnabled ? 'Issuer and client id are required' : 'OIDC is disabled.')
+        ->assertExitCode($isEnabled ? 1 : 0);
+})->with(['enabled with incomplete credentials' => true, 'disabled' => false]);
 
 it('provisions and auto-links only when the bound setting says so', function (): void {
     $identityProvider = fakeProvider(['provision_users' => true, 'auto_link' => true]);

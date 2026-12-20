@@ -24,11 +24,11 @@ final class CheckOidcCommand extends Command
 
     public function handle(ProviderConfigurationRepositoryContract $configurationRepository, SsoSettingsContract $settings, OidcSchemaService $schema): int
     {
-        // The default repository also checks for credentials. Inspect the switch directly so
-        // an enabled installation still gets diagnostics when those credentials are missing.
+        // A repository can require credentials before reporting readiness. The switch
+        // still requests deploy checks when an enabled installation is incomplete.
         $isEnabled = $configurationRepository instanceof ConfigProviderConfigurationRepository
             ? $settings->isEnabled()
-            : $configurationRepository->isEnabled();
+            : ($configurationRepository->isEnabled() || $settings->isEnabled());
 
         if (! $isEnabled && Config::boolean('oidc.enabled')) {
             $this->warn('Remove the stale oidc.enabled override. The active application settings disable OIDC.');
