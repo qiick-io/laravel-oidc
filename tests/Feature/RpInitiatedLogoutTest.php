@@ -78,7 +78,7 @@ it('returns null when the IdP has no end session endpoint, SSO is off or the iss
 })->with([
     'no end_session_endpoint' => fn (FakeIdentityProvider $identityProvider) => $identityProvider->withDiscovery(['end_session_endpoint' => null]) && cache()->flush(),
     'SSO turned off' => fn () => Config::set('oidc.enabled', false),
-    'issuer changed' => fn () => Config::set('oidc.issuer', 'https://other-idp.example.com'),
+    'issuer changed' => fn () => FakeIdentityProvider::fake(issuer: 'https://other-idp.example.com'),
 ]);
 
 it('forgets the identity on request', function (): void {

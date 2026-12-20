@@ -9,7 +9,6 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
-use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
 use Qiick\Oidc\Services\OidcSchemaService;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
@@ -26,9 +25,7 @@ final class CheckOidcCommand extends Command
     {
         // A repository can require credentials before reporting readiness. The switch
         // still requests deploy checks when an enabled installation is incomplete.
-        $isEnabled = $configurationRepository instanceof ConfigProviderConfigurationRepository
-            ? $settings->isEnabled()
-            : ($configurationRepository->isEnabled() || $settings->isEnabled());
+        $isEnabled = $configurationRepository->isEnabled() || $settings->isEnabled();
 
         if (! $isEnabled && Config::boolean('oidc.enabled')) {
             $this->warn('Remove the stale oidc.enabled override. The active application settings disable OIDC.');
