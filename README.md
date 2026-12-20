@@ -353,7 +353,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.backchannel_logout.revocation_ttl_seconds` | `null` | Optional minimum retention in seconds. Null uses the app's session lifetime. |
 | `oidc.backchannel_logout.max_retention_seconds` | `2592000` | App-selected database retention ceiling in seconds. It must cover `session.lifetime` converted from minutes and the longest accepted logout replay window. |
 | `oidc.frontchannel_logout.enabled` (no env; see SSO switches) | `false` | Turns on the front-channel logout endpoint, see above. |
-| `oidc.redirect_uri` | `null` | `null` means `{APP_URL}/auth/oidc/callback`, the URI Externa and Excubia App already register. |
+| `oidc.redirect_uri` | `null` | `null` uses the named `oidc.callback` route, including a custom route prefix. If the route is absent, it uses `{APP_URL}/auth/oidc/callback`. |
 | `oidc.scopes` | `openid profile email` | `openid` is always sent. Add `qiick.orgs` for Signaculum's organisation claims. |
 | `oidc.token_endpoint_auth_method` | `client_secret_basic` | Or `client_secret_post`. A client without secret is a public client. |
 | `oidc.id_token.algorithms` | `['RS256']` | Accepted signing algorithms; only `RS256`, `RS384`, `RS512`, `PS256`, `ES256` and `ES384` can be enabled. |
