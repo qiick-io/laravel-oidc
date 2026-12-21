@@ -40,12 +40,12 @@ CI runs Pest on every cell of PHP 8.4/8.5 × Laravel 12/13 × lowest/stable, plu
 
 ## Installation
 
-Install Laravel OIDC 1.0.0-rc.3 with Outbound 1.0.0-rc.1
+Install Laravel OIDC 1.0.0-rc.4 with Outbound 1.0.0-rc.1
 or a compatible 1.x release. Listing both packages permits Composer to select
 their release candidates in a project that defaults to stable versions.
 
 ```bash
-composer require 'qiick/laravel-oidc:^1.0.0-rc.3' 'qiick/laravel-outbound:^1.0.0-rc.1'
+composer require 'qiick/laravel-oidc:^1.0.0-rc.4' 'qiick/laravel-outbound:^1.0.0-rc.1'
 php artisan vendor:publish --tag=oidc-config
 php artisan migrate   # user_identities and oidc_logout_revocations
 php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client-id=my-app --client-secret=...

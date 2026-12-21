@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.4] - 2026-12-21
+
+### Upgrade notes
+
+- Verify the registered callback URI, check custom provider configuration and handle a missing provider logout redirect. See [UPGRADING](UPGRADING.md#100-rc4-from-100-rc3).
+
 ### Fixed
 
 - The default callback URI follows the named `oidc.callback` route when an app changes the prefix or registers its own callback. Register that route's URI at the IdP. An explicit `oidc.redirect_uri` takes precedence.
@@ -328,7 +334,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.3...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.4...HEAD
+[1.0.0-rc.4]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.2...v1.0.0-rc.3
 [1.0.0-rc.2]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-beta.9...v1.0.0-rc.1

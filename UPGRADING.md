@@ -2,9 +2,12 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
-## Unreleased
+## 1.0.0-rc.4 (from 1.0.0-rc.3)
 
-- When `oidc.redirect_uri` is unset, register the URI of the named `oidc.callback` route at the IdP, including any custom prefix.
+Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`.
+No database migration is required.
+
+- When `oidc.redirect_uri` is unset, register the URI of the named `oidc.callback` route at the IdP, including any custom prefix. An explicit `oidc.redirect_uri` keeps precedence.
 - `RpInitiatedLogoutService::endSessionUrl()` now returns `null` when provider discovery fails. Complete local logout and redirect to the app's local destination when it returns `null`.
 - If a custom provider repository couples `isEnabled()` to credential completeness, bind `SsoSettingsContract` to the administrator's enable switch so `oidc:check` can diagnose an enabled but incomplete setup. Remove stale `oidc.enabled` overrides after binding the application setting.
 - For a data-preserving restore from beta.6 or earlier, follow [Upgrading from a beta](#upgrading-from-a-beta), including its duplicate-link check and the public ID backfill where needed.
