@@ -6,6 +6,7 @@ namespace Qiick\Oidc\Tests\Feature;
 
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
+use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Tests\Support\PackageTestCase;
 
 /**
@@ -20,6 +21,7 @@ final class RoutesExceptTest extends PackageTestCase
         $this->assertTrue(Route::has('oidc.redirect'));
         $this->assertTrue(Route::has('oidc.backchannel-logout'));
         $this->assertTrue(Route::has('oidc.frontchannel-logout'));
+        $this->assertSame('http://localhost/auth/oidc/callback', app(ProviderConfigurationRepositoryContract::class)->configuration()->redirectUri);
     }
 
     /**

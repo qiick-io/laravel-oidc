@@ -166,7 +166,10 @@ it('checks an enabled installation with incomplete provider settings', function 
 it('passes the deploy check while OIDC is disabled', function (): void {
     Http::fake();
 
-    $this->artisan('oidc:check')->expectsOutput('OIDC is disabled.')->assertExitCode(0);
+    $this->artisan('oidc:check')
+        ->doesntExpectOutputToContain('Remove the stale oidc.enabled override')
+        ->expectsOutput('OIDC is disabled.')
+        ->assertExitCode(0);
 
     Http::assertNothingSent();
 });

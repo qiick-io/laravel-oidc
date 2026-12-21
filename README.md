@@ -40,12 +40,12 @@ CI runs Pest on every cell of PHP 8.4/8.5 × Laravel 12/13 × lowest/stable, plu
 
 ## Installation
 
-Install Laravel OIDC 1.0.0-rc.3 with Outbound 1.0.0-rc.1
+Install Laravel OIDC 1.0.0-rc.4 with Outbound 1.0.0-rc.1
 or a compatible 1.x release. Listing both packages permits Composer to select
 their release candidates in a project that defaults to stable versions.
 
 ```bash
-composer require 'qiick/laravel-oidc:^1.0.0-rc.3' 'qiick/laravel-outbound:^1.0.0-rc.1'
+composer require 'qiick/laravel-oidc:^1.0.0-rc.4' 'qiick/laravel-outbound:^1.0.0-rc.1'
 php artisan vendor:publish --tag=oidc-config
 php artisan migrate   # user_identities and oidc_logout_revocations
 php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client-id=my-app --client-secret=...
@@ -225,10 +225,12 @@ $challenge = app(OidcLoginService::class)->login($request, $identity);          
 
 ### Logout
 
-RP-initiated logout ends the IdP session too. Read the URL before invalidating the session, because it needs the stored `id_token`:
+RP-initiated logout also asks the IdP to end its session. Resolve the URL before clearing the local session so the service can read the stored `id_token`. If discovery fails, `endSessionUrl()` returns `null` and the app still signs the user out locally.
 
 ```php
-$endSessionUrl = app(RpInitiatedLogoutService::class)->endSessionUrl($request->session()); // null for a local login
+use Qiick\Oidc\Services\RpInitiatedLogoutService;
+
+$endSessionUrl = app(RpInitiatedLogoutService::class)->endSessionUrl($request->session());
 
 Auth::logout();
 $request->session()->invalidate();
@@ -353,7 +355,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.backchannel_logout.revocation_ttl_seconds` | `null` | Optional minimum retention in seconds. Null uses the app's session lifetime. |
 | `oidc.backchannel_logout.max_retention_seconds` | `2592000` | App-selected database retention ceiling in seconds. It must cover `session.lifetime` converted from minutes and the longest accepted logout replay window. |
 | `oidc.frontchannel_logout.enabled` (no env; see SSO switches) | `false` | Turns on the front-channel logout endpoint, see above. |
-| `oidc.redirect_uri` | `null` | `null` means `{APP_URL}/auth/oidc/callback`, the URI Externa and Excubia App already register. |
+| `oidc.redirect_uri` | `null` | `null` uses the named `oidc.callback` route, including a custom route prefix. If the route is absent, it uses `{APP_URL}/auth/oidc/callback`. |
 | `oidc.scopes` | `openid profile email` | `openid` is always sent. Add `qiick.orgs` for Signaculum's organisation claims. |
 | `oidc.token_endpoint_auth_method` | `client_secret_basic` | Or `client_secret_post`. A client without secret is a public client. |
 | `oidc.id_token.algorithms` | `['RS256']` | Accepted signing algorithms; only `RS256`, `RS384`, `RS512`, `PS256`, `ES256` and `ES384` can be enabled. |

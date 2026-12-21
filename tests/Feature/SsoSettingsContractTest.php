@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
+use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\SsoOnlyModeService;
@@ -63,6 +64,32 @@ it('turns SSO on and off from the bound setting, over the config switch', functi
     bindSsoSettings(isEnabled: true);
     expect(app(ProviderConfigurationRepositoryContract::class)->isEnabled())->toBeTrue();
 });
+
+it('passes the deploy check when the bound setting disables SSO despite stale published config', function (): void {
+    config([
+        'oidc.enabled' => true,
+        'database.default' => 'oidc-check',
+        'database.connections.oidc-check' => ['driver' => 'sqlite', 'database' => ':memory:'],
+    ]);
+    bindSsoSettings(isEnabled: false);
+
+    $this->artisan('oidc:check')
+        ->expectsOutputToContain('Remove the stale oidc.enabled override')
+        ->expectsOutput('OIDC is disabled.')
+        ->assertSuccessful();
+});
+
+it('uses the enable switch to diagnose incomplete credentials in a custom provider repository', function (bool $isEnabled): void {
+    bindSsoSettings(isEnabled: $isEnabled);
+    $repository = Mockery::mock(ProviderConfigurationRepositoryContract::class);
+    $repository->allows('isEnabled')->andReturnFalse();
+    $repository->allows('configuration')->andThrow(OidcNotConfiguredException::class);
+    app()->instance(ProviderConfigurationRepositoryContract::class, $repository);
+
+    $this->artisan('oidc:check')
+        ->expectsOutputToContain($isEnabled ? 'Issuer and client id are required' : 'OIDC is disabled.')
+        ->assertExitCode($isEnabled ? 1 : 0);
+})->with(['enabled with incomplete credentials' => true, 'disabled' => false]);
 
 it('provisions and auto-links only when the bound setting says so', function (): void {
     $identityProvider = fakeProvider(['provision_users' => true, 'auto_link' => true]);

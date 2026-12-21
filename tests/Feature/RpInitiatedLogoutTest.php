@@ -2,7 +2,13 @@
 
 declare(strict_types=1);
 
+use Illuminate\Http\Client\Factory as HttpFactory;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
@@ -35,6 +41,33 @@ it('returns null for a local login', function (): void {
     expect(app(RpInitiatedLogoutService::class)->endSessionUrl(browserSession()))->toBeNull();
 });
 
+it('allows the app to finish local logout when provider discovery is unavailable', function (): void {
+    $identityProvider = FakeIdentityProvider::fake();
+    $user = localUser();
+    linkIdentity($user);
+    ssoLogin($this, $identityProvider)->assertRedirect('/');
+    $this->assertAuthenticatedAs($user);
+
+    cache()->flush();
+    Http::swap(new HttpFactory);
+    Http::preventStrayRequests();
+    Http::fake([$identityProvider->issuer.'/.well-known/openid-configuration' => Http::response([], 503)]);
+    Route::middleware('web')->post('/test-logout', function (Request $request): RedirectResponse {
+        $endSessionUrl = app(RpInitiatedLogoutService::class)->endSessionUrl($request->session());
+
+        Auth::logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return $endSessionUrl !== null ? redirect()->away($endSessionUrl) : redirect('/');
+    });
+
+    $this->post('/test-logout')->assertRedirect('/')
+        ->assertSessionMissing(IdentitySessionService::SESSION_KEY);
+    $this->assertGuest();
+    Http::assertSentCount(1);
+});
+
 it('returns null when the IdP has no end session endpoint, SSO is off or the issuer changed', function (Closure $change): void {
     $identityProvider = FakeIdentityProvider::fake();
     $session = sessionAfterSsoLogin($identityProvider);
@@ -45,7 +78,7 @@ it('returns null when the IdP has no end session endpoint, SSO is off or the iss
 })->with([
     'no end_session_endpoint' => fn (FakeIdentityProvider $identityProvider) => $identityProvider->withDiscovery(['end_session_endpoint' => null]) && cache()->flush(),
     'SSO turned off' => fn () => Config::set('oidc.enabled', false),
-    'issuer changed' => fn () => Config::set('oidc.issuer', 'https://other-idp.example.com'),
+    'issuer changed' => fn () => FakeIdentityProvider::fake(issuer: 'https://other-idp.example.com'),
 ]);
 
 it('forgets the identity on request', function (): void {
