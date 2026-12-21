@@ -5,7 +5,7 @@
 | Version | Security fixes | Supported until |
 | --- | --- | --- |
 | `1.x` (from `1.0.0`) | Yes, as a patch release | Set at the `1.0.0` release |
-| The latest `1.0.0` pre-release (now `1.0.0-rc.3`) | Fixed in the next pre-release (not a supported line) | none |
+| The latest `1.0.0` pre-release (now `1.0.0-rc.4`) | Fixed in the next pre-release (not a supported line) | none |
 | Older pre-releases, untagged `develop` | No: upgrade to the latest pre-release | ended |
 
 The end date of a major line is set when it ships and never shortened (Cyber Resilience Act Art. 13(8)). There is no stable release yet: the `1.x` date is written here in the release that ships `1.0.0`.
