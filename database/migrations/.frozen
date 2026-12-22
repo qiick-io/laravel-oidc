@@ -1,0 +1,2 @@
+b9d135d31b01ca9983656ac19264742b5aa3a212  database/migrations/2026_11_05_000000_create_user_identities_table.php
+9142653dc12cc0568384916c8aa1665549a48b2b  database/migrations/2026_11_22_000000_create_oidc_logout_revocations_table.php

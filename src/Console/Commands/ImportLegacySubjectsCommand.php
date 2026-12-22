@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Models\UserIdentity;
+use Qiick\Oidc\Services\IdentityIdentifierService;
 
 /**
  * `php artisan oidc:import-legacy-subjects`: copies the `sub` that Externa and
@@ -114,8 +115,14 @@ final class ImportLegacySubjectsCommand extends Command
 
         // OIDC Core 2 caps `sub` at 255 characters, the size of the
         // column: MySQL would silently truncate a longer one.
-        if (strlen($subject) > 255) {
+        if (IdentityIdentifierService::isSubjectTooLong($subject)) {
             $this->warn("User {$userKey}: the legacy subject is longer than 255 characters; skipped.");
+
+            return 'conflicts';
+        }
+
+        if ($subject === '' || trim($subject) !== $subject || IdentityIdentifierService::hasInvalidCharacters($subject)) {
+            $this->warn("User {$userKey}: the legacy subject contains invalid characters or surrounding whitespace; skipped.");
 
             return 'conflicts';
         }

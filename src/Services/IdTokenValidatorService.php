@@ -85,7 +85,7 @@ final readonly class IdTokenValidatorService
         $subject = $claims['sub'] ?? null;
 
         // OIDC Core 2: `sub` is at most 255 ASCII characters.
-        if (! is_string($subject) || $subject === '' || strlen($subject) > 255) {
+        if (! is_string($subject) || $subject === '' || IdentityIdentifierService::isSubjectTooLong($subject)) {
             throw new InvalidTokenException('id_token has no valid [sub].');
         }
 

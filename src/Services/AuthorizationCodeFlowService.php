@@ -129,8 +129,10 @@ final readonly class AuthorizationCodeFlowService
      * @throws InvalidTokenException when the id_token fails validation
      * @throws OidcNotConfiguredException
      */
-    public function handleCallback(Request $request): AuthenticatedIdentityData
+    public function handleCallback(#[\SensitiveParameter] Request $request): AuthenticatedIdentityData
     {
+        // A logout received while the IdP is answering still covers this login.
+        $callbackStartedAt = Date::now()->getTimestamp();
         $configuration = $this->configurationRepository->configuration();
         $state = $request->query('state');
 
@@ -181,6 +183,13 @@ final readonly class AuthorizationCodeFlowService
             throw new IdentityProviderRequestException('The token response has no id_token or access_token.');
         }
 
+        // OIDC Core 3.1.3.3 requires the Bearer token type (case-insensitive).
+        $tokenType = $tokenResponse['token_type'] ?? null;
+
+        if (! is_string($tokenType) || strcasecmp($tokenType, 'Bearer') !== 0) {
+            throw new IdentityProviderRequestException('The token response [token_type] must be Bearer.');
+        }
+
         $claims = $this->idTokenValidator->validate($idToken, $discovery, $configuration, $pendingLogin['nonce'], $accessToken);
         $this->assertAuthenticationIsRecent($claims, $pendingLogin['max_age'] ?? null);
         $isRequestedAuthenticationContextMet = $this->isRequestedAuthenticationContextMet($claims, $pendingLogin['requested_acr_values'] ?? null);
@@ -189,6 +198,17 @@ final readonly class AuthorizationCodeFlowService
 
         if ($this->shouldFetchUserinfo) {
             $userinfoClaims = array_diff_key($this->userinfo->fetch($discovery, $accessToken, $subject), array_flip($this->idTokenOnlyClaims()));
+            // OIDC Core 5.1: email_verified describes the address from the
+            // same source. Only identical addresses can share that evidence.
+            $idTokenEmail = $claims['email'] ?? null;
+            $userinfoEmail = $userinfoClaims['email'] ?? null;
+
+            if (! array_key_exists('email', $claims)) {
+                unset($claims['email_verified']);
+            } elseif (! is_string($idTokenEmail) || $idTokenEmail !== $userinfoEmail) {
+                unset($userinfoClaims['email_verified']);
+            }
+
             $claims = [...$userinfoClaims, ...$claims];
         }
 
@@ -200,6 +220,7 @@ final readonly class AuthorizationCodeFlowService
             accessToken: $accessToken,
             sessionId: is_string($sessionId) && $sessionId !== '' ? $sessionId : null,
             isRequestedAuthenticationContextMet: $isRequestedAuthenticationContextMet,
+            callbackStartedAt: $callbackStartedAt,
         );
 
         IdentityIdentifierService::assertSafeLinkingClaims($identity);
@@ -360,8 +381,11 @@ final readonly class AuthorizationCodeFlowService
     /**
      * @param  PendingLogin  $pendingLogin
      */
-    private function storePendingLogin(Session $session, string $state, array $pendingLogin): void
-    {
+    private function storePendingLogin(
+        #[\SensitiveParameter] Session $session,
+        #[\SensitiveParameter] string $state,
+        #[\SensitiveParameter] array $pendingLogin,
+    ): void {
         // The newest MAXIMUM_PENDING_LOGINS are kept, oldest first, so an
         // expired login always leaves before a live one; pullPendingLogin()
         // refuses an expired one anyway. `state` keys are random base64url
@@ -380,7 +404,7 @@ final readonly class AuthorizationCodeFlowService
      *
      * @throws InvalidCallbackException
      */
-    private function pullPendingLogin(Session $session, string $state): array
+    private function pullPendingLogin(#[\SensitiveParameter] Session $session, #[\SensitiveParameter] string $state): array
     {
         $pendingLogins = $this->pendingLogins($session);
 
@@ -418,7 +442,7 @@ final readonly class AuthorizationCodeFlowService
      *
      * @throws InvalidCallbackException
      */
-    private function consumeStateOnce(string $issuer, string $state): void
+    private function consumeStateOnce(string $issuer, #[\SensitiveParameter] string $state): void
     {
         if (! $this->isArrayCacheAllowed && $this->cache->getStore() instanceof ArrayStore) {
             throw new InvalidCallbackException('oidc.cache.store uses the array driver, which cannot make the state single-use; configure a shared cache store.');
@@ -438,7 +462,7 @@ final readonly class AuthorizationCodeFlowService
     /**
      * @return array<string, PendingLogin>
      */
-    private function pendingLogins(Session $session): array
+    private function pendingLogins(#[\SensitiveParameter] Session $session): array
     {
         $pendingLogins = $session->get(self::SESSION_KEY, []);
 

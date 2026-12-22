@@ -22,5 +22,7 @@ it('keeps the public reason codes and default login refusal messages', function 
         'inactive_user' => 'This account is inactive.',
         'deleted_user' => 'An account with this email was deleted. Ask an admin to restore it.',
         'second_factor_unavailable' => 'A required second factor could not be started. Contact your administrator.',
+        'local_email_not_verified' => 'Verify your local account email before linking it to SSO.',
+        'ambiguous_local_email' => 'More than one local account matches this email. Ask an admin to link your account.',
     ]);
 });

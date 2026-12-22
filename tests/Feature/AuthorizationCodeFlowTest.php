@@ -312,6 +312,34 @@ it('reads an empty sid as no IdP session', function (): void {
     expect(completeLogin(FakeIdentityProvider::fake(), ['sid' => ''])->sessionId)->toBeNull();
 });
 
+it('requires a bearer token in a successful token response', function (mixed $tokenType, bool $isAccepted): void {
+    $provider = FakeIdentityProvider::fake();
+    $provider->modifyTokenResponseUsing(fn (array $response): array => [...$response, 'token_type' => $tokenType]);
+
+    if ($isAccepted) {
+        expect(completeLogin($provider)->subject)->toBe('fake-subject-1');
+    } else {
+        expect(fn () => completeLogin($provider))->toThrow(IdentityProviderRequestException::class, 'token_type');
+    }
+})->with([['bEaReR', true], ['DPoP', false], [null, false]]);
+
+it('redacts state from callback exception traces when PHP includes arguments', function (): void {
+    FakeIdentityProvider::fake();
+    $previousSetting = ini_set('zend.exception_ignore_args', '0');
+    $unrecognisedState = 'test-state-for-trace';
+
+    try {
+        callback('http://localhost/auth/oidc/callback?state='.$unrecognisedState, browserSession());
+        test()->fail('An unknown state must be refused.');
+    } catch (InvalidCallbackException $exception) {
+        $frame = collect($exception->getTrace())->firstWhere('function', 'pullPendingLogin');
+        expect($frame['args'][0])->toBeInstanceOf(SensitiveParameterValue::class)
+            ->and($frame['args'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previousSetting);
+    }
+});
+
 it('accepts a pending login one second before it expires', function (): void {
     $identityProvider = FakeIdentityProvider::fake();
     Date::setTestNow(Date::now()->startOfSecond());

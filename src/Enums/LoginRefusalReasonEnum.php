@@ -20,6 +20,8 @@ enum LoginRefusalReasonEnum: string
     case InactiveUser = 'inactive_user';
     case DeletedUser = 'deleted_user';
     case SecondFactorUnavailable = 'second_factor_unavailable';
+    case LocalEmailNotVerified = 'local_email_not_verified';
+    case AmbiguousLocalEmail = 'ambiguous_local_email';
 
     /**
      * English default message, safe to show to the user. Wording follows
@@ -38,6 +40,8 @@ enum LoginRefusalReasonEnum: string
             self::InactiveUser => 'This account is inactive.',
             self::DeletedUser => 'An account with this email was deleted. Ask an admin to restore it.',
             self::SecondFactorUnavailable => 'A required second factor could not be started. Contact your administrator.',
+            self::LocalEmailNotVerified => 'Verify your local account email before linking it to SSO.',
+            self::AmbiguousLocalEmail => 'More than one local account matches this email. Ask an admin to link your account.',
         };
     }
 }

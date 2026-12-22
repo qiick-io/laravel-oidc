@@ -2,21 +2,32 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\UserProvisioningContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
 use Qiick\Oidc\Events\OidcIdentityLinkedEvent;
 use Qiick\Oidc\Events\OidcLoginSucceededEvent;
+use Qiick\Oidc\Events\OidcLogoutReceivedEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
+use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\IdentitySessionService;
+use Qiick\Oidc\Services\OidcLoginService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Services\UserLinkingService;
+use Qiick\Oidc\Tests\Support\SoftDeletingUser;
 use Qiick\Oidc\Tests\Support\User;
 
 beforeEach(function (): void {
@@ -111,6 +122,23 @@ it('sets a remember cookie when oidc.remember is on', function (): void {
     expect(collect($response->headers->getCookies())->map->getName()->filter(fn (string $name): bool => str_starts_with($name, 'remember_')))->not->toBeEmpty();
 });
 
+it('regenerates the session even when the host guard does not change it', function (): void {
+    $provider = fakeProvider();
+    $user = localUser();
+    linkIdentity($user);
+    $identity = completeLogin($provider);
+    $session = browserSession();
+    $originalSessionId = $session->getId();
+    $guard = Mockery::mock(StatefulGuard::class);
+    $guard->shouldReceive('login')->once()->withArgs(fn (User $signedInUser, bool $isRemembered): bool => $signedInUser->is($user) && ! $isRemembered);
+    $auth = Mockery::mock(AuthFactory::class);
+    $auth->shouldReceive('guard')->with('web')->andReturn($guard);
+    app()->instance(AuthFactory::class, $auth);
+
+    expect(app(OidcLoginService::class)->login(browserRequest('/auth/oidc/callback', $session), $identity))->toBeNull()
+        ->and($session->getId())->not->toBe($originalSessionId);
+});
+
 it('refuses an unknown identity when auto-link and JIT are off, even with a matching email', function (): void {
     localUser('sso.user@example.com');
 
@@ -128,6 +156,37 @@ it('auto-links an existing user by verified email, case-insensitively', function
         ->toBe(['user_id' => $user->id, 'subject' => 'user-42', 'email_at_link' => 'ada@example.com']);
 
     Event::assertDispatched(OidcIdentityLinkedEvent::class, fn (OidcIdentityLinkedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
+});
+
+it('auto-links only verified local accounts when the user model requires verification', function (bool $isVerified): void {
+    $verifiedUserModel = new class extends User implements MustVerifyEmail
+    {
+        protected $table = 'users';
+    };
+    config()->set('auth.providers.users.model', $verifiedUserModel::class);
+    $user = localUser(attributes: ['email_verified_at' => $isVerified ? now() : null]);
+    $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => $user->email]);
+
+    if ($isVerified) {
+        $response->assertRedirect('/');
+        expect(UserIdentity::query()->sole()->user_id)->toBe($user->id);
+    } else {
+        $response->assertRedirect('/login');
+        expect(UserIdentity::query()->count())->toBe(0);
+    }
+})->with([true, false]);
+
+it('refuses an ambiguous case-insensitive email match', function (): void {
+    localUser('Ada@example.com');
+
+    try {
+        localUser('ada@example.com');
+    } catch (UniqueConstraintViolationException) {
+        $this->markTestSkipped('This host schema enforces case-insensitive uniqueness.');
+    }
+
+    ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => 'ada@example.com'])->assertRedirect('/login');
+    expect(UserIdentity::query()->count())->toBe(0);
 });
 
 it('hydrates only literal matches for a verified email containing LIKE wildcards', function (string $email, bool $isRegistered): void {
@@ -305,6 +364,38 @@ it('never duplicates an existing account through JIT when auto-link is off', fun
     expect(User::query()->count())->toBe(1);
 });
 
+it('returns the usual refusal when another account takes the provisioned email', function (bool $isDeleted): void {
+    config()->set('auth.providers.users.model', SoftDeletingUser::class);
+    $provider = fakeProvider(['provision_users' => true]);
+    $email = 'sso.user@example.com';
+    $hasInsertedUser = false;
+
+    DB::listen(function (QueryExecuted $query) use ($email, $isDeleted, &$hasInsertedUser): void {
+        if ($hasInsertedUser || ! str_contains($query->sql, 'escape') || ! in_array($email, $query->bindings, true)) {
+            return;
+        }
+
+        $hasInsertedUser = true;
+        localUser($email, ['deleted_at' => $isDeleted ? now() : null]);
+    });
+
+    assertRefused(ssoLogin($this, $provider), $isDeleted ? LoginRefusalReasonEnum::DeletedUser : LoginRefusalReasonEnum::AccountNotLinked);
+    expect(User::query()->count())->toBe(1)
+        ->and(UserIdentity::query()->count())->toBe(0);
+})->with([false, true]);
+
+it('preserves a provisioning constraint error unrelated to the requested email', function (): void {
+    localUser('existing@example.com');
+    $provider = fakeProvider(['provision_users' => true]);
+    $provisioner = Mockery::mock(UserProvisioningContract::class);
+    $provisioner->shouldReceive('provision')->once()->andReturnUsing(fn (): User => localUser('existing@example.com'));
+    app()->instance(UserProvisioningContract::class, $provisioner);
+    $identity = completeLogin($provider, ['email' => 'new@example.com']);
+
+    expect(fn () => app(UserLinkingService::class)->resolve($identity))->toThrow(UniqueConstraintViolationException::class)
+        ->and(UserIdentity::query()->count())->toBe(0);
+});
+
 it('provisions a new user just in time and reuses it on the next login', function (): void {
     $identityProvider = fakeProvider(['provision_users' => true]);
 
@@ -321,6 +412,13 @@ it('provisions a new user just in time and reuses it on the next login', functio
 
     expect(User::query()->count())->toBe(1)->and(UserIdentity::query()->count())->toBe(1);
 });
+
+it('keeps an explicitly unverified address unverified on a provisioned account', function (mixed $isEmailVerified): void {
+    ssoLogin($this, fakeProvider(['provision_users' => true, 'require_verified_email' => false]), ['email_verified' => $isEmailVerified])
+        ->assertRedirect('/');
+
+    expect(User::query()->sole()->email_verified_at)->toBeNull();
+})->with([false, 'false']);
 
 it('provisions the name from given_name and family_name when the IdP sends no name', function (): void {
     ssoLogin($this, fakeProvider(['provision_users' => true]), ['name' => null, 'given_name' => 'Grace', 'family_name' => 'Hopper'])->assertRedirect('/');
@@ -423,6 +521,40 @@ it('cycles the remember token of the linked user on a back-channel logout', func
     ])->assertOk();
 
     expect($user->refresh()->remember_token)->not->toBe('old-remember-token')->toHaveLength(60);
+});
+
+it('ends an OIDC session when the back-channel remember token update fails', function (): void {
+    $provider = fakeProvider();
+    $user = localUser(attributes: ['remember_token' => 'old-remember-token']);
+    linkIdentity($user);
+    Route::middleware('web')->get('/logout-probe', fn () => auth()->check() ? 'signed-in' : 'guest');
+    ssoLogin($this, $provider)->assertRedirect('/');
+    $this->get('/logout-probe')->assertOk()->assertSeeText('signed-in');
+
+    Event::fake([OidcLogoutReceivedEvent::class]);
+    Log::spy();
+    $shouldFailSave = true;
+    User::saving(function (User $savingUser) use (&$shouldFailSave): void {
+        if ($shouldFailSave && $savingUser->isDirty('remember_token')) {
+            throw new RuntimeException('Remember token persistence unavailable');
+        }
+    });
+    $token = $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt']);
+    $response = $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $token]);
+
+    // Let the session guard clean up the browser after the failed server-side write.
+    $shouldFailSave = false;
+    $response->assertOk();
+    expect(OidcLogoutRevocation::query()->count())->toBe(1)
+        ->and($user->refresh()->remember_token)->toBe('old-remember-token');
+    Event::assertDispatched(OidcLogoutReceivedEvent::class);
+    Log::shouldHaveReceived('warning')->with('OIDC logout remember token rotation failed.', [
+        'exception' => RuntimeException::class,
+    ])->once();
+
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $token])->assertBadRequest();
+    Cache::flush();
+    $this->get('/logout-probe')->assertOk()->assertSeeText('guest');
 });
 
 it('logs in through the routes and logs out at the IdP afterwards', function (): void {

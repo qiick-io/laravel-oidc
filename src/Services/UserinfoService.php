@@ -16,8 +16,8 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
  * `sub` (OIDC Core 5.3.4); otherwise a mixed-up or substituted response could
  * attach another person's email to this login.
  *
- * ponytail: only plain JSON responses. A signed or encrypted userinfo response
- * (`application/jwt`) is refused; add it if an IdP needs it.
+ * UserInfo supports plain JSON responses only. Providers must be configured
+ * to return JSON rather than signed or encrypted `application/jwt` responses.
  *
  * @internal Not part of the public API (docs/public-api.md); it can change in any release.
  */
