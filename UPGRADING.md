@@ -2,7 +2,7 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
-## Unreleased
+## 1.0.0-rc.5 (from 1.0.0-rc.4)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. The upgrade requires no database migration.
 
