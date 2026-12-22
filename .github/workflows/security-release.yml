@@ -1,8 +1,6 @@
 name: Release SBOM
 
 on:
-  push:
-    tags: ['v*']
   release:
     types: [published]
 
@@ -10,12 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  signed-tag:
-    uses: qiick-io/app-ui/.github/workflows/signed-tag.yml@7b508f81e9c12b4b1156dc11901090b7703e8b0f # app-ui #360
-
   release-sbom:
-    if: github.event_name == 'release'
-    needs: signed-tag
     uses: qiick-io/app-ui/.github/workflows/release-sbom.yml@5f6a3fc9e61119ca4d6ba02f25c17ff9f99896d4 # app-ui develop after #480
     # The attesting workflow signs in its own job; a reusable workflow cannot raise these (F36).
     permissions:

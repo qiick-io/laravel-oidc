@@ -169,6 +169,23 @@ it('wraps OutboundHttpException as a connection error', function (): void {
         ->toThrow(IdentityProviderRequestException::class, 'connection error');
 });
 
+it('keeps transport request details out of token endpoint exceptions', function (): void {
+    $http = outboundIdpHttp(
+        new FakeHostResolver(answers: ['idp.example.com' => ['93.184.216.34']]),
+        fakeResponse: function () {
+            throw new OutboundHttpException('Network error');
+        },
+    );
+
+    try {
+        $http->postForm('https://idp.example.com/token', ['code' => 'test-code', 'code_verifier' => 'test-verifier']);
+        test()->fail('A failed token request must raise an exception.');
+    } catch (IdentityProviderRequestException $exception) {
+        expect($exception->getMessage())->toContain('connection error')
+            ->and($exception->getPrevious())->toBeNull();
+    }
+});
+
 it('refuses a non-object JSON payload', function (): void {
     $http = outboundIdpHttp(
         new FakeHostResolver(answers: ['idp.example.com' => ['93.184.216.34']]),

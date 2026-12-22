@@ -24,7 +24,7 @@ use Symfony\Component\HttpFoundation\Response;
 final class OidcCallbackController
 {
     public function __invoke(
-        Request $request,
+        #[\SensitiveParameter] Request $request,
         ProviderConfigurationRepositoryContract $configurationRepository,
         AuthorizationCodeFlowService $authorizationCodeFlow,
         OidcLoginService $oidcLogin,

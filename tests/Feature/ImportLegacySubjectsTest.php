@@ -215,6 +215,13 @@ it('fails without an issuer or without the column', function (): void {
         ->assertFailed();
 });
 
+it('counts legacy subjects that cannot be used for login as conflicts', function (string $subject): void {
+    localUser(attributes: ['oidc_sub' => $subject]);
+
+    $this->artisan('oidc:import-legacy-subjects')->expectsOutputToContain('1 conflicts')->assertFailed();
+    expect(UserIdentity::query()->count())->toBe(0);
+})->with(['subject ', "subject\tname"]);
+
 it('reports a legacy subject longer than 255 characters instead of truncating it', function (): void {
     Schema::table('users', fn (Blueprint $table) => $table->string('long_oidc_sub', 300)->nullable());
     $user = localUser('ada@example.com', ['long_oidc_sub' => str_repeat('s', 256)]);

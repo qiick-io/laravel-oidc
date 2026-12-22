@@ -2,11 +2,16 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Cache\Repository;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Data\LogoutTokenData;
+use Qiick\Oidc\Events\OidcLogoutReceivedEvent;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
@@ -88,6 +93,37 @@ it('re-warms the cache from a table hit, until the row expires', function (?stri
     'sid' => ['fake-session-1', null],
     'sub only' => [null, 'fake-subject-1'],
 ]);
+
+it('uses the revocation table during a cache outage', function (string $keyType): void {
+    Event::fake([OidcLogoutReceivedEvent::class]);
+    Log::spy();
+    $cache = Mockery::mock(Repository::class);
+    $cache->shouldReceive('put')->andThrow(new RuntimeException('Cache unavailable'));
+    $cache->shouldReceive('has')->andThrow(new RuntimeException('Cache unavailable'));
+    $cache->shouldReceive('get')->andThrow(new RuntimeException('Cache unavailable'));
+    $service = new SessionRevocationService($cache, 3_600, app(Dispatcher::class), 60);
+    $sessionId = $keyType === 'sid' ? 'sid-1' : null;
+
+    expect($service->isRevoked(cachedSession($sessionId)))->toBeFalse();
+    $service->revoke(new LogoutTokenData(CACHE_TEST_ISSUER, 'fake-subject-1', $sessionId, 'jti-cache-outage', null));
+    expect($service->isRevoked(cachedSession($sessionId)))->toBeTrue();
+    Event::assertDispatched(OidcLogoutReceivedEvent::class);
+    Log::shouldHaveReceived('warning')->with('OIDC logout revocation cache read failed; checking the table.', [
+        'exception' => RuntimeException::class,
+    ])->atLeast()->once();
+    Log::shouldHaveReceived('warning')->with('OIDC logout revocation cache write failed; the table still covers the session.', [
+        'exception' => RuntimeException::class,
+    ])->atLeast()->once();
+})->with(['sid', 'sub']);
+
+it('uses the subject for sessions without a sid without broadening a sid-scoped logout', function (): void {
+    revokeForCacheTest('sid-1', 'fake-subject-1', 'jti-with-sid');
+
+    expect(isCachedSessionRevoked(cachedSession(null)))->toBeTrue()
+        ->and(isCachedSessionRevoked(cachedSession('sid-1')))->toBeTrue()
+        ->and(isCachedSessionRevoked(cachedSession('sid-2')))->toBeFalse()
+        ->and(isCachedSessionRevoked(cachedSession(null, 'fake-subject-1', Date::now()->addSecond()->getTimestamp())))->toBeFalse();
+});
 
 it('keeps the sub cut-off in the cache: later sessions of the user stay signed in', function (): void {
     revokeForCacheTest(null, 'fake-subject-1', 'jti-cut-off');

@@ -146,7 +146,7 @@ final readonly class JwtValidatorService
      *
      * @throws InvalidTokenException
      */
-    private function decodeHeader(string $token): array
+    private function decodeHeader(#[\SensitiveParameter] string $token): array
     {
         $segments = explode('.', $token);
 
@@ -177,7 +177,7 @@ final readonly class JwtValidatorService
      *
      * @throws InvalidTokenException
      */
-    private function verifySignatureAndTimes(string $token, Key $key): array
+    private function verifySignatureAndTimes(#[\SensitiveParameter] string $token, Key $key): array
     {
         $previousTimestamp = JWT::$timestamp;
         $previousLeeway = JWT::$leeway;

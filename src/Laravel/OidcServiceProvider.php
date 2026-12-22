@@ -9,6 +9,7 @@ use Illuminate\Auth\Events\Validated;
 use Illuminate\Cache\CacheManager;
 use Illuminate\Config\Repository as ConfigRepository;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
@@ -390,9 +391,15 @@ final class OidcServiceProvider extends ServiceProvider
             ));
         }
 
-        $this->app->make(Dispatcher::class)->listen(Login::class, PromotePendingIdentityListener::class);
-        $this->app->make(Dispatcher::class)->listen(RecordFortifySecondFactorListener::FORTIFY_EVENT, RecordFortifySecondFactorListener::class);
-        $this->app->make(Dispatcher::class)->listen(Validated::class, EnforceSsoOnlyListener::class);
+        // Octane shares the event dispatcher across requests. Resolve listeners
+        // from the active sandbox so they see the guard and proof of this login.
+        $events = $this->app->make(Dispatcher::class);
+        $events->listen(Login::class, static fn (Login $event) => app(PromotePendingIdentityListener::class)->handle($event));
+        $events->listen(RecordFortifySecondFactorListener::FORTIFY_EVENT, static function (object $event): void {
+            /** @var object{user: Authenticatable} $event */
+            app(RecordFortifySecondFactorListener::class)->handle($event);
+        });
+        $events->listen(Validated::class, static fn (Validated $event) => app(EnforceSsoOnlyListener::class)->handle($event));
 
         if ($config->boolean('oidc.migrations.load')) {
             $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');

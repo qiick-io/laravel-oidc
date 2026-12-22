@@ -5,6 +5,6 @@
     "package": true,
     "erasure": true,
     "conventions": {
-        "adopted": ["F36", "F37", "F38", "F41", "F44", "F45"]
+        "adopted": ["F36", "F37", "F41", "F44", "F45"]
     }
 }

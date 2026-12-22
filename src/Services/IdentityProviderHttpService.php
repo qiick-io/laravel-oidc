@@ -111,7 +111,7 @@ final readonly class IdentityProviderHttpService
      *
      * @throws IdentityProviderRequestException
      */
-    private function send(string $method, string $url, callable $configure): array
+    private function send(string $method, string $url, #[\SensitiveParameter] callable $configure): array
     {
         $host = (string) parse_url($url, PHP_URL_HOST);
         $timeoutSeconds = self::resolveTimeoutSeconds($this->timeoutSeconds);
@@ -135,15 +135,11 @@ final readonly class IdentityProviderHttpService
                 ),
             );
         } catch (UnsafeUrlException $exception) {
-            throw new IdentityProviderRequestException(
-                self::messageForUnsafeUrl($exception, $host),
-                previous: $exception,
-            );
-        } catch (OutboundHttpException $exception) {
-            throw new IdentityProviderRequestException(
-                "OIDC request to [{$host}] failed: connection error.",
-                previous: $exception,
-            );
+            throw new IdentityProviderRequestException(self::messageForUnsafeUrl($exception, $host));
+        } catch (OutboundHttpException) {
+            // The transport trace can include a request snapshot with the
+            // authorization code, PKCE verifier or bearer token.
+            throw new IdentityProviderRequestException("OIDC request to [{$host}] failed: connection error.");
         }
 
         $payload = $response->json();
