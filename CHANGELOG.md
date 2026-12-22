@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `conventions.adopted` drops F38 until `SECURITY.md` records the 2028-03-17 support date at the 1.0.0 tag. The tag-push `signed-tag` job moved from `security-release.yml` into `.github/workflows/signed-tag.yml`, so a `v*` tag push reports one `signed-tag / verified` check. Release-time verification stays in `release-sbom.yml`.
+
 ## [1.0.0-rc.4] - 2026-12-21
 
 ### Upgrade notes
