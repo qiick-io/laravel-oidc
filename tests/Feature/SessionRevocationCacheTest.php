@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Events\OidcLogoutReceivedEvent;
@@ -95,6 +96,7 @@ it('re-warms the cache from a table hit, until the row expires', function (?stri
 
 it('uses the revocation table during a cache outage', function (string $keyType): void {
     Event::fake([OidcLogoutReceivedEvent::class]);
+    Log::spy();
     $cache = Mockery::mock(Repository::class);
     $cache->shouldReceive('put')->andThrow(new RuntimeException('Cache unavailable'));
     $cache->shouldReceive('has')->andThrow(new RuntimeException('Cache unavailable'));
@@ -106,6 +108,12 @@ it('uses the revocation table during a cache outage', function (string $keyType)
     $service->revoke(new LogoutTokenData(CACHE_TEST_ISSUER, 'fake-subject-1', $sessionId, 'jti-cache-outage', null));
     expect($service->isRevoked(cachedSession($sessionId)))->toBeTrue();
     Event::assertDispatched(OidcLogoutReceivedEvent::class);
+    Log::shouldHaveReceived('warning')->with('OIDC logout revocation cache read failed; checking the table.', [
+        'exception' => RuntimeException::class,
+    ])->atLeast()->once();
+    Log::shouldHaveReceived('warning')->with('OIDC logout revocation cache write failed; the table still covers the session.', [
+        'exception' => RuntimeException::class,
+    ])->atLeast()->once();
 })->with(['sid', 'sub']);
 
 it('uses the subject for sessions without a sid without broadening a sid-scoped logout', function (): void {

@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
@@ -22,8 +24,10 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\IdentitySessionService;
+use Qiick\Oidc\Services\OidcLoginService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Services\UserLinkingService;
+use Qiick\Oidc\Tests\Support\SoftDeletingUser;
 use Qiick\Oidc\Tests\Support\User;
 
 beforeEach(function (): void {
@@ -116,6 +120,23 @@ it('sets a remember cookie when oidc.remember is on', function (): void {
     $response = ssoLogin($this, $identityProvider);
 
     expect(collect($response->headers->getCookies())->map->getName()->filter(fn (string $name): bool => str_starts_with($name, 'remember_')))->not->toBeEmpty();
+});
+
+it('regenerates the session even when the host guard does not change it', function (): void {
+    $provider = fakeProvider();
+    $user = localUser();
+    linkIdentity($user);
+    $identity = completeLogin($provider);
+    $session = browserSession();
+    $originalSessionId = $session->getId();
+    $guard = Mockery::mock(StatefulGuard::class);
+    $guard->shouldReceive('login')->once()->withArgs(fn (User $signedInUser, bool $isRemembered): bool => $signedInUser->is($user) && ! $isRemembered);
+    $auth = Mockery::mock(AuthFactory::class);
+    $auth->shouldReceive('guard')->with('web')->andReturn($guard);
+    app()->instance(AuthFactory::class, $auth);
+
+    expect(app(OidcLoginService::class)->login(browserRequest('/auth/oidc/callback', $session), $identity))->toBeNull()
+        ->and($session->getId())->not->toBe($originalSessionId);
 });
 
 it('refuses an unknown identity when auto-link and JIT are off, even with a matching email', function (): void {
@@ -341,6 +362,38 @@ it('never duplicates an existing account through JIT when auto-link is off', fun
 
     assertRefused(ssoLogin($this, fakeProvider(['provision_users' => true])), LoginRefusalReasonEnum::AccountNotLinked);
     expect(User::query()->count())->toBe(1);
+});
+
+it('returns the usual refusal when another account takes the provisioned email', function (bool $isDeleted): void {
+    config()->set('auth.providers.users.model', SoftDeletingUser::class);
+    $provider = fakeProvider(['provision_users' => true]);
+    $email = 'sso.user@example.com';
+    $hasInsertedUser = false;
+
+    DB::listen(function (QueryExecuted $query) use ($email, $isDeleted, &$hasInsertedUser): void {
+        if ($hasInsertedUser || ! str_contains($query->sql, 'escape') || ! in_array($email, $query->bindings, true)) {
+            return;
+        }
+
+        $hasInsertedUser = true;
+        localUser($email, ['deleted_at' => $isDeleted ? now() : null]);
+    });
+
+    assertRefused(ssoLogin($this, $provider), $isDeleted ? LoginRefusalReasonEnum::DeletedUser : LoginRefusalReasonEnum::AccountNotLinked);
+    expect(User::query()->count())->toBe(1)
+        ->and(UserIdentity::query()->count())->toBe(0);
+})->with([false, true]);
+
+it('preserves a provisioning constraint error unrelated to the requested email', function (): void {
+    localUser('existing@example.com');
+    $provider = fakeProvider(['provision_users' => true]);
+    $provisioner = Mockery::mock(UserProvisioningContract::class);
+    $provisioner->shouldReceive('provision')->once()->andReturnUsing(fn (): User => localUser('existing@example.com'));
+    app()->instance(UserProvisioningContract::class, $provisioner);
+    $identity = completeLogin($provider, ['email' => 'new@example.com']);
+
+    expect(fn () => app(UserLinkingService::class)->resolve($identity))->toThrow(UniqueConstraintViolationException::class)
+        ->and(UserIdentity::query()->count())->toBe(0);
 });
 
 it('provisions a new user just in time and reuses it on the next login', function (): void {

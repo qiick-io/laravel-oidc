@@ -36,11 +36,6 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class OidcLoginService
 {
-    // The portable bounds of the MySQL DATETIME column, in Unix seconds (UTC).
-    private const int EARLIEST_STORABLE_AUTH_TIME = -30_610_224_000;
-
-    private const int LATEST_STORABLE_AUTH_TIME = 253_402_300_799;
-
     public function __construct(
         private UserLinkingService $userLinking,
         private RoleMappingService $roleMapping,
@@ -112,12 +107,15 @@ final readonly class OidcLoginService
         AuthenticatedIdentityData $identity,
     ): ?Response {
         $authenticationTime = $identity->authTime();
+        // The portable bounds of the MySQL DATETIME column, in Unix seconds (UTC).
+        $earliestStorableAuthenticationTime = -30_610_224_000;
+        $latestStorableAuthenticationTime = 253_402_300_799;
 
         $linkedIdentity->forceFill([
             'last_login_at' => Date::now(),
             'last_auth_time_at' => $authenticationTime !== null
-                && $authenticationTime >= self::EARLIEST_STORABLE_AUTH_TIME
-                && $authenticationTime <= self::LATEST_STORABLE_AUTH_TIME
+                && $authenticationTime >= $earliestStorableAuthenticationTime
+                && $authenticationTime <= $latestStorableAuthenticationTime
                 ? Date::createFromTimestamp($authenticationTime, 'UTC')
                 : null,
             'last_acr' => $identity->acr(),

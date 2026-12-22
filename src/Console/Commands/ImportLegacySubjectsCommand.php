@@ -115,7 +115,7 @@ final class ImportLegacySubjectsCommand extends Command
 
         // OIDC Core 2 caps `sub` at 255 characters, the size of the
         // column: MySQL would silently truncate a longer one.
-        if (strlen($subject) > IdentityIdentifierService::MAXIMUM_SUBJECT_BYTES) {
+        if (IdentityIdentifierService::isSubjectTooLong($subject)) {
             $this->warn("User {$userKey}: the legacy subject is longer than 255 characters; skipped.");
 
             return 'conflicts';

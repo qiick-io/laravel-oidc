@@ -15,7 +15,12 @@ use Qiick\Oidc\Exceptions\InvalidTokenException;
 final class IdentityIdentifierService
 {
     /** OIDC Core 2 bounds the subject to 255 ASCII characters. */
-    public const int MAXIMUM_SUBJECT_BYTES = 255;
+    public static function isSubjectTooLong(string $subject): bool
+    {
+        $maximumSubjectBytes = 255;
+
+        return strlen($subject) > $maximumSubjectBytes;
+    }
 
     /** A control character or invalid UTF-8 makes an identifier unsafe to bind. */
     public static function hasInvalidCharacters(string $identifier): bool

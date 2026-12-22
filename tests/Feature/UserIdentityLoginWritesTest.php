@@ -41,12 +41,19 @@ it('writes last login auth metadata from the validated id_token on every login',
         ->and($identity->last_id_token_alg)->toBe('RS256');
 });
 
-it('leaves out authentication times outside the portable database range', function (): void {
-    linkIdentity(localUser());
-    ssoLogin($this, fakeProvider(), ['auth_time' => 1_797_948_264_000])->assertRedirect('/');
+it('stores authentication time only inside the inclusive portable database range', function (?int $authenticationTime, ?string $storedTime): void {
+    linkIdentity(localUser())->forceFill(['last_auth_time_at' => Date::now()])->save();
+    ssoLogin($this, fakeProvider(), ['auth_time' => $authenticationTime])->assertRedirect('/');
 
-    expect(UserIdentity::query()->sole()->last_auth_time_at)->toBeNull();
-});
+    expect(UserIdentity::query()->sole()->getRawOriginal('last_auth_time_at'))->toBe($storedTime);
+})->with([
+    'absent' => [null, null],
+    'below the earliest' => [-30_610_224_001, null],
+    'earliest supported' => [-30_610_224_000, '1000-01-01 00:00:00'],
+    'latest supported' => [253_402_300_799, '9999-12-31 23:59:59'],
+    'above the latest' => [253_402_300_800, null],
+    'milliseconds' => [1_797_948_264_000, null],
+]);
 
 it('stores and exports identity timestamps in UTC in a non-UTC app', function (): void {
     $previousTimezone = date_default_timezone_get();
@@ -146,9 +153,11 @@ it('bounds multibyte display snapshots when linking an existing user', function 
         ->and($identity->preferred_username_at_link)->toBe($preferredUsername);
 });
 
-it('calls the claim synchronisation contract after a successful login', function (): void {
-    $user = localUser();
-    linkIdentity($user, 'user-42');
+it('calls the claim synchronisation contract once for a successful login', function (bool $shouldProvisionUser): void {
+    if (! $shouldProvisionUser) {
+        linkIdentity(localUser(), 'user-42');
+    }
+
     $synchronizedUserIds = new class
     {
         /** @var list<int> */
@@ -165,10 +174,10 @@ it('calls the claim synchronisation contract after a successful login', function
         }
     });
 
-    ssoLogin($this, fakeProvider(), ['sub' => 'user-42'])->assertRedirect('/');
+    ssoLogin($this, fakeProvider(['provision_users' => $shouldProvisionUser]), ['sub' => 'user-42'])->assertRedirect('/');
 
-    expect($synchronizedUserIds->ids)->toBe([(int) $user->id]);
-});
+    expect($synchronizedUserIds->ids)->toBe([(int) UserIdentity::query()->sole()->user_id]);
+})->with([false, true]);
 
 it('leaves local user columns untouched under the default no-op claim synchroniser', function (): void {
     $user = localUser('ada@example.com', ['name' => 'Admin Edited Name']);
