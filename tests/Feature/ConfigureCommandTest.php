@@ -69,13 +69,19 @@ it('passes for a working IdP and lists the URIs to register', function (): void 
         ->and($output)->not->toContain('fake-client-secret');
 });
 
-it('warns when role mapping uses the organisation claim without an organisation', function (): void {
-    FakeIdentityProvider::fake(configOverrides: ['roles.enabled' => true]);
+it('warns only when role mapping uses the organisation claim without an organisation', function (array $roleSettings, ?string $expectedStatus): void {
+    FakeIdentityProvider::fake(configOverrides: ['roles.enabled' => true, ...$roleSettings]);
 
     [$exitCode, $report] = configureOidc();
 
-    expect($exitCode)->toBe(0)->and(statusesByCheck($report)['role mapping'] ?? null)->toBe('warning');
-});
+    expect($exitCode)->toBe(0)->and(statusesByCheck($report)['role mapping'] ?? null)->toBe($expectedStatus);
+})->with([
+    'default claim' => [[], 'warning'],
+    'empty claim falls back to orgs' => [['roles.claim' => ''], 'warning'],
+    'empty organisation' => [['roles.organisation' => ''], 'warning'],
+    'configured organisation' => [['roles.organisation' => 'org-42'], null],
+    'flat claim' => [['roles.claim' => 'realm_access.roles'], null],
+]);
 
 it('takes the settings from the options, even while SSO is off', function (): void {
     $identityProvider = FakeIdentityProvider::fake();
