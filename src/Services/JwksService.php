@@ -184,10 +184,11 @@ final readonly class JwksService
     }
 
     /**
-     * True at most once per cooldown window for a given JWKS.
+     * True at most once per cooldown window for a given JWKS; zero disables the cooldown.
      */
     private function mayRefetch(string $cacheKey): bool
     {
-        return $this->cache->add("{$cacheKey}:refetch", Date::now()->getTimestamp(), $this->refetchCooldownSeconds);
+        return $this->refetchCooldownSeconds === 0
+            || $this->cache->add("{$cacheKey}:refetch", Date::now()->getTimestamp(), $this->refetchCooldownSeconds);
     }
 }

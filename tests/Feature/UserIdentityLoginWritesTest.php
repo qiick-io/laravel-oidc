@@ -41,6 +41,13 @@ it('writes last login auth metadata from the validated id_token on every login',
         ->and($identity->last_id_token_alg)->toBe('RS256');
 });
 
+it('leaves out authentication times outside the portable database range', function (): void {
+    linkIdentity(localUser());
+    ssoLogin($this, fakeProvider(), ['auth_time' => 1_797_948_264_000])->assertRedirect('/');
+
+    expect(UserIdentity::query()->sole()->last_auth_time_at)->toBeNull();
+});
+
 it('stores and exports identity timestamps in UTC in a non-UTC app', function (): void {
     $previousTimezone = date_default_timezone_get();
     Config::set('app.timezone', 'Europe/Rome');

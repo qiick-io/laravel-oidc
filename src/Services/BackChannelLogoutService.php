@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace Qiick\Oidc\Services;
 
 use Firebase\JWT\JWT;
-use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
-use Qiick\Oidc\Models\UserIdentity;
 use stdClass;
 
 /**
@@ -109,36 +107,7 @@ final readonly class BackChannelLogoutService
         );
         $this->sessionRevocation->revoke($logout);
 
-        if ($subject !== null) {
-            $this->cycleRememberToken($discovery->issuer, $subject);
-        }
-
         return $logout;
-    }
-
-    /**
-     * A remember-me cookie would log the user back in after the session ended,
-     * and a new session carries no SSO identity to revoke. Cycling the linked
-     * user's remember token makes every such cookie invalid. It only matters
-     * when `oidc.remember` is on (or the user also signed in locally with
-     * "remember me"); active sessions are handled by the revocation.
-     */
-    private function cycleRememberToken(string $issuer, string $subject): void
-    {
-        $user = UserIdentity::query()
-            ->where('issuer', $issuer)
-            ->where('subject', $subject)
-            ->first()
-            ?->user;
-
-        // Eloquent returns '' for a missing token; other user models may return null.
-        if ($user === null || (string) $user->getRememberToken() === '') {
-            return;
-        }
-
-        $user->setRememberToken(Str::random(60));
-        $user->timestamps = false;
-        $user->save();
     }
 
     /**

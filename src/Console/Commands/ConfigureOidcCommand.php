@@ -105,6 +105,7 @@ final class ConfigureOidcCommand extends Command
             $this->checkCacheStore();
             $this->checkFrontChannelLogout();
             $this->checkMultiFactor($secondFactorChallenge);
+            $this->checkRoleMapping();
             $this->checkBreakGlass($breakGlassPolicy, $settings);
             $this->checkSessionLifetime();
         }
@@ -122,6 +123,18 @@ final class ConfigureOidcCommand extends Command
     }
 
     /** Old published allowlists only work after the operator opts in to trust. */
+    private function checkRoleMapping(): void
+    {
+        $claim = Config::get('oidc.roles.claim');
+        $organisation = Config::get('oidc.roles.organisation');
+
+        if (Config::boolean('oidc.roles.enabled')
+            && ($claim === null || $claim === '' || $claim === 'orgs')
+            && ($organisation === null || $organisation === '')) {
+            $this->record('role mapping', 'warning', 'Set oidc.roles.organisation for the orgs claim, or configure a flat role claim.');
+        }
+    }
+
     private function checkMultiFactor(SecondFactorChallengeContract $secondFactorChallenge): void
     {
         $hasAllowlist = $this->configuredStrings('oidc.mfa.amr_values') !== []

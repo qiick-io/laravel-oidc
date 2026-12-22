@@ -146,6 +146,23 @@ it('leaves local roles alone without the claim, when disabled or with a malforme
     'empty map' => [['map' => []], ['orgs' => [['id' => 'org-1', 'slug' => 'acme', 'roles' => ['admin']]]]],
 ]);
 
+it('reads an exact role claim key before interpreting dots as a path', function (): void {
+    ssoLogin($this, roleMappedProvider(['claim' => 'https://app.example.com/roles', 'organisation' => null]), [
+        'https://app.example.com/roles' => ['member'],
+        'https://app' => ['example' => ['com/roles' => ['owner']]],
+    ]);
+
+    expect($this->roleSynchronization->calls[0]['granted'])->toBe(['editor']);
+});
+
+it('preserves local roles when an organisation claim cannot be read as a flat list', function (): void {
+    ssoLogin($this, roleMappedProvider(['organisation' => null]), [
+        'orgs' => [['id' => 'org-1', 'roles' => ['member']]],
+    ]);
+
+    expect($this->roleSynchronization->calls)->toBe([]);
+});
+
 it('reads a flat role claim at a nested path (Keycloak realm roles)', function (): void {
     ssoLogin($this, roleMappedProvider(['claim' => 'realm_access.roles', 'organisation' => null]), [
         'realm_access' => ['roles' => ['admin', 'offline_access']],

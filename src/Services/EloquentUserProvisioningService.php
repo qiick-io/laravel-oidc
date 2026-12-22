@@ -39,7 +39,8 @@ final readonly class EloquentUserProvisioningService implements UserProvisioning
             'email' => $email,
             // Unusable: SSO users sign in through the IdP, never with this password.
             'password' => Hash::make(Str::password()),
-            'email_verified_at' => Date::now(),
+            // Respect an explicit denial even when the host permits JIT without verification.
+            'email_verified_at' => in_array($identity->claim('email_verified'), [false, 'false'], true) ? null : Date::now(),
         ])->save();
 
         return $user;

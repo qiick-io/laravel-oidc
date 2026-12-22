@@ -6,15 +6,19 @@ namespace Qiick\Oidc\Services;
 
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Events\OidcLogoutReceivedEvent;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
+use Qiick\Oidc\Models\UserIdentity;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -88,6 +92,10 @@ final readonly class SessionRevocationService
                     'expires_at' => Date::createFromTimestamp($expiresAt, 'UTC'),
                 ]);
 
+                if ($logoutToken->channel === LogoutTokenData::BackChannel && $logoutToken->subject !== null) {
+                    $this->cycleRememberToken($logoutToken->issuer, $logoutToken->subject);
+                }
+
                 return true;
             }, attempts: 3);
         } catch (UniqueConstraintViolationException) {
@@ -110,6 +118,33 @@ final readonly class SessionRevocationService
         }
 
         $this->dispatchLogoutReceived($logoutToken);
+    }
+
+    /**
+     * Remember cookies can start a new login without an OIDC session. Void
+     * them in the transaction that consumes the logout token so a failed
+     * user update leaves the token available for the IdP to retry.
+     */
+    private function cycleRememberToken(string $issuer, string $subject): void
+    {
+        $user = UserIdentity::query()->where('issuer', $issuer)->where('subject', $subject)->first()?->user;
+
+        if ($user === null || (string) $user->getRememberToken() === '') {
+            return;
+        }
+
+        $user->setRememberToken(Str::random(60));
+        $user->timestamps = false;
+
+        try {
+            if ($user->save()) {
+                return;
+            }
+        } catch (QueryException) {
+            // Avoid leaking the new token in a database error's SQL bindings.
+        }
+
+        throw new RuntimeException('The linked user remember token could not be updated.');
     }
 
     /**
@@ -162,11 +197,10 @@ final readonly class SessionRevocationService
     }
 
     /**
-     * Tells the app about a stored logout. The logout is already committed
-     * and cached, so an app listener that throws must not turn it into an
-     * error answer: the IdP would retry and hit the `jti` replay check, and
-     * the caller would skip the rest of its work (the remember token). The
-     * failure is logged instead, without the token or the sid.
+     * Tells the app about a stored logout. The logout is already committed,
+     * so an app listener that throws must not turn it into an error answer:
+     * the IdP would retry and hit the replay check. The failure is logged
+     * without the token or the sid.
      */
     private function dispatchLogoutReceived(LogoutTokenData $logoutToken): void
     {
@@ -195,14 +229,20 @@ final readonly class SessionRevocationService
             return true;
         }
 
-        if ($identity->sessionId !== null && $this->cache->has(self::cacheKey('sid', $identity->issuer, $identity->sessionId))) {
-            return true;
-        }
+        try {
+            if ($identity->sessionId !== null && $this->cache->has(self::cacheKey('sid', $identity->issuer, $identity->sessionId))) {
+                return true;
+            }
 
-        $subjectRevokedAt = $this->cache->get(self::cacheKey('sub', $identity->issuer, $identity->subject));
+            $subjectRevokedAt = $this->cache->get(self::cacheKey('sub', $identity->issuer, $identity->subject));
 
-        if (is_int($subjectRevokedAt) && $identity->authenticatedAt <= $subjectRevokedAt) {
-            return true;
+            if (is_int($subjectRevokedAt) && $identity->authenticatedAt <= $subjectRevokedAt) {
+                return true;
+            }
+        } catch (Throwable $throwable) {
+            Log::warning('OIDC logout revocation cache read failed; checking the table.', [
+                'exception' => $throwable::class,
+            ]);
         }
 
         try {
@@ -245,26 +285,31 @@ final readonly class SessionRevocationService
             }
         }
 
-        $subjectRevocation = OidcLogoutRevocation::query()
+        $subjectRevocations = OidcLogoutRevocation::query()
             ->where('issuer', $identity->issuer)
             ->where('sub', $identity->subject)
-            ->whereNull('sid')
             ->where('expires_at', '>', $now)
-            ->where('received_at', '>=', Date::createFromTimestamp($identity->authenticatedAt, 'UTC'))
-            ->orderByDesc('received_at')
-            ->first();
+            ->where('received_at', '>=', Date::createFromTimestamp($identity->authenticatedAt, 'UTC'));
 
-        if ($subjectRevocation !== null) {
+        // BCL 2.7: An ID token without a sid has only the subject to
+        // correlate with the logout, even when the logout includes a sid.
+        if ($identity->sessionId !== null) {
+            $subjectRevocations->whereNull('sid');
+        }
+
+        $subjectRevocation = $subjectRevocations->orderByDesc('received_at')->first();
+
+        // A sid-scoped logout must never populate the shared subject key.
+        if ($subjectRevocation !== null && $subjectRevocation->sid === null) {
             $this->warmCache(
                 self::cacheKey('sub', $identity->issuer, $identity->subject),
                 $subjectRevocation->received_at->getTimestamp(),
                 $subjectRevocation->expires_at->getTimestamp(),
             );
 
-            return true;
         }
 
-        return false;
+        return $subjectRevocation !== null;
     }
 
     /**
@@ -302,7 +347,14 @@ final readonly class SessionRevocationService
     private function warmCache(string $cacheKey, int $receivedAt, int $expiresAt): void
     {
         $cacheExpiresAt = min($expiresAt, Date::now()->getTimestamp() + 86_400);
-        $this->cache->put($cacheKey, $receivedAt, Date::createFromTimestamp($cacheExpiresAt));
+
+        try {
+            $this->cache->put($cacheKey, $receivedAt, Date::createFromTimestamp($cacheExpiresAt));
+        } catch (Throwable $throwable) {
+            Log::warning('OIDC logout revocation cache write failed; the table still covers the session.', [
+                'exception' => $throwable::class,
+            ]);
+        }
     }
 
     /**

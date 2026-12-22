@@ -96,14 +96,17 @@ final readonly class RoleMappingService
      */
     private function identityProviderRoles(array $claims): ?array
     {
-        $claim = data_get($claims, $this->claimPath);
+        $claim = array_key_exists($this->claimPath, $claims) ? $claims[$this->claimPath] : data_get($claims, $this->claimPath);
 
         if (! is_array($claim)) {
             return null;
         }
 
         if ($this->organisation === null) {
-            return $this->stringList($claim);
+            $roles = $this->stringList($claim);
+
+            // A nonempty organisation list is malformed for a flat mapping.
+            return $roles === [] && $claim !== [] ? null : $roles;
         }
 
         foreach ($claim as $organisationMembership) {

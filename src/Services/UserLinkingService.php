@@ -6,6 +6,7 @@ namespace Qiick\Oidc\Services;
 
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -152,6 +153,10 @@ final readonly class UserLinkingService
 
         $this->assertActive($user);
 
+        if ($user instanceof MustVerifyEmail && ! $user->hasVerifiedEmail()) {
+            throw new LoginRefusedException(LoginRefusalReasonEnum::LocalEmailNotVerified);
+        }
+
         $isLinkedToThisIssuer = UserIdentity::query()
             ->where('user_id', $user->getAuthIdentifier())
             ->where('issuer', $identity->issuer)
@@ -190,14 +195,28 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::DomainNotAllowed);
         }
 
-        $linkedIdentity = DB::transaction(function () use ($identity, $email, $acceptProvisionedUser): UserIdentity {
-            $user = $this->userProvisioning->provision($identity, $email);
-            $this->assertActive($user);
-            $linkedIdentity = $this->createIdentity($user, $identity, $email, 'jit');
-            $acceptProvisionedUser?->__invoke($linkedIdentity, $user);
+        try {
+            $linkedIdentity = DB::transaction(function () use ($identity, $email, $acceptProvisionedUser): UserIdentity {
+                $user = $this->userProvisioning->provision($identity, $email);
+                $this->assertActive($user);
+                $linkedIdentity = $this->createIdentity($user, $identity, $email, 'jit');
+                $acceptProvisionedUser?->__invoke($linkedIdentity, $user);
 
-            return $linkedIdentity;
-        });
+                return $linkedIdentity;
+            });
+        } catch (UniqueConstraintViolationException $exception) {
+            // After rollback, a concurrent provision may own the address.
+            // Do not turn provisioning into an auto-link to another subject.
+            $existingUser = $this->findUserByEmail($email);
+
+            if ($existingUser === null) {
+                throw $exception;
+            }
+
+            throw new LoginRefusedException($this->isTrashed($existingUser)
+                ? LoginRefusalReasonEnum::DeletedUser
+                : LoginRefusalReasonEnum::AccountNotLinked);
+        }
 
         $this->events->dispatch(new OidcUserProvisionedEvent($linkedIdentity->public_id));
 
@@ -302,11 +321,17 @@ final readonly class UserLinkingService
         $users->where($this->emailColumn, $operator, new Expression("? escape '!'"));
         $query->addBinding($pattern, 'where');
 
-        /** @var (Model&Authenticatable)|null */
-        return $users
+        $matchingUsers = $users
             ->get()
-            ->first(fn (Model $candidate): bool => is_string($candidateEmail = $candidate->getAttribute($this->emailColumn))
+            ->filter(fn (Model $candidate): bool => is_string($candidateEmail = $candidate->getAttribute($this->emailColumn))
                 && mb_strtolower($candidateEmail) === $email);
+
+        if ($matchingUsers->count() > 1) {
+            throw new LoginRefusedException(LoginRefusalReasonEnum::AmbiguousLocalEmail);
+        }
+
+        /** @var (Model&Authenticatable)|null */
+        return $matchingUsers->first();
     }
 
     /**

@@ -15,6 +15,7 @@ use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
 use Qiick\Oidc\Contracts\UserClaimSynchronizationContract;
+use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\BackChannelLogoutService;
@@ -159,7 +160,7 @@ it('completes the SSO session when the challenge signs the same user in', functi
         ->and(session()->has(IdentitySessionService::PENDING_SESSION_KEY))->toBeFalse();
 });
 
-it('drops the pending identity when another user signs in or it expired', function (string $case): void {
+it('ends an expired challenge session and lets a different user sign in locally', function (string $case): void {
     bindAppSecondFactor();
     ssoLogin($this, fakeProvider());
 
@@ -172,6 +173,8 @@ it('drops the pending identity when another user signs in or it expired', functi
 
     expect(app(IdentitySessionService::class)->current(session()->driver()))->toBeNull()
         ->and(session()->has(IdentitySessionService::PENDING_SESSION_KEY))->toBeFalse();
+    $this->get('/auth/oidc/redirect')->assertRedirect();
+    expect(Auth::check())->toBe($case === 'another user');
 })->with(['another user', 'expired']);
 
 it('refuses and logs a required second factor that cannot be started', function (): void {
@@ -287,6 +290,25 @@ it('keeps a sub-only logout received during the app challenge effective after th
 
     expect($identity)->not->toBeNull()
         ->and(app(SessionRevocationService::class)->isRevoked($identity))->toBeTrue();
+});
+
+it('keeps a logout received during the token exchange effective after login', function (): void {
+    $provider = fakeProvider();
+    Date::setTestNow(Date::now()->startOfSecond());
+    $provider->modifyTokenResponseUsing(function (array $response) use ($provider): array {
+        Date::setTestNow(Date::now()->addSecond());
+        app(SessionRevocationService::class)->revoke(new LogoutTokenData(
+            $provider->issuer, 'fake-subject-1', null, 'logout-during-exchange', null,
+        ));
+        Date::setTestNow(Date::now()->addSecond());
+
+        return $response;
+    });
+
+    ssoLogin($this, $provider)->assertRedirect('/');
+    $identity = app(IdentitySessionService::class)->current(session()->driver());
+
+    expect(app(SessionRevocationService::class)->isRevoked($identity))->toBeTrue();
 });
 
 it('keeps the callback time as the session authentication time after the challenge', function (): void {

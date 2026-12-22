@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
@@ -14,6 +16,7 @@ use Qiick\Oidc\Events\OidcLoginSucceededEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Models\UserIdentity;
+use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Services\UserLinkingService;
@@ -128,6 +131,37 @@ it('auto-links an existing user by verified email, case-insensitively', function
         ->toBe(['user_id' => $user->id, 'subject' => 'user-42', 'email_at_link' => 'ada@example.com']);
 
     Event::assertDispatched(OidcIdentityLinkedEvent::class, fn (OidcIdentityLinkedEvent $event): bool => queuedOidcEventProperties($event) === ['identityPublicId' => UserIdentity::query()->sole()->public_id]);
+});
+
+it('auto-links only verified local accounts when the user model requires verification', function (bool $isVerified): void {
+    $verifiedUserModel = new class extends User implements MustVerifyEmail
+    {
+        protected $table = 'users';
+    };
+    config()->set('auth.providers.users.model', $verifiedUserModel::class);
+    $user = localUser(attributes: ['email_verified_at' => $isVerified ? now() : null]);
+    $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => $user->email]);
+
+    if ($isVerified) {
+        $response->assertRedirect('/');
+        expect(UserIdentity::query()->sole()->user_id)->toBe($user->id);
+    } else {
+        $response->assertRedirect('/login');
+        expect(UserIdentity::query()->count())->toBe(0);
+    }
+})->with([true, false]);
+
+it('refuses an ambiguous case-insensitive email match', function (): void {
+    localUser('Ada@example.com');
+
+    try {
+        localUser('ada@example.com');
+    } catch (UniqueConstraintViolationException) {
+        $this->markTestSkipped('This host schema enforces case-insensitive uniqueness.');
+    }
+
+    ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => 'ada@example.com'])->assertRedirect('/login');
+    expect(UserIdentity::query()->count())->toBe(0);
 });
 
 it('hydrates only literal matches for a verified email containing LIKE wildcards', function (string $email, bool $isRegistered): void {
@@ -322,6 +356,13 @@ it('provisions a new user just in time and reuses it on the next login', functio
     expect(User::query()->count())->toBe(1)->and(UserIdentity::query()->count())->toBe(1);
 });
 
+it('keeps an explicitly unverified address unverified on a provisioned account', function (mixed $isEmailVerified): void {
+    ssoLogin($this, fakeProvider(['provision_users' => true, 'require_verified_email' => false]), ['email_verified' => $isEmailVerified])
+        ->assertRedirect('/');
+
+    expect(User::query()->sole()->email_verified_at)->toBeNull();
+})->with([false, 'false']);
+
 it('provisions the name from given_name and family_name when the IdP sends no name', function (): void {
     ssoLogin($this, fakeProvider(['provision_users' => true]), ['name' => null, 'given_name' => 'Grace', 'family_name' => 'Hopper'])->assertRedirect('/');
 
@@ -423,6 +464,25 @@ it('cycles the remember token of the linked user on a back-channel logout', func
     ])->assertOk();
 
     expect($user->refresh()->remember_token)->not->toBe('old-remember-token')->toHaveLength(60);
+});
+
+it('accepts a logout retry after the linked user remember token could not be updated', function (): void {
+    $provider = fakeProvider();
+    $user = localUser(attributes: ['remember_token' => 'old-remember-token']);
+    linkIdentity($user);
+    $shouldFailSave = true;
+    User::saving(function (User $savingUser) use (&$shouldFailSave): void {
+        if ($shouldFailSave && $savingUser->isDirty('remember_token')) {
+            throw new RuntimeException('Remember token persistence unavailable');
+        }
+    });
+    $token = $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt']);
+    $service = app(BackChannelLogoutService::class);
+
+    expect(fn () => $service->handle($token))->toThrow(RuntimeException::class, 'Remember token persistence unavailable');
+    $shouldFailSave = false;
+    expect(fn () => $service->handle($token))->not->toThrow(Throwable::class)
+        ->and($user->refresh()->remember_token)->not->toBe('old-remember-token');
 });
 
 it('logs in through the routes and logs out at the IdP afterwards', function (): void {

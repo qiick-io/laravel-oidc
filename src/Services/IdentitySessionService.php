@@ -56,9 +56,8 @@ final readonly class IdentitySessionService
      * not authorize a login in SSO-only mode: that also needs request-local
      * proof of the second factor (SsoLoginAuthorizationService).
      *
-     * @return IdentitySessionData|false|null the parked identity, false when one was parked but no longer reads
-     *                                        (APP_KEY rotated during the challenge), or null when none was parked
-     *                                        for this user and guard, or it expired
+     * @return IdentitySessionData|false|null the parked identity, false when it expired or no longer reads,
+     *                                        or null when none was parked for this user and guard
      */
     public function pullPending(Session $session, int|string $userId, string $guard): IdentitySessionData|false|null
     {
@@ -69,10 +68,14 @@ final readonly class IdentitySessionService
         if (! is_array($pending)
             || (! is_int($pendingUserId) && ! is_string($pendingUserId))
             || (string) $pendingUserId !== (string) $userId
-            || ($pending['guard'] ?? null) !== $guard
-            || ! is_int($pending['expires_at'] ?? null)
-            || $pending['expires_at'] < Date::now()->getTimestamp()) {
+            || ($pending['guard'] ?? null) !== $guard) {
             return null;
+        }
+
+        if (! is_int($pending['expires_at'] ?? null) || $pending['expires_at'] < Date::now()->getTimestamp()) {
+            // The host may still complete its challenge. An expired parked
+            // login must never become a local login without logout coverage.
+            return false;
         }
 
         return IdentitySessionData::fromArray($pending['identity'] ?? null) ?? false;
@@ -102,7 +105,7 @@ final readonly class IdentitySessionService
             subject: $identity->subject,
             sessionId: $identity->sessionId,
             idToken: $identity->idToken,
-            authenticatedAt: Date::now()->getTimestamp(),
+            authenticatedAt: $identity->callbackStartedAt ?? Date::now()->getTimestamp(),
             formatVersion: IdentitySessionData::FORMAT_VERSION,
             acr: $identity->acr(),
             amr: $identity->amr(),

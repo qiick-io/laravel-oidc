@@ -82,6 +82,20 @@ it('provisions one user when two first logins of the same subject race', functio
         ->and(UserIdentity::query()->count())->toBe(1);
 });
 
+it('refuses the second subject when two first logins provision an account for the same email', function (): void {
+    config()->set('oidc.provision_users', true);
+    $resolve = fn (string $subject): int => (int) app(UserLinkingService::class)->resolve(firstLoginIdentity($subject))->user_id;
+
+    $results = ProcessRace::run(afterInsertInto('users'), fn (): int => $resolve('subject-a'), fn (): int => $resolve('subject-b'));
+
+    expect($results['parent'])->toBe(User::query()->sole()->id)
+        ->and($results['child'])->toBe([
+            'exception' => LoginRefusedException::class,
+            'message' => LoginRefusalReasonEnum::AccountNotLinked->message(),
+        ])
+        ->and(UserIdentity::query()->sole()->subject)->toBe('subject-a');
+});
+
 it('links a user to one identity of the issuer when two subjects race to auto-link it', function (): void {
     config()->set('oidc.auto_link', true);
     $user = localUser('ada@example.com');

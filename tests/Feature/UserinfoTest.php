@@ -41,6 +41,22 @@ it('refuses a userinfo response for another subject', function (): void {
     loginWithUserinfo(FakeIdentityProvider::fake(), [], ['sub' => 'someone-else']);
 })->throws(InvalidTokenException::class, 'Userinfo [sub]');
 
+it('only supplements email verification from userinfo for the same address', function (string $userinfoEmail, ?bool $expectedVerification): void {
+    $provider = FakeIdentityProvider::fake();
+    withoutIdTokenClaims($provider, ['email_verified']);
+
+    $identity = loginWithUserinfo($provider, ['email' => 'ada@example.com'], [
+        'email' => $userinfoEmail,
+        'email_verified' => true,
+    ]);
+
+    expect($identity->claim('email'))->toBe('ada@example.com')
+        ->and($identity->claim('email_verified'))->toBe($expectedVerification);
+})->with([
+    'matching address' => ['ada@example.com', true],
+    'different address' => ['other@example.com', null],
+]);
+
 it('skips userinfo when turned off or when the IdP has no endpoint', function (array $configOverrides, array $discoveryOverrides): void {
     $identityProvider = FakeIdentityProvider::fake(configOverrides: $configOverrides)->withDiscovery($discoveryOverrides);
 

@@ -213,8 +213,8 @@ The package migrations still load by default. An app that publishes them
 
 ## From any beta to 1.0.0-beta.9, in one pass
 
-The commands below target the beta line. Follow the [current upgrade
-notes](#unreleased) when preparing for the first release candidate.
+The commands below target the beta line. To move to a release candidate,
+follow [Upgrading from a beta](#upgrading-from-a-beta).
 
 1. Update OIDC and Outbound together. If the app still uses the Outbound beta, require it explicitly in the root project.
 

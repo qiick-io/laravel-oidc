@@ -69,6 +69,14 @@ it('passes for a working IdP and lists the URIs to register', function (): void 
         ->and($output)->not->toContain('fake-client-secret');
 });
 
+it('warns when role mapping uses the organisation claim without an organisation', function (): void {
+    FakeIdentityProvider::fake(configOverrides: ['roles.enabled' => true]);
+
+    [$exitCode, $report] = configureOidc();
+
+    expect($exitCode)->toBe(0)->and(statusesByCheck($report)['role mapping'] ?? null)->toBe('warning');
+});
+
 it('takes the settings from the options, even while SSO is off', function (): void {
     $identityProvider = FakeIdentityProvider::fake();
     Config::set(['oidc.enabled' => false, 'oidc.issuer' => null, 'oidc.client_id' => null, 'oidc.client_secret' => null]);

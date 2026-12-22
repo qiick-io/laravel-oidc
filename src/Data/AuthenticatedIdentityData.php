@@ -26,6 +26,7 @@ final readonly class AuthenticatedIdentityData
      * @param  array<array-key, mixed>  $claims  verified claims plus permitted UserInfo claims
      * @param  bool  $isRequestedAuthenticationContextMet  false when the login asked for an `acr` and the
      *                                                     id_token has none of the requested values
+     * @param  int|null  $callbackStartedAt  the RP clock at the start of the callback, for logout ordering
      */
     public function __construct(
         public string $issuer,
@@ -37,6 +38,7 @@ final readonly class AuthenticatedIdentityData
         public string $accessToken,
         public ?string $sessionId,
         public bool $isRequestedAuthenticationContextMet = true,
+        public ?int $callbackStartedAt = null,
     ) {}
 
     public function claim(string $name): mixed

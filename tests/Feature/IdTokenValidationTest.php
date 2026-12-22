@@ -56,6 +56,23 @@ it('accepts a valid id_token and returns its claims', function (): void {
         ->and($claims['email'])->toBe('sso.user@example.com');
 });
 
+it('redacts tokens from validation exception traces', function (string $frameName): void {
+    $token = $frameName === 'decodeHeader'
+        ? 'malformed-test-token'
+        : signedIdToken($this->identityProvider, ['exp' => Date::now()->subHour()->getTimestamp()]);
+    $previousSetting = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        validateIdToken($token);
+        test()->fail('An invalid token must be refused.');
+    } catch (InvalidTokenException $exception) {
+        $frame = collect($exception->getTrace())->firstWhere('function', $frameName);
+        expect($frame['args'][0])->toBeInstanceOf(SensitiveParameterValue::class);
+    } finally {
+        ini_set('zend.exception_ignore_args', (string) $previousSetting);
+    }
+})->with(['decodeHeader', 'verifySignatureAndTimes']);
+
 it('refuses a token signed with another key that reuses the published kid', function (): void {
     $foreignKey = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
     $currentKeyId = $this->identityProvider->jwks()['keys'][0]['kid'];
@@ -235,6 +252,15 @@ it('caches the JWKS and refetches it once when the IdP rotates its key', functio
     validateIdToken(signedIdToken($this->identityProvider));
     expect($this->identityProvider->jwksRequestCount)->toBe(1);
 
+    $this->identityProvider->rotateSigningKey(isPreviousKeyRetired: true);
+
+    expect(validateIdToken(signedIdToken($this->identityProvider))['sub'])->toBe('fake-subject-1')
+        ->and($this->identityProvider->jwksRequestCount)->toBe(2);
+});
+
+it('refreshes signing keys after rotation when the cooldown is disabled', function (): void {
+    config()->set('oidc.cache.jwks_refetch_cooldown_seconds', 0);
+    validateIdToken(signedIdToken($this->identityProvider));
     $this->identityProvider->rotateSigningKey(isPreviousKeyRetired: true);
 
     expect(validateIdToken(signedIdToken($this->identityProvider))['sub'])->toBe('fake-subject-1')

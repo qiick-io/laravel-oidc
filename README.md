@@ -15,9 +15,9 @@ PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Acti
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4?logo=php&logoColor=white)](./composer.json)
 [![Laravel](https://img.shields.io/badge/Laravel-12%20%7C%2013-FF2D20?logo=laravel&logoColor=white)](./composer.json)
-[![Version](https://img.shields.io/badge/version-1.0.0--beta.9-orange.svg)](./CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.0.0--rc.4-orange.svg)](./CHANGELOG.md)
 
-> **Status:** `1.0.0-beta.9`. Pre-release: APIs and config may still change before `1.0.0`. See [CHANGELOG](./CHANGELOG.md) Upgrade notes. The public API that `1.0.0` freezes, and the deprecation policy after it, are in [`docs/public-api.md`](./docs/public-api.md).
+> **Status:** `1.0.0-rc.4`. See the [upgrade notes](./UPGRADING.md) and [public API policy](./docs/public-api.md).
 
 OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mapping. Works with any IdP.
 
@@ -428,7 +428,7 @@ What the package defends against, and what it leaves to the app and the IdP. Dec
 | Forged or replayed login response | `state` checked and single-use per pending login (at most five per session, ten minutes each); PKCE `S256` on every login (RFC 7636); `nonce` bound to the `id_token` (OIDC Core 3.1.3.7); RFC 9207 `iss` checked whenever present, and required when the IdP advertises it. |
 | Forged or substituted `id_token` | Signature through the IdP's JWKS with an allowlist of algorithms (never `none` or HMAC), RSA keys of 2048 bits or more, EC keys on their own curve; `iss`, `aud`, `azp`, `exp`, `iat`, `at_hash`, `auth_time` against `max_age`; a `crit` header is refused. |
 | Substituted userinfo | Its `sub` must equal the `id_token` `sub` (OIDC Core 5.3.4). A claim in the `id_token` always wins over userinfo, and `amr`, `acr`, `auth_time`, `sid`, `azp` and `nbf` are never taken from userinfo. |
-| Account takeover through email | Auto-link is off by default and needs `email_verified: true` with the default verification policy. Enable it only for an IdP that controls email ownership. A unique key allows each local user to link at most one identity per issuer, including concurrent first logins. |
+| Account takeover through email | Auto-link is off by default and requires provider verification under the default policy. Verification applies to the address it accompanies. Auto-link requires one matching local account and, for models implementing `MustVerifyEmail`, a verified local address. Enable auto-link only for an IdP that controls email ownership. A unique key allows each local user to link at most one identity per issuer, including concurrent first logins. |
 | MFA bypass | Trust in IdP MFA is off by default. Once the app opts in, the provider must return a signed `amr` or `acr` from the app's allowlist and satisfy any requested `acr`. Fortify prompts users who enabled TOTP voluntarily when signed proof is absent. If a required local challenge cannot start, OIDC refuses the login and logs the reason with a request identifier. |
 | A logout that is lost | Back-channel and front-channel logouts are stored in `oidc_logout_revocations` before the endpoint answers. **The table is the source of truth; the cache is only an accelerator**, so `cache:clear`, eviction or one cache per server never loses a logout. A failed table read ends the session (fail closed). |
 | Forged front-channel logout | The feature is off by default. The issuer must match the configured issuer. The matching `sid` is the sole proof of the browser notice. Someone who obtains a valid SID can terminate the local sessions tied to it. The effect is limited to session denial of service. |
