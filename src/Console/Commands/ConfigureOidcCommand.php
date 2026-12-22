@@ -122,7 +122,6 @@ final class ConfigureOidcCommand extends Command
         return $hasFailure ? self::FAILURE : self::SUCCESS;
     }
 
-    /** Old published allowlists only work after the operator opts in to trust. */
     private function checkRoleMapping(): void
     {
         $claim = Config::get('oidc.roles.claim');
@@ -135,6 +134,7 @@ final class ConfigureOidcCommand extends Command
         }
     }
 
+    /** Old published allowlists only work after the operator opts in to trust. */
     private function checkMultiFactor(SecondFactorChallengeContract $secondFactorChallenge): void
     {
         $hasAllowlist = $this->configuredStrings('oidc.mfa.amr_values') !== []

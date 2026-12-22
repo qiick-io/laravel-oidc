@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Security: fixes GHSA-72jm-hh6w-4m54
+Security: fixes GHSA-72jm-hh6w-4m54. See the [upgrade notes](UPGRADING.md#unreleased).
 
 ### Changed
 

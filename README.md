@@ -247,8 +247,8 @@ The package registers `POST /auth/oidc/backchannel-logout` (route `oidc.backchan
 
 The endpoint records the logout in `oidc_logout_revocations` and answers `200` after the row is committed. The unique `(issuer, jti)` key makes every `jti` single-use. `EnsureOidcSessionIsActiveMiddleware`, run in the `web` group after the session starts and before `auth`, ends the matching local sessions on their next request:
 
-- with `sid`, only the sessions that came from that IdP session;
-- with `sub` alone, every session of the user authenticated at or before the logout.
+- With `sid`, logout ends sessions with that issuer and SID. When the logout also has `sub`, it ends sessions without a SID for that issuer and subject if they were authenticated at or before the logout.
+- With `sub` alone, logout ends every session for that issuer and subject authenticated at or before the logout.
 
 Add `Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware` to every other middleware group that authenticates using the Laravel session. Run it after the session starts and before `auth`. For a Sanctum SPA with `$middleware->statefulApi()` in `bootstrap/app.php`, add `$middleware->api(append: [EnsureOidcSessionIsActiveMiddleware::class])` in the same middleware configuration callback.
 

@@ -6,7 +6,6 @@ namespace Qiick\Oidc\Services;
 
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
-use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +33,8 @@ use Throwable;
  */
 final readonly class SessionRevocationService
 {
+    private const int DATABASE_WRITE_ATTEMPTS = 3;
+
     public function __construct(
         private CacheRepository $cache,
         private int $revocationSeconds,
@@ -42,9 +43,9 @@ final readonly class SessionRevocationService
     ) {}
 
     /**
-     * Persist the revocation, then warm the cache and dispatch
-     * OidcLogoutReceivedEvent. A front-channel notice for an active
-     * revocation acknowledges it without restarting its lifetime.
+     * Persist the revocation before rotating the remember token, warming the
+     * cache and dispatching OidcLogoutReceivedEvent. A front-channel notice
+     * for an active revocation acknowledges it without restarting its lifetime.
      *
      * @throws InvalidTokenException when the logout token jti was already used
      */
@@ -92,12 +93,8 @@ final readonly class SessionRevocationService
                     'expires_at' => Date::createFromTimestamp($expiresAt, 'UTC'),
                 ]);
 
-                if ($logoutToken->channel === LogoutTokenData::BackChannel && $logoutToken->subject !== null) {
-                    $this->cycleRememberToken($logoutToken->issuer, $logoutToken->subject);
-                }
-
                 return true;
-            }, attempts: 3);
+            }, attempts: self::DATABASE_WRITE_ATTEMPTS);
         } catch (UniqueConstraintViolationException) {
             $isRecorded = false;
         }
@@ -108,6 +105,10 @@ final readonly class SessionRevocationService
             }
 
             throw new InvalidTokenException('logout_token [jti] was already used.');
+        }
+
+        if ($logoutToken->channel === LogoutTokenData::BackChannel && $logoutToken->subject !== null) {
+            $this->cycleRememberToken($logoutToken->issuer, $logoutToken->subject);
         }
 
         // Accelerator only; the table remains the source of truth.
@@ -121,30 +122,33 @@ final readonly class SessionRevocationService
     }
 
     /**
-     * Remember cookies can start a new login without an OIDC session. Void
-     * them in the transaction that consumes the logout token so a failed
-     * user update leaves the token available for the IdP to retry.
+     * Remember cookies can start a new login without an OIDC session.
+     * Rotate the token in a separate transaction so failed user writes
+     * leave the stored logout effective (Back-Channel Logout 1.0 §2.7).
      */
     private function cycleRememberToken(string $issuer, string $subject): void
     {
-        $user = UserIdentity::query()->where('issuer', $issuer)->where('subject', $subject)->first()?->user;
-
-        if ($user === null || (string) $user->getRememberToken() === '') {
-            return;
-        }
-
-        $user->setRememberToken(Str::random(60));
-        $user->timestamps = false;
-
         try {
-            if ($user->save()) {
+            $user = UserIdentity::query()->where('issuer', $issuer)->where('subject', $subject)->first()?->user;
+
+            if ($user === null || (string) $user->getRememberToken() === '') {
                 return;
             }
-        } catch (QueryException) {
-            // Avoid leaking the new token in a database error's SQL bindings.
-        }
 
-        throw new RuntimeException('The linked user remember token could not be updated.');
+            $user->getConnection()->transaction(function () use ($user): void {
+                $user->setRememberToken(Str::random(60));
+                $user->timestamps = false;
+
+                if (! $user->save()) {
+                    throw new RuntimeException('The linked user remember token could not be updated.');
+                }
+            }, attempts: self::DATABASE_WRITE_ATTEMPTS);
+        } catch (Throwable $throwable) {
+            // A database exception can contain the remember token in its bindings.
+            Log::warning('OIDC logout remember token rotation failed.', [
+                'exception' => $throwable::class,
+            ]);
+        }
     }
 
     /**

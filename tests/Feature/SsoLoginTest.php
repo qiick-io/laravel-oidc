@@ -5,18 +5,22 @@ declare(strict_types=1);
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Contracts\UserProvisioningContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
 use Qiick\Oidc\Events\OidcIdentityLinkedEvent;
 use Qiick\Oidc\Events\OidcLoginSucceededEvent;
+use Qiick\Oidc\Events\OidcLogoutReceivedEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
+use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
-use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Services\UserLinkingService;
@@ -466,10 +470,16 @@ it('cycles the remember token of the linked user on a back-channel logout', func
     expect($user->refresh()->remember_token)->not->toBe('old-remember-token')->toHaveLength(60);
 });
 
-it('accepts a logout retry after the linked user remember token could not be updated', function (): void {
+it('ends an OIDC session when the back-channel remember token update fails', function (): void {
     $provider = fakeProvider();
     $user = localUser(attributes: ['remember_token' => 'old-remember-token']);
     linkIdentity($user);
+    Route::middleware('web')->get('/logout-probe', fn () => auth()->check() ? 'signed-in' : 'guest');
+    ssoLogin($this, $provider)->assertRedirect('/');
+    $this->get('/logout-probe')->assertOk()->assertSeeText('signed-in');
+
+    Event::fake([OidcLogoutReceivedEvent::class]);
+    Log::spy();
     $shouldFailSave = true;
     User::saving(function (User $savingUser) use (&$shouldFailSave): void {
         if ($shouldFailSave && $savingUser->isDirty('remember_token')) {
@@ -477,12 +487,21 @@ it('accepts a logout retry after the linked user remember token could not be upd
         }
     });
     $token = $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt']);
-    $service = app(BackChannelLogoutService::class);
+    $response = $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $token]);
 
-    expect(fn () => $service->handle($token))->toThrow(RuntimeException::class, 'Remember token persistence unavailable');
+    // Let the session guard clean up the browser after the failed server-side write.
     $shouldFailSave = false;
-    expect(fn () => $service->handle($token))->not->toThrow(Throwable::class)
-        ->and($user->refresh()->remember_token)->not->toBe('old-remember-token');
+    $response->assertOk();
+    expect(OidcLogoutRevocation::query()->count())->toBe(1)
+        ->and($user->refresh()->remember_token)->toBe('old-remember-token');
+    Event::assertDispatched(OidcLogoutReceivedEvent::class);
+    Log::shouldHaveReceived('warning')->with('OIDC logout remember token rotation failed.', [
+        'exception' => RuntimeException::class,
+    ])->once();
+
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $token])->assertBadRequest();
+    Cache::flush();
+    $this->get('/logout-probe')->assertOk()->assertSeeText('guest');
 });
 
 it('logs in through the routes and logs out at the IdP afterwards', function (): void {

@@ -2,6 +2,15 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## Unreleased
+
+Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. The upgrade requires no database migration.
+
+- If you use auto-linking, verify the local email for models that implement Laravel's `MustVerifyEmail` and resolve duplicate case variants. With the default email verification policy, the provider must verify the address it supplies. When JIT is allowed with an explicitly unverified address, the local address stays unverified.
+- Configure `oidc.roles.organisation` when mapping the `orgs` claim, or select a flat role claim. A dotted claim name can be used as an exact key.
+- Verify that the token endpoint returns `token_type: Bearer` (case-insensitive). Keep a positive `oidc.cache.jwks_refetch_cooldown_seconds` to limit refresh requests after an unknown signing key.
+- Restart SSO if the local second-factor challenge exceeds ten minutes. Back-channel logout covers matching sessions even if remember-token rotation fails. The application logs rotation failures, which can leave outstanding remember cookies usable.
+
 ## 1.0.0-rc.4 (from 1.0.0-rc.3)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`.
