@@ -15,9 +15,9 @@ PHPStan at `max` and the existing CI checks cover PHP. CodeQL covers GitHub Acti
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4?logo=php&logoColor=white)](./composer.json)
 [![Laravel](https://img.shields.io/badge/Laravel-12%20%7C%2013-FF2D20?logo=laravel&logoColor=white)](./composer.json)
-[![Version](https://img.shields.io/badge/version-1.0.0--rc.5-orange.svg)](./CHANGELOG.md)
+[![Packagist](https://img.shields.io/packagist/v/qiick/laravel-oidc?include_prereleases)](https://packagist.org/packages/qiick/laravel-oidc)
 
-> **Status:** `1.0.0-rc.5`. See the [upgrade notes](./UPGRADING.md) and [public API policy](./docs/public-api.md).
+> **Status:** 1.0 release candidate. See the [upgrade notes](./UPGRADING.md) and [CHANGELOG.md](./CHANGELOG.md).
 
 OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mapping. Works with any IdP.
 
@@ -34,18 +34,18 @@ OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mappi
 - PHP 8.4 or later in the 8.x series (`^8.4` in `composer.json`)
 - Laravel 12 or 13 (`illuminate/*` `^12.0 || ^13.0`)
 - A host user table with a bigint `id` for the identity foreign key
-- `qiick/laravel-outbound` `^1.0.0-rc.1` on `develop`
+- `qiick/laravel-outbound` with the constraint in `composer.json`
 
 CI runs Pest on every cell of PHP 8.4/8.5 × Laravel 12/13 × lowest/stable, plus end-to-end jobs against Keycloak 26, Signaculum and Zitadel.
 
 ## Installation
 
-Install Laravel OIDC 1.0.0-rc.5 with Outbound 1.0.0-rc.1
-or a compatible 1.x release. Listing both packages permits Composer to select
-their release candidates in a project that defaults to stable versions.
+Install Laravel OIDC with Outbound. Listing both packages with the RC
+stability flag permits Composer to select their release candidates in a
+project that defaults to stable versions.
 
 ```bash
-composer require 'qiick/laravel-oidc:^1.0.0-rc.5' 'qiick/laravel-outbound:^1.0.0-rc.1'
+composer require 'qiick/laravel-oidc:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan vendor:publish --tag=oidc-config
 php artisan migrate   # user_identities and oidc_logout_revocations
 php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client-id=my-app --client-secret=...

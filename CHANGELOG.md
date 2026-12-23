@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- README, migration docs and install commands no longer pin the current release candidate. Install with `qiick/laravel-oidc:^1.0@rc` and `qiick/laravel-outbound:^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases. The historical `^1.0@beta` first-install line stays under the beta upgrade notes.
+
 ## [1.0.0-rc.5] - 2026-12-22
 
 ### Upgrade notes
