@@ -141,6 +141,7 @@ it('reports the full key when a present config value is invalid at boot', functi
     'wrong string type' => ['oidc.home', false],
     'explicit null for a required key' => ['oidc.http.connect_timeout_seconds', null],
     'negative duration' => ['oidc.id_token.leeway_seconds', -1],
+    'leeway that accepts long-expired tokens' => ['oidc.id_token.leeway_seconds', 301],
     'zero response cap' => ['oidc.http.max_response_bytes', 0],
     'zero maximum retention' => ['oidc.backchannel_logout.max_retention_seconds', 0],
     'invalid optional duration' => ['oidc.mfa.max_age', -1],
@@ -156,6 +157,33 @@ it('reports the full key when a present config value is invalid at boot', functi
     'invalid role map type' => ['oidc.roles.map', 'maintainer'],
     'invalid role map key' => ['oidc.roles.map', ['maintainer']],
 ]);
+
+it('refuses a landing page outside the app at boot', function (string $key, string $value): void {
+    Config::set($key, $value);
+
+    expect(fn () => app()->register(OidcServiceProvider::class, force: true))
+        ->toThrow(InvalidArgumentException::class, "{$key} must be a path on this application");
+})->with(['oidc.home', 'oidc.login_url', 'oidc.logout.redirect_to'])->with([
+    'absolute' => 'https://evil.example/phish',
+    'protocol-relative' => '//evil.example',
+    'backslash' => '/\\evil.example',
+    'tab dropped by browsers' => "/\t/evil.example",
+    'trailing newline' => "/dashboard\n",
+    'other scheme' => 'javascript:alert(1)',
+    'no leading slash' => 'dashboard',
+    'empty' => '',
+]);
+
+it('accepts landing pages inside the app and the largest leeway', function (): void {
+    Config::set([
+        'oidc.home' => '/dashboard?tab=a//b#top',
+        'oidc.login_url' => '/',
+        'oidc.logout.redirect_to' => '/accès/%20',
+        'oidc.id_token.leeway_seconds' => 300,
+    ]);
+
+    expect(app()->register(OidcServiceProvider::class, force: true))->toBeInstanceOf(OidcServiceProvider::class);
+});
 
 it('stops the boot when a published config still sets a key removed in 1.0', function (string $removedKey, string $currentKey): void {
     Config::set("oidc.{$removedKey}", 1);

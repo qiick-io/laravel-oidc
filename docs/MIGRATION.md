@@ -56,7 +56,7 @@ final readonly class OidcSettingsRepositoryService implements ProviderConfigurat
         }
 
         return new ProviderConfigurationData(
-            issuer: rtrim((string) $this->settings->oidcIssuer(), '/'),
+            issuer: trim((string) $this->settings->oidcIssuer()), // exactly as the IdP publishes it
             clientId: (string) $this->settings->oidcClientId(),
             clientSecret: $this->settings->oidcClientSecret(),       // already decrypted by the service
             redirectUri: url('auth/oidc/callback'),
@@ -70,7 +70,7 @@ final readonly class OidcSettingsRepositoryService implements ProviderConfigurat
 $this->app->bind(ProviderConfigurationRepositoryContract::class, OidcSettingsRepositoryService::class);
 ```
 
-- **Issuer:** today both apps `rtrim('/')` the issuer before discovery. The package compares the issuer with the discovery document exactly. Keep the `rtrim` only if the IdP publishes its issuer without a trailing slash (Keycloak, Zitadel, Signaculum). Entra ID and Google publish none either. `oidc:configure` says which one is right.
+- **Issuer:** today both apps `rtrim('/')` the issuer before discovery. The package compares the issuer with the discovery document exactly, so pass it as the IdP publishes it and drop the `rtrim`: an IdP whose issuer ends with a slash would never match. `oidc:configure` says which one is right.
 - **Other settings** come from config, set in `config/oidc.php` or at runtime in the same provider:
   - `provision_users` ← `oidc_jit_provisioning`;
   - `allowed_domains` ← **Externa** `allowedDomains()`;

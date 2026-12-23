@@ -85,6 +85,7 @@ classes=(
   'Qiick\Oidc\Services\IdentitySessionService'
   'Qiick\Oidc\Services\JwksService'
   'Qiick\Oidc\Services\JwtValidatorService'
+  'Qiick\Oidc\Services\LandingPathService'
   'Qiick\Oidc\Services\MultiFactorClaimService'
   'Qiick\Oidc\Services\OidcLoginService'
   'Qiick\Oidc\Services\OidcSchemaService'
