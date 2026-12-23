@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
+use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
+use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
@@ -67,6 +69,19 @@ it('allows the app to finish local logout when provider discovery is unavailable
     $this->assertGuest();
     Http::assertSentCount(1);
 });
+
+it('returns null when the app repository cannot build its provider settings', function (Throwable $failure): void {
+    $session = sessionAfterSsoLogin(FakeIdentityProvider::fake());
+    $this->mock(ProviderConfigurationRepositoryContract::class, function ($mock) use ($failure): void {
+        $mock->allows('isEnabled')->andReturn(true);
+        $mock->allows('configuration')->andThrow($failure);
+    });
+
+    expect(app(RpInitiatedLogoutService::class)->endSessionUrl($session))->toBeNull();
+})->with([
+    'incomplete settings' => fn () => new OidcNotConfiguredException('incomplete'),
+    'unreadable store' => fn () => new RuntimeException('settings store down'),
+]);
 
 it('returns null when the IdP has no end session endpoint, SSO is off or the issuer changed', function (Closure $change): void {
     $identityProvider = FakeIdentityProvider::fake();

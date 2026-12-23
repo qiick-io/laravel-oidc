@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An `id_token` whose `sid` is longer than 255 characters is refused at login, the limit both logout channels already apply.
 
+### Fixed
+
+- `RpInitiatedLogoutService::endSessionUrl()` returns `null` when a custom provider repository cannot build its settings, so the app can still complete local logout.
+
 ### Changed
 
 - README, migration docs and install commands no longer pin the current release candidate. Install with `qiick/laravel-oidc:^1.0@rc` and `qiick/laravel-outbound:^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases. The historical `^1.0@beta` first-install line stays under the beta upgrade notes.
