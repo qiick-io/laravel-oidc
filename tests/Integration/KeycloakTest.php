@@ -143,7 +143,7 @@ it('ends the Keycloak session through RP-initiated logout', function (): void {
     $stateCookie = Cookie::queued(RpInitiatedLogoutService::STATE_COOKIE, null, '/auth/oidc');
     $postLogoutLocation = $browser->get($endSessionUrl)->getHeaderLine('Location');
 
-    // The default post-logout URI is the package route, which checks the state (S7).
+    // The default post-logout URI is the package route, which checks the state.
     expect($postLogoutLocation)->toBe('http://localhost/auth/oidc/logged-out?state='.queryParameters($endSessionUrl)['state']);
     $this->withCookie(RpInitiatedLogoutService::STATE_COOKIE, (string) $stateCookie?->getValue())
         ->get($postLogoutLocation)
