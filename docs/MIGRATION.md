@@ -22,7 +22,7 @@ New and optional: SSO-only mode with a break-glass admin, role mapping, `oidc:co
 ## 2. Install
 
 ```bash
-composer require qiick/laravel-oidc:^1.0@rc
+composer require 'qiick/laravel-oidc:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan migrate                    # user_identities
 php artisan oidc:import-legacy-subjects
 ```
@@ -212,7 +212,7 @@ Add tests for:
 
 ## Checklist
 
-- [ ] `composer require qiick/laravel-oidc:^1.0@rc`, `migrate`, `oidc:import-legacy-subjects`
+- [ ] `composer require 'qiick/laravel-oidc:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'`, `migrate`, `oidc:import-legacy-subjects`
 - [ ] `ProviderConfigurationRepositoryContract` reads the `oidc_*` settings
 - [ ] `oidc.users.active_column = is_active`, `jit`, `allowed_domains`
 - [ ] Auto-link default applied (auto-link setting off; opt in only for a trusted IdP)
