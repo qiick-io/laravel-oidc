@@ -338,7 +338,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.allowed_domains` | `[]` | JIT only for these email domains; empty allows all. |
 | `oidc.require_verified_email` | `true` | Auto-link and JIT need `email_verified: true` (**on by default**, Decision Luca, 2026-11-13). Turn off only for an IdP whose emails the organisation controls (Entra ID sends no `email_verified`). |
 | `oidc.remember` | `false` | Use the remember-me cookie for SSO logins (**off by default**; a remember cookie would outlive IdP logout). |
-| `oidc.home` / `oidc.login_url` | `/` / `/login` | Where a successful and a failed SSO login land. |
+| `oidc.home` / `oidc.login_url` | `/` / `/login` | Where a successful and a failed SSO login land. Each must be a path on this app (one leading slash, no host). A new Laravel app has no `/login` route: set `oidc.login_url` to the login page your app has (`oidc:check` warns when no route matches). |
 | `oidc.users.model` | `null` | The user model; `null` uses `auth.providers.users.model`. |
 | `oidc.users.table` / `email_column` / `active_column` | `users` / `email` / `null` | The users table, its email column and an optional boolean "active" column. |
 | `oidc.break_glass.roles` / `require_two_factor` / `query_parameter` | `['super-admin']` / `true` / `local` | SSO-only mode, see above. |
@@ -346,7 +346,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.mfa.required` / `trust_provider` / `amr_values` / `acr_values` / `request_acr_values` | `false` / `false` / `[]` / `[]` / `null` | Second factor, see above. |
 | `oidc.mfa.max_age` / `require_requested_acr` | `null` / `false` | Recent login and strict `acr`, see "Second factor (MFA)". |
 | `oidc.post_logout_redirect_uri` | `null` | `null` means the package return route `{APP_URL}/auth/oidc/logged-out`, which checks the logout `state`. Sent on RP-initiated logout. |
-| `oidc.logout.redirect_to` | `/` | Where the post-logout return route sends the browser. |
+| `oidc.logout.redirect_to` | `/` | Where the post-logout return route sends the browser: a path on this app (one leading slash, no host). |
 | `oidc.userinfo` | `true` | Merge the userinfo claims into the identity. |
 | `oidc.routes.enabled` / `prefix` / `middleware` | `true` / `auth/oidc` / `['web', 'guest']` | The package routes; `middleware` applies to redirect and callback. |
 | `oidc.routes.except` | `[]` | Names of package routes the app registers itself (for example `['oidc.callback']`); every other package route is still registered. |
@@ -359,7 +359,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.scopes` | `openid profile email` | `openid` is always sent. Add `qiick.orgs` for Signaculum's organisation claims. |
 | `oidc.token_endpoint_auth_method` | `client_secret_basic` | Or `client_secret_post`. A client without secret is a public client. |
 | `oidc.id_token.algorithms` | `['RS256']` | Accepted signing algorithms; only `RS256`, `RS384`, `RS512`, `PS256`, `ES256` and `ES384` can be enabled. |
-| `oidc.id_token.leeway_seconds` | `60` | Clock skew in seconds. |
+| `oidc.id_token.leeway_seconds` | `60` | Clock skew in seconds, from 0 to 300 (OIDC Core 3.1.3.7 allows no more than a few minutes). |
 | `oidc.id_token.trusted_audiences` | `[]` | Extra `aud` values to accept; `azp` must then be the client id. |
 | `oidc.cache.store` | `null` | Cache store for discovery, JWKS and the single-use login `state`; `null` is the app's default store. With several app servers it must be a store they share (database, redis). The array driver is refused unless `APP_ENV` is `testing` (`oidc:configure` warns even then, and warns about the per-server file driver). |
 | `oidc.cache.discovery_ttl_seconds` / `jwks_ttl_seconds` | `21600` / `3600` | Cache lifetimes in seconds. |
@@ -395,7 +395,7 @@ The package ships no UI. An app that edits SSO in an admin page (Externa and Exc
 | Role mapping | `oidc.roles.enabled` / `claim` / `organisation` / `map` / `forbidden` | see "Role mapping" |
 | ID token algorithms | `oidc.id_token.algorithms` | subset of `RS256`, `RS384`, `RS512`, `PS256`, `ES256`, `ES384` |
 | Trusted audiences | `oidc.id_token.trusted_audiences` | list of strings |
-| Clock leeway | `oidc.id_token.leeway_seconds` | seconds, 0 or more |
+| Clock leeway | `oidc.id_token.leeway_seconds` | seconds, 0 to 300 |
 | Fetch userinfo | `oidc.userinfo` | boolean |
 | Remember-me for SSO | `oidc.remember` | boolean; warn that the cookie outlives a logout |
 | Front-channel logout | `oidc.frontchannel_logout.enabled` | boolean; show the front-channel URI to copy when on |
@@ -436,7 +436,7 @@ What the package defends against, and what it leaves to the app and the IdP. Dec
 | Suppression of legitimate back-channel logout | The per-sender-IP limit counts only rejected requests. Once a sender exceeds the rejection limit, further rejections return `429` and suppress their diagnostic messages. Valid signed logouts remain accepted during bursts. Set Laravel's `TrustProxies` to the actual reverse proxies to attribute rejected requests to the correct sender. |
 | Session theft from storage | The package encrypts the stored `id_token` with the app key even when Laravel's `SESSION_ENCRYPT` is `false`. Enable `SESSION_ENCRYPT` in the host app to encrypt the entire stored session, including other session data. An unknown OIDC payload version ends the session. |
 | SSRF through discovery | Every server-side call (discovery, JWKS, token, userinfo) goes through `qiick/laravel-outbound`: https only, private, loopback and metadata addresses refused (unless `oidc.http.allow_private_hosts`, which still blocks metadata), the resolved address pinned, response size and time capped. |
-| Open redirect after logout | The post-logout return route redirects only to `oidc.logout.redirect_to` from config, and checks the logout `state` cookie. |
+| Open redirect after login or logout | `oidc.home`, `oidc.login_url` and `oidc.logout.redirect_to` come from config only and must be a path on this app: another value stops the boot, and one set later at runtime is replaced by the default with a warning. The post-logout return route also checks the logout `state` cookie. |
 | Lock-out by a broken IdP | Break-glass accounts have a configured role and confirmed second factor. The SSO-only check runs on every session login, including custom login callbacks. Turning SSO off restores local login. |
 | Secrets in logs | Tokens, codes, secrets and full claim sets are never logged; the client secret is never printed by `oidc:configure`. |
 

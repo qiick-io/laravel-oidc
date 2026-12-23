@@ -10,6 +10,7 @@ use Illuminate\Console\Command;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\MissingAttributeException;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
@@ -27,6 +28,8 @@ use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
 use Qiick\Oidc\Services\JwtValidatorService;
+use Qiick\Oidc\Services\LandingPathService;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
  * `php artisan oidc:configure`: checks an SSO setup end to end, so a human or
@@ -35,7 +38,7 @@ use Qiick\Oidc\Services\JwtValidatorService;
  *
  * It reads the current settings, overridden by the options, then checks the
  * discovery document and the capabilities it advertises, the JWKS, the
- * signing algorithms, the redirect and logout URIs, the app time zone,
+ * signing algorithms, the redirect and logout URIs, the login page, the app time zone,
  * whether the cache store can make each login state single-use, the
  * front-channel logout setup when it is on, MFA and, in SSO-only mode,
  * that a break-glass account exists. It
@@ -101,6 +104,7 @@ final class ConfigureOidcCommand extends Command
 
             $this->checkClient($configuration);
             $this->checkRedirectUri($configuration->redirectUri);
+            $this->checkLoginPage();
             $this->checkTimezone();
             $this->checkCacheStore();
             $this->checkFrontChannelLogout();
@@ -390,6 +394,26 @@ final class ConfigureOidcCommand extends Command
         }
 
         $this->record('redirect uri', 'ok', $redirectUri);
+    }
+
+    /**
+     * A failed SSO login ends on `oidc.login_url`, and a new Laravel app has no
+     * login page. Only a warning: the web server may serve the page itself.
+     */
+    private function checkLoginPage(): void
+    {
+        $loginPath = LandingPathService::fromConfig('oidc.login_url', '/login');
+
+        try {
+            // The app's host, for a login route bound to a domain; the path alone, for an app in a subdirectory.
+            Route::getRoutes()->match(Request::create($loginPath, server: ['HTTP_HOST' => (string) parse_url(url('/'), PHP_URL_HOST)]));
+        } catch (HttpExceptionInterface) {
+            $this->record('login page', 'warning', "No GET route matches oidc.login_url [{$loginPath}]: a failed SSO login would end on a 404. Set it to the path of the app's login page.");
+
+            return;
+        }
+
+        $this->record('login page', 'ok', "A failed SSO login returns to {$loginPath}.");
     }
 
     /**

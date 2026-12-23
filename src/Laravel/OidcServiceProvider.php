@@ -53,6 +53,7 @@ use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\IdTokenValidatorService;
 use Qiick\Oidc\Services\JwksService;
 use Qiick\Oidc\Services\JwtValidatorService;
+use Qiick\Oidc\Services\LandingPathService;
 use Qiick\Oidc\Services\MultiFactorClaimService;
 use Qiick\Oidc\Services\NullUserClaimSynchronizationService;
 use Qiick\Oidc\Services\OidcLoginService;
@@ -146,7 +147,7 @@ final class OidcServiceProvider extends ServiceProvider
         $this->app->bind(JwtValidatorService::class, fn (Application $app): JwtValidatorService => new JwtValidatorService(
             jwks: $app->make(JwksService::class),
             allowedAlgorithms: $this->stringList($app, 'oidc.id_token.algorithms'),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
+            leewaySeconds: $this->leewaySeconds($app),
             trustedAudiences: $this->stringList($app, 'oidc.id_token.trusted_audiences'),
         ));
 
@@ -157,7 +158,7 @@ final class OidcServiceProvider extends ServiceProvider
             idTokenValidator: $app->make(IdTokenValidatorService::class),
             userinfo: $app->make(UserinfoService::class),
             shouldFetchUserinfo: $this->config($app)->boolean('oidc.userinfo', true),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
+            leewaySeconds: $this->leewaySeconds($app),
             isRequestedAcrRequired: $this->config($app)->boolean('oidc.mfa.require_requested_acr', false),
             cache: $this->cacheStore($app),
             isArrayCacheAllowed: $app->runningUnitTests(),
@@ -267,7 +268,7 @@ final class OidcServiceProvider extends ServiceProvider
             cache: $this->cacheStore($app),
             revocationSeconds: OidcLogoutRevocation::maximumConfiguredLifetimeSeconds(),
             events: $app->make(Dispatcher::class),
-            leewaySeconds: $this->config($app)->integer('oidc.id_token.leeway_seconds'),
+            leewaySeconds: $this->leewaySeconds($app),
         ));
 
         $this->app->bind(BackChannelLogoutService::class, fn (Application $app): BackChannelLogoutService => new BackChannelLogoutService(
@@ -528,6 +529,13 @@ final class OidcServiceProvider extends ServiceProvider
             'oidc.backchannel_logout.max_retention_seconds', 'oidc.http.max_response_bytes' => [
                 is_int($value) && $value > 0, 'a positive integer',
             ],
+            'oidc.home', 'oidc.login_url', 'oidc.logout.redirect_to' => [
+                LandingPathService::isLocalPath($value), 'a path on this application that starts with a single slash, such as /dashboard',
+            ],
+            'oidc.id_token.leeway_seconds' => [
+                is_int($value) && $value >= 0 && $value <= JwtValidatorService::MAX_LEEWAY_SECONDS,
+                'an integer from 0 to '.JwtValidatorService::MAX_LEEWAY_SECONDS,
+            ],
             'oidc.token_endpoint_auth_method' => [
                 is_string($value) && TokenEndpointAuthMethodEnum::tryFrom(trim($value)) !== null,
                 'client_secret_basic or client_secret_post',
@@ -595,6 +603,12 @@ final class OidcServiceProvider extends ServiceProvider
     private function config(Application $app): ConfigRepository
     {
         return $app->make(ConfigRepository::class);
+    }
+
+    /** The boot check cannot see a value the app sets later, so the maximum is applied here too. */
+    private function leewaySeconds(Application $app): int
+    {
+        return min(JwtValidatorService::MAX_LEEWAY_SECONDS, $this->config($app)->integer('oidc.id_token.leeway_seconds'));
     }
 
     private function cacheStore(Application $app): CacheRepository

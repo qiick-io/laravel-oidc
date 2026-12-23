@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\URL;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
@@ -58,6 +59,7 @@ it('passes for a working IdP and lists the URIs to register', function (): void 
             'back-channel logout' => 'ok',
             'client' => 'ok',
             'redirect uri' => 'ok',
+            'login page' => 'warning',
             'timezone' => 'ok',
             'cache store' => 'warning',
         ])
@@ -68,6 +70,22 @@ it('passes for a working IdP and lists the URIs to register', function (): void 
         ])
         ->and($output)->not->toContain('fake-client-secret');
 });
+
+it('warns when no route serves the page a failed login returns to', function (string $loginUrl, string $expectedStatus): void {
+    FakeIdentityProvider::fake(configOverrides: ['login_url' => $loginUrl]);
+    Config::set('app.url', 'https://app.example.com/portal');
+    URL::useOrigin('https://app.example.com/portal');
+    Route::domain('app.example.com')->get('/sign-in', fn () => 'sign in');
+    Route::post('/post-only', fn () => 'no page');
+
+    [$exitCode, $report] = configureOidc();
+
+    expect($exitCode)->toBe(0)->and(statusesByCheck($report)['login page'])->toBe($expectedStatus);
+})->with([
+    'existing page' => ['/sign-in?sso=failed', 'ok'],
+    'missing page' => ['/login', 'warning'],
+    'no GET route' => ['/post-only', 'warning'],
+]);
 
 it('warns only when role mapping uses the organisation claim without an organisation', function (array $roleSettings, ?string $expectedStatus): void {
     FakeIdentityProvider::fake(configOverrides: ['roles.enabled' => true, ...$roleSettings]);
@@ -394,6 +412,7 @@ it('reports the detail of every check for a working IdP', function (): void {
         ['check' => 'back-channel logout', 'status' => 'ok', 'detail' => 'The IdP sends back-channel logout tokens with sid.'],
         ['check' => 'client', 'status' => 'ok', 'detail' => 'Confidential client (client_secret_basic).'],
         ['check' => 'redirect uri', 'status' => 'ok', 'detail' => 'http://localhost/auth/oidc/callback'],
+        ['check' => 'login page', 'status' => 'warning', 'detail' => "No GET route matches oidc.login_url [/login]: a failed SSO login would end on a 404. Set it to the path of the app's login page."],
         ['check' => 'timezone', 'status' => 'ok', 'detail' => 'app.timezone is UTC.'],
         ['check' => 'cache store', 'status' => 'warning', 'detail' => 'Cache store [array] uses the array driver, accepted only because APP_ENV is testing. Any deployed app needs a shared store (database, redis).'],
     ]);

@@ -6,11 +6,11 @@ namespace Qiick\Oidc\Http\Controllers;
 
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Config;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\LoginRefusedException;
 use Qiick\Oidc\Exceptions\OidcException;
 use Qiick\Oidc\Services\AuthorizationCodeFlowService;
+use Qiick\Oidc\Services\LandingPathService;
 use Qiick\Oidc\Services\OidcLoginService;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -37,7 +37,7 @@ final class OidcCallbackController
             return self::backToLogin($exception);
         }
 
-        return $secondFactorChallenge ?? redirect()->intended(Config::string('oidc.home', '/'));
+        return $secondFactorChallenge ?? redirect()->intended(LandingPathService::fromConfig('oidc.home', '/'));
     }
 
     /**
@@ -53,6 +53,6 @@ final class OidcCallbackController
             $message = __('SSO login failed. Try again or use email and password.');
         }
 
-        return redirect(Config::string('oidc.login_url', '/login'))->withErrors(['email' => $message]);
+        return redirect(LandingPathService::fromConfig('oidc.login_url', '/login'))->withErrors(['email' => $message]);
     }
 }

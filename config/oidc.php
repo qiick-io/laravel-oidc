@@ -118,7 +118,9 @@ return [
     /*
      * Where the user lands after an SSO login (`redirect()->intended()`), and
      * where a failed SSO login sends the user, with the message in the
-     * `email` error bag key.
+     * `email` error bag key. Both must be a path on this app (one leading
+     * slash, no host), or the boot stops. A new Laravel app has no `/login`
+     * route: point `login_url` at the login page your app really has.
      */
     'home' => '/',
 
@@ -256,7 +258,8 @@ return [
 
         /*
          * Where the post-logout return route sends the browser. Taken from
-         * config only, never from the request.
+         * config only, never from the request, and must be a path on this
+         * app (one leading slash, no host).
          */
         'redirect_to' => '/',
 
@@ -355,7 +358,8 @@ return [
         'algorithms' => ['RS256'],
 
         /*
-         * Clock skew tolerated on `exp`, `iat` and `nbf`, in seconds.
+         * Clock skew tolerated on `exp`, `iat` and `nbf`, in seconds, from 0
+         * to 300. OIDC Core 3.1.3.7 allows no more than a few minutes.
          */
         'leeway_seconds' => 60,
 
