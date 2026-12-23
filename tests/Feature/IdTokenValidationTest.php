@@ -220,6 +220,16 @@ it('accepts a sub of exactly 255 ASCII characters', function (): void {
     expect(validateIdToken(signedIdToken($this->identityProvider, ['sub' => $subject]))['sub'])->toBe($subject);
 });
 
+it('refuses a sid too long for either logout channel to revoke', function (): void {
+    validateIdToken(signedIdToken($this->identityProvider, ['sid' => str_repeat('i', 256)]));
+})->throws(InvalidTokenException::class, '[sid] is longer than 255 characters');
+
+it('accepts a sid of exactly 255 characters', function (): void {
+    $sessionId = str_repeat('i', 255);
+
+    expect(validateIdToken(signedIdToken($this->identityProvider, ['sid' => $sessionId]))['sid'])->toBe($sessionId);
+});
+
 it('rejects control characters in signed token identifiers', function (string $claim, string $value): void {
     expect(fn () => validateIdToken(signedIdToken($this->identityProvider, [$claim => $value])))
         ->toThrow(InvalidTokenException::class, "[{$claim}] contains invalid characters");
