@@ -52,8 +52,9 @@ final readonly class RpInitiatedLogoutService
     /**
      * The IdP logout URL for the current session, or null when the session
      * did not come from an SSO login, SSO is off, the issuer changed since
-     * the login, or the IdP has no end_session_endpoint. A discovery failure
-     * also returns null so the app can still clear the local session.
+     * the login, or the IdP has no end_session_endpoint. A discovery failure or
+     * provider settings that cannot be read also return null, so the app can
+     * still clear the local session.
      */
     public function endSessionUrl(Session $session): ?string
     {
@@ -63,7 +64,11 @@ final readonly class RpInitiatedLogoutService
             return null;
         }
 
-        $configuration = $this->configurationRepository->configuration();
+        try {
+            $configuration = $this->configurationRepository->configuration();
+        } catch (Throwable) {
+            return null;
+        }
 
         if ($identity->issuer !== $configuration->issuer) {
             return null;
