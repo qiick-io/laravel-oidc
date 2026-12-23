@@ -11,7 +11,7 @@ use Qiick\Oidc\Services\MultiFactorClaimService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
 /*
- * Standards review S2: `max_age` with the `auth_time` check (OIDC Core
+ * `max_age` with the `auth_time` check (OIDC Core
  * 3.1.2.1 and 3.1.3.7 step 13), and the `acr` an IdP returns against the
  * `acr` the login asked for (3.1.2.1 `acr_values`, 5.5.1.1 `claims`).
  */
@@ -223,7 +223,7 @@ it('counts only string amr values, as RFC 8176 defines them', function (): void 
 
 it('signs in with an mfa config published before max_age and require_requested_acr existed', function (): void {
     // mergeConfigFrom() only fills top-level keys: an app that published
-    // config/oidc.php before S2 has an `mfa` array without the new keys.
+    // A config/oidc.php published before `max_age` has an `mfa` array without the new keys.
     $identityProvider = FakeIdentityProvider::fake(configOverrides: ['mfa' => [
         'required' => false,
         'amr_values' => ['mfa'],

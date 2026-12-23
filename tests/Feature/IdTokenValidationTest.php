@@ -312,7 +312,7 @@ it('does not leak its clock or leeway into php-jwt', function (): void {
 });
 
 /*
- * S1: at_hash is OPTIONAL in the code flow; when present it must match
+ * at_hash is OPTIONAL in the code flow; when present it must match
  * (OIDC Core 3.1.3.8 / 3.2.2.9).
  */
 

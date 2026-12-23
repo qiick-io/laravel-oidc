@@ -17,7 +17,7 @@ use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
 /*
- * The cache in front of oidc_logout_revocations (standards review M10): it
+ * The cache in front of oidc_logout_revocations: it
  * may only answer "revoked", it is warmed on write and on a table hit, and
  * it never outlives the row it mirrors. Deleting the rows after a revocation
  * shows what the cache alone answers.
