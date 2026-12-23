@@ -60,5 +60,6 @@ Follow these rules from the first task. Read the linked topics when indicated an
 A generic OpenID Connect client for Laravel 12–13 on PHP 8.4 and later. Use Pest 4 with Testbench, Pint and PHPStan with Larastan at level `max`. This package has no npm or Vitest toolchain.
 
 - Run a focused test with `composer test -- --filter=<name>`. Before every push, run `composer test`, `composer lint` and `composer analyse`.
+- For a user-visible change, add a fragment `changelog.d/<pr-or-branch-slug>.md` (see [`changelog.d/README.md`](changelog.d/README.md)). Never add entries to `CHANGELOG.md`.
 - Use the maintainer's GitHub account. The repository is public. Agents never push to `main`, tag, publish releases or publish to Packagist.
 - Read [docs/agents/laravel-oidc.md](docs/agents/laravel-oidc.md) before changing OIDC protocol behaviour, provider integration, public contracts, migrations, tests or package CI.
