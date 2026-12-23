@@ -42,7 +42,7 @@ use Throwable;
 final readonly class JwtValidatorService
 {
     /**
-     * OIDC Core 3.1.3.7 step 9 allows "some small leeway, usually no more than
+     * OIDC Core 2 (`exp`) allows "some small leeway, usually no more than
      * a few minutes, to account for clock skew". More would accept expired tokens.
      */
     public const int MAX_LEEWAY_SECONDS = 300;

@@ -359,7 +359,7 @@ return [
 
         /*
          * Clock skew tolerated on `exp`, `iat` and `nbf`, in seconds, from 0
-         * to 300. OIDC Core 3.1.3.7 allows no more than a few minutes.
+         * to 300. OIDC Core 2 says usually no more than a few minutes.
          */
         'leeway_seconds' => 60,
 
