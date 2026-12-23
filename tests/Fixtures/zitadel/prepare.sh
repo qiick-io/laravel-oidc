@@ -10,7 +10,7 @@ PACKAGE_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 
 ZITADEL_IMAGE="${ZITADEL_IMAGE:-ghcr.io/zitadel/zitadel:v4.16.0}"
 POSTGRES_IMAGE="${POSTGRES_IMAGE:-postgres:17.10-alpine}"
-# Default 8085: Luca's Mac often has another PHP listener on IPv4 :8080; Docker
+# Default 8085: a developer machine often has another PHP listener on IPv4 :8080; Docker
 # then only wins on IPv6 and CURLOPT_RESOLVE to 127.0.0.1 hits the wrong process.
 ZITADEL_PORT="${ZITADEL_PORT:-8085}"
 ZITADEL_URL="${ZITADEL_URL:-http://localhost:${ZITADEL_PORT}}"

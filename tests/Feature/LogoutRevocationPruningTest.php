@@ -14,7 +14,7 @@ use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 
 /*
- * Pruning oidc_logout_revocations (standards review M10): a row goes only
+ * Pruning oidc_logout_revocations: a row goes only
  * once it can no longer revoke a live session or let a logout token be
  * replayed, in batches, and never younger than the longest configured lifetime.
  */
