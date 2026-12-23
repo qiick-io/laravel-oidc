@@ -347,4 +347,4 @@ No action. IdP URLs that spell an IP address in decimal, octal, hex or short for
 
 ## 1.0.0-beta.1
 
-First install: `composer require qiick/laravel-oidc:^1.0@beta`, `php artisan vendor:publish --tag=oidc-config`, `php artisan migrate`, `php artisan oidc:configure`. Moving from the Socialite client copied in Externa and Excubia App: [`docs/MIGRATION.md`](./docs/MIGRATION.md). The defaults to announce (auto-link off, verified email required, no remember-me for SSO, SSO does not skip the app's 2FA) are in the README, "Security-relevant defaults".
+First install: `composer require qiick/laravel-oidc:^1.0@rc`, `php artisan vendor:publish --tag=oidc-config`, `php artisan migrate`, `php artisan oidc:configure`. Moving from the Socialite client copied in Externa and Excubia App: [`docs/MIGRATION.md`](./docs/MIGRATION.md). The defaults to announce (auto-link off, verified email required, no remember-me for SSO, SSO does not skip the app's 2FA) are in the README, "Security-relevant defaults".
