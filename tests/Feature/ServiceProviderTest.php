@@ -3,14 +3,20 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migrator;
+use Illuminate\Routing\RouteCollection;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
+use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
 use Qiick\Oidc\Services\JwtValidatorService;
+use Qiick\Oidc\Services\OidcLoginService;
 use Qiick\Oidc\Services\RoleMappingService;
 use Qiick\Oidc\Services\SessionRevocationService;
+use Qiick\Oidc\Services\SsoOnlyModeService;
+use Qiick\Oidc\Services\UserLinkingService;
 
 it('merges the package defaults into the oidc config', function (): void {
     expect(config('oidc'))->toMatchArray([
@@ -95,12 +101,19 @@ it('reads a session lifetime that arrives from the environment as a digit string
 });
 
 it('lets an app publish the config file', function (): void {
-    $this->artisan('vendor:publish', ['--tag' => 'oidc-config', '--force' => true])
-        ->assertSuccessful();
+    // A directory of its own: a file left in the shared Testbench app would break every later test process.
+    $configPath = sys_get_temp_dir().'/oidc-config-'.bin2hex(random_bytes(4));
+    app()->useConfigPath($configPath);
+    app()->register(OidcServiceProvider::class, force: true);
 
-    expect(config_path('oidc.php'))->toBeFile();
+    try {
+        $this->artisan('vendor:publish', ['--tag' => 'oidc-config', '--force' => true])->assertSuccessful()->run();
 
-    unlink(config_path('oidc.php'));
+        expect("{$configPath}/oidc.php")->toBeFile()
+            ->and(file_get_contents("{$configPath}/oidc.php"))->toBe(file_get_contents(__DIR__.'/../../config/oidc.php'));
+    } finally {
+        app('files')->deleteDirectory($configPath);
+    }
 });
 
 /**
@@ -132,6 +145,39 @@ it('wires the cache lifetimes and the clock leeway from config', function (): vo
 
     expect(builtWith(DiscoveryService::class, 'cacheSeconds'))->toBe(11)
         ->and(builtWith(JwtValidatorService::class, 'leewaySeconds'))->toBe(5);
+});
+
+it('reads an optional string setting trimmed, and its default when it is blank', function (string $key, mixed $value, string $serviceClass, string $property, ?string $expected): void {
+    config()->set($key, $value);
+
+    expect(builtWith($serviceClass, $property))->toBe($expected);
+})->with([
+    'padded value' => ['oidc.http.discovery_base', ' https://idp.internal ', DiscoveryService::class, 'discoveryBase', 'https://idp.internal'],
+    'blank value' => ['oidc.http.discovery_base', '  ', DiscoveryService::class, 'discoveryBase', null],
+    'own email column' => ['oidc.users.email_column', 'work_email', UserLinkingService::class, 'emailColumn', 'work_email'],
+    'default email column' => ['oidc.users.email_column', null, UserLinkingService::class, 'emailColumn', 'email'],
+    'own break-glass parameter' => ['oidc.break_glass.query_parameter', 'emergency', SsoOnlyModeService::class, 'breakGlassQueryParameter', 'emergency'],
+    'default break-glass parameter' => ['oidc.break_glass.query_parameter', null, SsoOnlyModeService::class, 'breakGlassQueryParameter', 'local'],
+    'own login guard' => ['auth.defaults.guard', 'admin', OidcLoginService::class, 'guardName', 'admin'],
+    'own Fortify guard' => ['fortify.guard', 'admin', RecordFortifySecondFactorListener::class, 'fortifyGuard', 'admin'],
+]);
+
+it('registers its console commands', function (): void {
+    expect(array_keys(Artisan::all()))
+        ->toContain('oidc:check', 'oidc:configure', 'oidc:import-legacy-subjects', 'oidc:prune-logout-revocations');
+});
+
+it('registers no routes when oidc.routes.enabled is off', function (): void {
+    Route::setRoutes(new RouteCollection);
+    config()->set('oidc.routes.enabled', false);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect(Route::getRoutes()->getRoutes())->toBe([]);
+
+    config()->set('oidc.routes.enabled', true);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect(Route::getRoutes()->getRoutes())->not->toBe([]);
 });
 
 it('keeps only the string entries of the configured lists, as lists', function (): void {

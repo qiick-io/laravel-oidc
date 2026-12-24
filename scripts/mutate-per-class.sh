@@ -113,7 +113,7 @@ for index in "${!classes[@]}"; do
   if (( shards > 1 )); then
     class_shard=$(( index % (shards - 1) + 1 ))
     if [[ "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
-      # Its mutants rerun most feature tests and take over 30 minutes in CI.
+      # About 330 mutants, each of which boots the package: a shard of its own.
       class_shard=$shards
     fi
     if (( class_shard != shard )); then
@@ -135,6 +135,31 @@ for index in "${!classes[@]}"; do
   if [[ -z "${MUTATE_PATHS:-}" && ( "$class" == 'Qiick\Oidc\Services\SessionRevocationService' || "$class" == 'Qiick\Oidc\Http\Controllers\BackChannelLogoutController' ) ]]; then
     # The retry of a locked ledger only runs outside the transaction that wraps each feature test.
     class_paths="${paths} tests/Concurrency/LogoutTransactionTest.php"
+  fi
+  if [[ -z "${MUTATE_PATHS:-}" && "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
+    # Every feature test boots the provider. Pest names each covering test in one --filter regex, and
+    # above about 34 KB (360 tests) PCRE refuses it: no test runs, and Pest counts the mutant as killed.
+    # So only the tests of the provider's own wiring run here, the ones that fail first in front.
+    provider_tests=(
+      tests/Feature/ServiceProviderTest.php
+      tests/Feature/PublishedConfigDefaultsTest.php
+      tests/Feature/DefaultBindingsTest.php
+      tests/Feature/RoutesExceptTest.php
+      tests/Feature/RoutesPrefixTest.php
+      tests/Feature/LandingPathTest.php
+      tests/Feature/SsoSettingsContractTest.php
+      tests/Feature/BackChannelLogoutTest.php
+      tests/Feature/FrontChannelLogoutTest.php
+      tests/Feature/LogoutRevocationPruningTest.php
+      tests/Feature/MultiFactorTest.php
+      tests/Feature/RoleMappingTest.php
+      tests/Feature/SsoOnlyModeTest.php
+      tests/Feature/OidcOutboundIsolationTest.php
+      tests/Feature/SsoLoginTest.php
+      tests/Feature/LogoutRevocationDurabilityTest.php
+      tests/Feature/OidcEraserTest.php
+    )
+    class_paths="${provider_tests[*]}"
   fi
   if [[ "$class" == 'Qiick\Oidc\Enums\LoginRefusalReasonEnum' ]]; then
     # Pest currently produces zero mutants for the enum's literal match arms.
