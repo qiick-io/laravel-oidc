@@ -146,12 +146,14 @@ it('normalises the role map to string IdP roles with a list of string app roles'
         'member' => ['editor', 7, 'viewer'],
         'nobody' => [],
         'numbers' => [1, 2],
-        3 => 'admin',
+        '1001' => 'admin',
+        0 => 'forgotten-key',
     ]);
 
     expect(builtWith(RoleMappingService::class, 'roleMap'))->toBe([
         'owner' => ['admin'],
         'member' => ['editor', 'viewer'],
+        '1001' => ['admin'],
     ]);
 });
 
