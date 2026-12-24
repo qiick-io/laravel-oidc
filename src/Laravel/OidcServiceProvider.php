@@ -18,9 +18,6 @@ use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
-use Illuminate\Routing\Events\RouteMatched;
-use Illuminate\Routing\Router;
-use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
@@ -87,6 +84,9 @@ use Throwable;
  */
 final class OidcServiceProvider extends ServiceProvider
 {
+    /** The host framework's class. Only its name is needed, so the package does not require illuminate/session. */
+    private const string SESSION_START_MIDDLEWARE = 'Illuminate\Session\Middleware\StartSession';
+
     public function register(): void
     {
         $this->mergeConfigDefaults();
@@ -431,16 +431,16 @@ final class OidcServiceProvider extends ServiceProvider
             // The priority list reorders the group, so appending alone would run the check after
             // `auth`. Right after `StartSession` is the first place with a session to inspect. A
             // custom list without it keeps the check before `auth`.
-            in_array(StartSession::class, $httpKernel->getMiddlewarePriority(), true)
-                ? $httpKernel->addToMiddlewarePriorityAfter(StartSession::class, EnsureOidcSessionIsActiveMiddleware::class)
+            in_array(self::SESSION_START_MIDDLEWARE, $httpKernel->getMiddlewarePriority(), true)
+                ? $httpKernel->addToMiddlewarePriorityAfter(self::SESSION_START_MIDDLEWARE, EnsureOidcSessionIsActiveMiddleware::class)
                 : $httpKernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, EnsureOidcSessionIsActiveMiddleware::class);
 
             // An app provider that boots later can insert its own middleware at the same place, in
             // front of the check. The router sorts after this event, so the check moves back.
-            $this->app->make(Dispatcher::class)->listen(RouteMatched::class, static function (): void {
-                $router = app(Router::class);
+            Route::matched(static function (): void {
+                $router = app('router');
                 $priority = array_values(array_filter($router->middlewarePriority, fn (mixed $middleware): bool => $middleware !== EnsureOidcSessionIsActiveMiddleware::class));
-                $sessionPosition = array_search(StartSession::class, $priority, true);
+                $sessionPosition = array_search(self::SESSION_START_MIDDLEWARE, $priority, true);
 
                 if ($sessionPosition !== false) {
                     array_splice($priority, $sessionPosition + 1, 0, EnsureOidcSessionIsActiveMiddleware::class);
