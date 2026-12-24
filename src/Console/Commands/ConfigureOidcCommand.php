@@ -40,7 +40,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  * discovery document and the capabilities it advertises, the JWKS, the
  * signing algorithms, the redirect and logout URIs, the login page, the app time zone,
  * whether the cache store can make each login state single-use, the
- * front-channel logout setup when it is on, MFA and, in SSO-only mode,
+ * session lifetime and driver, the front-channel logout setup when it is on, MFA and, in SSO-only mode,
  * that a break-glass account exists. It
  * prints the URIs to register at the IdP. With `--write-env` it writes the
  * settings to `.env`, only when no check failed. `--json` prints a machine
@@ -112,6 +112,7 @@ final class ConfigureOidcCommand extends Command
             $this->checkRoleMapping();
             $this->checkBreakGlass($breakGlassPolicy, $settings);
             $this->checkSessionLifetime();
+            $this->checkSessionDriver();
         }
 
         if (! $this->hasFailure() && $this->option('write-env')) {
@@ -237,6 +238,17 @@ final class ConfigureOidcCommand extends Command
     {
         if (! OidcLogoutRevocation::isSessionLifetimeCovered()) {
             $this->record('session lifetime', 'failure', 'session.lifetime exceeds oidc.backchannel_logout.max_retention_seconds: every SSO session would be treated as logged out. Lower session.lifetime or raise the retention ceiling.');
+        }
+    }
+
+    /**
+     * The session keeps the id_token for logout, and browsers drop a cookie above about 4 KB. The
+     * callback would succeed and the next request would be a guest, without an error anywhere.
+     */
+    private function checkSessionDriver(): void
+    {
+        if (Config::get('session.driver') === 'cookie') {
+            $this->record('session driver', 'failure', 'session.driver is cookie: the session with the id_token is too large for a browser cookie, so an SSO login is lost on the next request. Use a server-side driver (database, redis, file).');
         }
     }
 

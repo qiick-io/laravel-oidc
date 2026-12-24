@@ -369,6 +369,17 @@ it('replaces an existing line with a value holding a backslash or a dollar sign 
     expect(file_get_contents($this->environmentDirectory.'/.env'))->toStartWith("OIDC_CLIENT_SECRET='a\\1\$1b'\nAPP_NAME=Externa\n");
 });
 
+it('fails for the cookie session driver, which loses the login', function (): void {
+    FakeIdentityProvider::fake();
+    Config::set('session.driver', 'cookie');
+
+    [$exitCode, $report] = configureOidc();
+
+    expect($exitCode)->toBe(1)
+        ->and(statusesByCheck($report)['session driver'])->toBe('failure')
+        ->and(collect($report['checks'])->firstWhere('check', 'session driver')['detail'])->toContain('Use a server-side driver');
+});
+
 it('refuses to write a secret that cannot be quoted safely', function (): void {
     FakeIdentityProvider::fake(clientSecret: "it's");
     file_put_contents($this->environmentDirectory.'/.env', "APP_NAME=Externa\n");
