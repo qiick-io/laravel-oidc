@@ -6,9 +6,11 @@ use Firebase\JWT\JWT;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
@@ -318,6 +320,29 @@ it('accepts a signed logout once that unknown replay evidence has expired', func
     $this->post('/auth/oidc/backchannel-logout', [
         'logout_token' => $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['jti' => 'new-token']), ['typ' => 'logout+jwt']),
     ])->assertOk();
+});
+
+it('answers 503 when the IdP keys that would judge the token cannot be read', function (): void {
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
+    Http::swap(new HttpFactory);
+    Http::fake(['*' => Http::response('down', 502)]);
+
+    postLogoutToken($this, $this->identityProvider)
+        ->assertStatus(503)
+        ->assertHeader('Retry-After', '5')
+        ->assertExactJson(['error' => 'temporarily_unavailable']);
+    // The rejection budget still bounds the log.
+    postLogoutToken($this, $this->identityProvider)->assertStatus(429);
+});
+
+it('takes the logout token from the request body only', function (): void {
+    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(), ['typ' => 'logout+jwt']);
+
+    $this->post('/auth/oidc/backchannel-logout?logout_token='.$logoutToken)
+        ->assertStatus(400)
+        ->assertJson(['error_description' => 'Missing logout_token.']);
+
+    expect(OidcLogoutRevocation::query()->count())->toBe(0);
 });
 
 it('answers 404 while SSO is off', function (): void {

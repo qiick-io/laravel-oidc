@@ -6,6 +6,8 @@ namespace Qiick\Oidc\Services;
 
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +35,12 @@ use Throwable;
  */
 final readonly class SessionRevocationService
 {
+    use DetectsConcurrencyErrors;
+
     private const int DATABASE_WRITE_ATTEMPTS = 3;
+
+    /** About three seconds of waiting in all, below the usual timeout of an IdP's logout request. */
+    private const int LEDGER_WRITE_ATTEMPTS = 6;
 
     public function __construct(
         private CacheRepository $cache,
@@ -58,7 +65,9 @@ final readonly class SessionRevocationService
         $hasFrontChannelReplayKey = $logoutToken->tokenId === null && $replayKey !== null;
 
         try {
-            $isRecorded = DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $replayKeys, $hasFrontChannelReplayKey): bool {
+            // SQLite refuses a write at once when another connection writes, so an attempt without a
+            // wait fails again. The random part keeps parallel logouts from retrying in step.
+            $isRecorded = retry(self::LEDGER_WRITE_ATTEMPTS, fn (): bool => DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $replayKeys, $hasFrontChannelReplayKey): bool {
                 if ($hasFrontChannelReplayKey) {
                     // Use a new row ID so an overlapping prune of the expired row
                     // cannot delete the renewed revocation.
@@ -94,7 +103,7 @@ final readonly class SessionRevocationService
                 ]);
 
                 return true;
-            }, attempts: self::DATABASE_WRITE_ATTEMPTS);
+            }), fn (int $attempt): int => random_int(25, 50) * 2 ** $attempt, fn (Throwable $throwable): bool => ! $throwable instanceof DeadlockException && $this->causedByConcurrencyError($throwable));
         } catch (UniqueConstraintViolationException) {
             $isRecorded = false;
         }
