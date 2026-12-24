@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Services;
 
+use Closure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\DetectsConcurrencyErrors;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +36,10 @@ use Throwable;
  */
 final readonly class SessionRevocationService
 {
-    private const int DATABASE_WRITE_ATTEMPTS = 3;
+    use DetectsConcurrencyErrors;
+
+    /** At most about three seconds of waiting. */
+    private const int DATABASE_WRITE_ATTEMPTS = 6;
 
     public function __construct(
         private CacheRepository $cache,
@@ -58,7 +64,7 @@ final readonly class SessionRevocationService
         $hasFrontChannelReplayKey = $logoutToken->tokenId === null && $replayKey !== null;
 
         try {
-            $isRecorded = DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $replayKeys, $hasFrontChannelReplayKey): bool {
+            $isRecorded = $this->retryWhileLocked(fn (): bool => DB::transaction(function () use ($logoutToken, $receivedAt, $expiresAt, $replayKey, $replayKeys, $hasFrontChannelReplayKey): bool {
                 if ($hasFrontChannelReplayKey) {
                     // Use a new row ID so an overlapping prune of the expired row
                     // cannot delete the renewed revocation.
@@ -94,7 +100,7 @@ final readonly class SessionRevocationService
                 ]);
 
                 return true;
-            }, attempts: self::DATABASE_WRITE_ATTEMPTS);
+            }));
         } catch (UniqueConstraintViolationException) {
             $isRecorded = false;
         }
@@ -122,6 +128,27 @@ final readonly class SessionRevocationService
     }
 
     /**
+     * SQLite refuses a write at once when another connection writes, so an attempt without a wait
+     * fails again. The random part matters: parallel logouts that wait equally long retry in step
+     * and lock each other out. Inside a transaction of the app Laravel throws DeadlockException,
+     * and only the app can run that transaction again.
+     *
+     * @template TResult
+     *
+     * @param  Closure(): TResult  $write
+     * @return TResult
+     */
+    private function retryWhileLocked(Closure $write): mixed
+    {
+        return retry(
+            self::DATABASE_WRITE_ATTEMPTS,
+            $write,
+            fn (int $attempt): int => random_int(25, 50) * 2 ** $attempt,
+            fn (Throwable $throwable): bool => ! $throwable instanceof DeadlockException && $this->causedByConcurrencyError($throwable),
+        );
+    }
+
+    /**
      * Remember cookies can start a new login without an OIDC session.
      * Rotate the token in a separate transaction so failed user writes
      * leave the stored logout effective (Back-Channel Logout 1.0 §2.7).
@@ -135,14 +162,14 @@ final readonly class SessionRevocationService
                 return;
             }
 
-            $user->getConnection()->transaction(function () use ($user): void {
+            $this->retryWhileLocked(fn () => $user->getConnection()->transaction(function () use ($user): void {
                 $user->setRememberToken(Str::random(60));
                 $user->timestamps = false;
 
                 if (! $user->save()) {
                     throw new RuntimeException('The linked user remember token could not be updated.');
                 }
-            }, attempts: self::DATABASE_WRITE_ATTEMPTS);
+            }));
         } catch (Throwable $throwable) {
             // A database exception can contain the remember token in its bindings.
             Log::warning('OIDC logout remember token rotation failed.', [

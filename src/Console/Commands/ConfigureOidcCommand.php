@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
+use InvalidArgumentException;
 use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
@@ -21,6 +22,7 @@ use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\OidcException;
+use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
@@ -40,7 +42,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  * discovery document and the capabilities it advertises, the JWKS, the
  * signing algorithms, the redirect and logout URIs, the login page, the app time zone,
  * whether the cache store can make each login state single-use, the
- * front-channel logout setup when it is on, MFA and, in SSO-only mode,
+ * session lifetime and driver, the front-channel logout setup when it is on, MFA and, in SSO-only mode,
  * that a break-glass account exists. It
  * prints the URIs to register at the IdP. With `--write-env` it writes the
  * settings to `.env`, only when no check failed. `--json` prints a machine
@@ -73,7 +75,6 @@ final class ConfigureOidcCommand extends Command
     private ?array $capabilities = null;
 
     public function handle(
-        DiscoveryService $discovery,
         IdentityProviderHttpService $identityProviderHttp,
         BreakGlassPolicyContract $breakGlassPolicy,
         SecondFactorChallengeContract $secondFactorChallenge,
@@ -82,20 +83,25 @@ final class ConfigureOidcCommand extends Command
         $this->capabilities = null;
         $this->applyOptions();
 
-        return $this->runChecks($discovery, $identityProviderHttp, $breakGlassPolicy, $secondFactorChallenge, $this->laravel->make(SsoSettingsContract::class));
+        return $this->runChecks($identityProviderHttp, $breakGlassPolicy, $secondFactorChallenge, $this->laravel->make(SsoSettingsContract::class));
     }
 
     private function runChecks(
-        DiscoveryService $discovery,
         IdentityProviderHttpService $identityProviderHttp,
         BreakGlassPolicyContract $breakGlassPolicy,
         SecondFactorChallengeContract $secondFactorChallenge,
         SsoSettingsContract $settings,
     ): int {
         $configuration = $this->resolveConfiguration($this->configurationRepository($settings));
+        $hostProblem = OidcServiceProvider::hostConfigurationProblem();
+
+        if ($hostProblem !== null) {
+            $this->record('host settings', 'failure', $hostProblem);
+        }
 
         if ($configuration !== null) {
-            $discoveryDocument = $this->checkDiscovery($discovery, $configuration);
+            $discovery = $this->discoveryService($hostProblem);
+            $discoveryDocument = $discovery === null ? null : $this->checkDiscovery($discovery, $configuration);
 
             if ($discoveryDocument !== null) {
                 $this->checkSigningKeys($identityProviderHttp, $discoveryDocument);
@@ -106,12 +112,18 @@ final class ConfigureOidcCommand extends Command
             $this->checkRedirectUri($configuration->redirectUri);
             $this->checkLoginPage();
             $this->checkTimezone();
-            $this->checkCacheStore();
+
+            // Both read the settings a host problem names, and would throw.
+            if ($hostProblem === null) {
+                $this->checkCacheStore();
+                $this->checkSessionLifetime();
+            }
+
             $this->checkFrontChannelLogout();
             $this->checkMultiFactor($secondFactorChallenge);
             $this->checkRoleMapping();
             $this->checkBreakGlass($breakGlassPolicy, $settings);
-            $this->checkSessionLifetime();
+            $this->checkSessionDriver();
         }
 
         if (! $this->hasFailure() && $this->option('write-env')) {
@@ -124,6 +136,16 @@ final class ConfigureOidcCommand extends Command
         $this->report($hasFailure, $urisToRegister);
 
         return $hasFailure ? self::FAILURE : self::SUCCESS;
+    }
+
+    /** Null for an undefined cache store, which `host settings` reports: discovery cannot run without a store. */
+    private function discoveryService(?string $hostProblem): ?DiscoveryService
+    {
+        try {
+            return $this->laravel->make(DiscoveryService::class);
+        } catch (InvalidArgumentException $exception) {
+            return $hostProblem !== null ? null : throw $exception;
+        }
     }
 
     private function checkRoleMapping(): void
@@ -237,6 +259,17 @@ final class ConfigureOidcCommand extends Command
     {
         if (! OidcLogoutRevocation::isSessionLifetimeCovered()) {
             $this->record('session lifetime', 'failure', 'session.lifetime exceeds oidc.backchannel_logout.max_retention_seconds: every SSO session would be treated as logged out. Lower session.lifetime or raise the retention ceiling.');
+        }
+    }
+
+    /**
+     * The session keeps the id_token for logout, and browsers drop a cookie above about 4 KB. The
+     * callback would succeed and the next request would be a guest, without an error anywhere.
+     */
+    private function checkSessionDriver(): void
+    {
+        if (Config::get('session.driver') === 'cookie') {
+            $this->record('session driver', 'failure', 'session.driver is cookie: the session with the id_token is too large for a browser cookie, so an SSO login is lost on the next request. Use a server-side driver (database, redis, file).');
         }
     }
 

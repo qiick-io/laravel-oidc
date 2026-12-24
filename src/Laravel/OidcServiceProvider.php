@@ -19,6 +19,7 @@ use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
@@ -84,6 +85,9 @@ use Throwable;
  */
 final class OidcServiceProvider extends ServiceProvider
 {
+    /** The host framework's class. Only its name is needed, so the package does not require illuminate/session. */
+    private const string SESSION_START_MIDDLEWARE = 'Illuminate\Session\Middleware\StartSession';
+
     public function register(): void
     {
         $this->mergeConfigDefaults();
@@ -381,13 +385,17 @@ final class OidcServiceProvider extends ServiceProvider
         $config = $this->config($this->app);
         $this->validateConfiguration($this->configurationDefaults(), $config->array('oidc'), 'oidc');
 
+        if ($config->boolean('oidc.enabled') && ($hostProblem = self::hostConfigurationProblem()) !== null) {
+            throw new InvalidArgumentException($hostProblem);
+        }
+
         // Fails the deploy when the shipped config turns SSO on. A product setting is never read
         // at boot (its store may not exist yet): oidc:configure runs the same check, and
         // SessionRevocationService treats an uncovered session as revoked.
         if ($config->boolean('oidc.enabled') && ! OidcLogoutRevocation::isSessionLifetimeCovered()) {
             throw new InvalidArgumentException(sprintf(
                 'session.lifetime exceeds oidc.backchannel_logout.max_retention_seconds (%d minutes versus %d seconds). Lower session.lifetime or raise the revocation retention ceiling.',
-                $this->config($this->app)->integer('session.lifetime'),
+                OidcLogoutRevocation::sessionLifetimeMinutes(),
                 OidcLogoutRevocation::maximumRetentionSeconds(),
             ));
         }
@@ -415,7 +423,7 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
-     * Ends a session the IdP logged out, before `auth` lets the request through.
+     * Ends a session the IdP logged out before any other middleware can see its user.
      */
     private function registerSessionMiddleware(): void
     {
@@ -423,18 +431,37 @@ final class OidcServiceProvider extends ServiceProvider
 
         if ($httpKernel instanceof HttpKernel) {
             // Through the kernel, not the router: the kernel re-syncs its groups onto the router.
+            // Right after `StartSession` is the first place with a session to inspect. The place in the
+            // group counts for middleware the priority list does not name.
+            $middlewareGroups = $httpKernel->getMiddlewareGroups();
+            $sessionPosition = array_search(self::SESSION_START_MIDDLEWARE, $middlewareGroups['web'] ?? [], true);
+
+            if (is_int($sessionPosition) && ! in_array(EnsureOidcSessionIsActiveMiddleware::class, $middlewareGroups['web'], true)) {
+                array_splice($middlewareGroups['web'], $sessionPosition + 1, 0, EnsureOidcSessionIsActiveMiddleware::class);
+                $httpKernel->setMiddlewareGroups($middlewareGroups);
+            }
+
+            // Does nothing when the group has the check already.
             $httpKernel->appendMiddlewareToGroup('web', EnsureOidcSessionIsActiveMiddleware::class);
 
-            // Appending to the group is not enough. The priority list reorders the group, and
-            // `auth` is in that list while this middleware is not, so `auth` would run first:
-            // the request after a back-channel logout would pass `auth` and reach the controller
-            // with a session the identity provider has already ended. Insert it immediately
-            // before `auth` — not at the head of the list, which would also put it before
-            // `StartSession`, where there is no session to inspect and it silently does nothing.
-            $httpKernel->addToMiddlewarePriorityBefore(
-                AuthenticatesRequests::class,
-                EnsureOidcSessionIsActiveMiddleware::class,
-            );
+            // The priority list reorders the group, so the check needs the same place there. A custom
+            // list without `StartSession` keeps it before `auth`.
+            in_array(self::SESSION_START_MIDDLEWARE, $httpKernel->getMiddlewarePriority(), true)
+                ? $httpKernel->addToMiddlewarePriorityAfter(self::SESSION_START_MIDDLEWARE, EnsureOidcSessionIsActiveMiddleware::class)
+                : $httpKernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, EnsureOidcSessionIsActiveMiddleware::class);
+
+            // An app provider that boots later can insert its own middleware at the same place, in
+            // front of the check. The router sorts after this event, so the check moves back.
+            Route::matched(static function (): void {
+                $router = app('router');
+                $priority = array_values(array_filter($router->middlewarePriority, fn (mixed $middleware): bool => $middleware !== EnsureOidcSessionIsActiveMiddleware::class));
+                $sessionPosition = array_search(self::SESSION_START_MIDDLEWARE, $priority, true);
+
+                if ($sessionPosition !== false) {
+                    array_splice($priority, $sessionPosition + 1, 0, EnsureOidcSessionIsActiveMiddleware::class);
+                    $router->middlewarePriority = $priority;
+                }
+            });
         }
     }
 
@@ -444,6 +471,30 @@ final class OidcServiceProvider extends ServiceProvider
             Route::prefix($this->optionalString($this->app, 'oidc.routes.prefix') ?? 'auth/oidc')
                 ->group(__DIR__.'/../../routes/oidc.php');
         }
+    }
+
+    /**
+     * The first host setting the package cannot work with. The boot throws it when the config turns
+     * SSO on; `oidc:check` reports it in every state, before someone turns SSO on.
+     *
+     * @internal
+     */
+    public static function hostConfigurationProblem(): ?string
+    {
+        try {
+            OidcLogoutRevocation::sessionLifetimeMinutes();
+        } catch (InvalidArgumentException $exception) {
+            return $exception->getMessage();
+        }
+
+        $configuredStore = Config::get('oidc.cache.store');
+        $isOwnStore = is_string($configuredStore) && trim($configuredStore) !== '';
+        $storeName = $isOwnStore ? trim($configuredStore) : Config::get('cache.default');
+
+        // Laravel builds the `null` store without an entry in cache.stores.
+        return is_string($storeName) && ($storeName === 'null' || is_array(Config::get("cache.stores.{$storeName}")))
+            ? null
+            : ($isOwnStore ? 'oidc.cache.store' : 'cache.default').' must name a store that config/cache.php defines.';
     }
 
     /**
@@ -473,9 +524,13 @@ final class OidcServiceProvider extends ServiceProvider
             });
         }
 
-        $this->publishesMigrations([
-            __DIR__.'/../../database/migrations' => database_path('migrations'),
-        ], 'oidc-migrations');
+        // Not publishesMigrations(): it dates the copies anew, and `migrate` would then run the
+        // tables an installed app already has under the package's names a second time.
+        $migrationFiles = glob(__DIR__.'/../../database/migrations/*.php') ?: [];
+        $this->publishes(array_combine($migrationFiles, array_map(
+            fn (string $migrationFile): string => database_path('migrations/'.basename($migrationFile)),
+            $migrationFiles,
+        )), 'oidc-migrations');
     }
 
     /**
@@ -572,7 +627,8 @@ final class OidcServiceProvider extends ServiceProvider
         }
 
         foreach ($value as $identityProviderRole => $localRoles) {
-            if (! is_string($identityProviderRole) || (! is_string($localRoles) && ! $this->isStringList($localRoles))) {
+            // PHP turns the key '1001' into an integer. Key 0 is a value without its `role =>`.
+            if ($identityProviderRole === 0 || (! is_string($localRoles) && ! $this->isStringList($localRoles))) {
                 return false;
             }
         }
@@ -583,7 +639,7 @@ final class OidcServiceProvider extends ServiceProvider
     /**
      * `oidc.roles.map` with every value normalised to a list of role names.
      *
-     * @return array<string, list<string>>
+     * @return array<array-key, list<string>>
      */
     private function roleMap(Application $app): array
     {
@@ -592,7 +648,7 @@ final class OidcServiceProvider extends ServiceProvider
         foreach ($this->config($app)->array('oidc.roles.map', []) as $identityProviderRole => $appRoles) {
             $appRoleList = array_values(array_filter(is_array($appRoles) ? $appRoles : [$appRoles], is_string(...)));
 
-            if (is_string($identityProviderRole) && $appRoleList !== []) {
+            if ($identityProviderRole !== 0 && $appRoleList !== []) {
                 $roleMap[$identityProviderRole] = $appRoleList;
             }
         }

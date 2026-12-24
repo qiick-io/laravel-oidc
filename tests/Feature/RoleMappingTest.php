@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
+use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\RoleMappingService;
 use Qiick\Oidc\Services\SpatieRoleSynchronizationService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
@@ -50,6 +51,16 @@ it('maps the roles of the configured organisation and manages only mapped roles'
         'granted' => ['billing-viewer', 'editor'],
         'managed' => ['admin', 'billing-viewer', 'editor'],
     ]]);
+});
+
+it('maps an IdP group whose name is a number', function (): void {
+    $identityProvider = roleMappedProvider(['claim' => 'groups', 'organisation' => null, 'map' => ['1001' => 'admin', 'member' => 'editor']]);
+
+    // A published config passes the boot check too.
+    (new OidcServiceProvider(app()))->boot();
+    ssoLogin($this, $identityProvider, ['groups' => ['1001', '1002']])->assertRedirect('/');
+
+    expect($this->roleSynchronization->calls)->toBe([['granted' => ['admin'], 'managed' => ['admin', 'editor']]]);
 });
 
 it('matches the organisation by id even when its slug differs', function (): void {
