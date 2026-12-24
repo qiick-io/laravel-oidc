@@ -572,7 +572,8 @@ final class OidcServiceProvider extends ServiceProvider
         }
 
         foreach ($value as $identityProviderRole => $localRoles) {
-            if (! is_string($identityProviderRole) || (! is_string($localRoles) && ! $this->isStringList($localRoles))) {
+            // PHP turns the key '1001' into an integer. Key 0 is a value without its `role =>`.
+            if ($identityProviderRole === 0 || (! is_string($localRoles) && ! $this->isStringList($localRoles))) {
                 return false;
             }
         }
@@ -583,7 +584,7 @@ final class OidcServiceProvider extends ServiceProvider
     /**
      * `oidc.roles.map` with every value normalised to a list of role names.
      *
-     * @return array<string, list<string>>
+     * @return array<array-key, list<string>>
      */
     private function roleMap(Application $app): array
     {
@@ -592,7 +593,7 @@ final class OidcServiceProvider extends ServiceProvider
         foreach ($this->config($app)->array('oidc.roles.map', []) as $identityProviderRole => $appRoles) {
             $appRoleList = array_values(array_filter(is_array($appRoles) ? $appRoles : [$appRoles], is_string(...)));
 
-            if (is_string($identityProviderRole) && $appRoleList !== []) {
+            if ($identityProviderRole !== 0 && $appRoleList !== []) {
                 $roleMap[$identityProviderRole] = $appRoleList;
             }
         }

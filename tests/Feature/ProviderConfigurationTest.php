@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Config;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
+use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Enums\TokenEndpointAuthMethodEnum;
 use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
 
@@ -44,6 +45,16 @@ it('builds the configuration with the default callback and openid always first',
         ->and($configuration->tokenEndpointAuthMethod)->toBe(TokenEndpointAuthMethodEnum::ClientSecretBasic)
         ->and($configuration->isPublicClient())->toBeFalse();
 });
+
+it('adds openid to the scopes of a configuration an app builds itself', function (array $scopes, array $sentScopes): void {
+    $configuration = new ProviderConfigurationData('https://idp.example.com', 'client', null, 'https://app.example.com/callback', $scopes);
+
+    expect($configuration->scopes)->toBe($sentScopes);
+})->with([
+    'missing' => [['profile', 'email'], ['openid', 'profile', 'email']],
+    'present' => [['email', 'openid', 'email'], ['openid', 'email']],
+    'none' => [[], ['openid']],
+]);
 
 it('treats an empty secret as a public client and honours an explicit redirect uri', function (): void {
     enableConfiguredProvider();

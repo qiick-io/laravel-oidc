@@ -12,8 +12,11 @@ use Qiick\Oidc\Enums\TokenEndpointAuthMethodEnum;
  */
 final readonly class ProviderConfigurationData
 {
+    /** @var list<string> always contains `openid` */
+    public array $scopes;
+
     /**
-     * @param  list<string>  $scopes  always contains `openid`
+     * @param  list<string>  $scopes  `openid` is added when it is missing: without it the request is not OIDC (OIDC Core 3.1.2.1)
      * @param  int|null  $maxAge  seconds sent as `max_age` (OIDC Core 3.1.2.1); null sends none
      */
     public function __construct(
@@ -22,11 +25,13 @@ final readonly class ProviderConfigurationData
         #[\SensitiveParameter]
         public ?string $clientSecret,
         public string $redirectUri,
-        public array $scopes,
+        array $scopes,
         public TokenEndpointAuthMethodEnum $tokenEndpointAuthMethod = TokenEndpointAuthMethodEnum::ClientSecretBasic,
         public ?string $postLogoutRedirectUri = null,
         public ?int $maxAge = null,
-    ) {}
+    ) {
+        $this->scopes = array_values(array_unique(['openid', ...$scopes]));
+    }
 
     public function isPublicClient(): bool
     {
