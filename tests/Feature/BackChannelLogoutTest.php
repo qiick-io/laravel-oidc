@@ -392,6 +392,23 @@ it('hides the user of a revoked session from middleware an app places right afte
     },
 ]);
 
+it('keeps one session check in the web group and the priority list, also after several requests', function (): void {
+    $kernel = app(Kernel::class);
+    $groupsBefore = $kernel->getMiddlewareGroups();
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect($kernel->getMiddlewareGroups())->toBe($groupsBefore);
+
+    $priorityBefore = $kernel->getMiddlewarePriority();
+    // An app provider that boots later puts its middleware in front of the check.
+    $kernel->addToMiddlewarePriorityAfter(StartSession::class, 'early-user-middleware');
+    $this->get('/probe');
+    $this->get('/probe');
+
+    array_splice($priorityBefore, array_search(EnsureOidcSessionIsActiveMiddleware::class, $priorityBefore, true) + 1, 0, 'early-user-middleware');
+    expect(app('router')->middlewarePriority)->toBe($priorityBefore);
+});
+
 it('still checks the session in a web group that does not name StartSession', function (): void {
     $kernel = app(Kernel::class);
     $kernel->setMiddlewareGroups(['web' => ['app-session-start']]);
