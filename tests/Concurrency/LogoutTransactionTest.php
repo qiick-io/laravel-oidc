@@ -126,3 +126,23 @@ it('leaves a user without a remember token alone', function (): void {
     expect($user->refresh()->remember_token)->toBeNull();
     Log::shouldNotHaveReceived('warning');
 });
+
+it('leaves a user model that switched remember tokens off alone', function (): void {
+    // The usual way to switch them off: the getter answers null instead of a string.
+    $userModel = new class extends User
+    {
+        protected $table = 'users';
+
+        public function getRememberToken(): ?string
+        {
+            return null;
+        }
+    };
+    $provider = fakeProvider(['users.model' => $userModel::class]);
+    $user = localUser();
+    linkIdentity($user);
+
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt'])])->assertOk();
+
+    expect($user->refresh()->remember_token)->toBeNull();
+});
