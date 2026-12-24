@@ -6,6 +6,7 @@ use Firebase\JWT\JWT;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel;
+use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
+use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
@@ -340,7 +342,7 @@ it('does not let a revoked session reach a route behind auth', function (): void
         ->assertRedirect('/login');
 });
 
-it('orders its session check after the session starts and before auth', function (): void {
+it('orders its session check right after the session starts and before auth', function (): void {
     $priority = app(Kernel::class)->getMiddlewarePriority();
 
     $session = array_search(EnsureOidcSessionIsActiveMiddleware::class, $priority, true);
@@ -348,8 +350,50 @@ it('orders its session check after the session starts and before auth', function
     $auth = array_search(AuthenticatesRequests::class, $priority, true);
 
     expect($session)->not->toBeFalse()
-        ->and($startSession)->toBeLessThan($session)
+        ->and($session)->toBe($startSession + 1)
         ->and($session)->toBeLessThan($auth);
+});
+
+it('hides the user of a revoked session from middleware an app places right after the session starts', function (): void {
+    $seenByEarlyMiddleware = 'not-run';
+    app()->bind('early-user-middleware', function () use (&$seenByEarlyMiddleware): object {
+        return new class($seenByEarlyMiddleware)
+        {
+            public function __construct(private mixed &$seenUserId) {}
+
+            public function handle(Request $request, Closure $next): mixed
+            {
+                $this->seenUserId = auth()->id();
+
+                return $next($request);
+            }
+        };
+    });
+    // After the package booted, as an app provider does it.
+    app(Kernel::class)->addToMiddlewarePriorityAfter(StartSession::class, 'early-user-middleware');
+    Route::middleware(['web', 'early-user-middleware'])->get('/early', fn () => auth()->check() ? 'signed-in' : 'guest');
+    postLogoutToken($this, $this->identityProvider, ['sid' => 'fake-session-1'])->assertOk();
+
+    $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
+        ->withSession(ssoSession('fake-session-1'))
+        ->get('/early')
+        ->assertSeeText('guest');
+
+    expect($seenByEarlyMiddleware)->toBeNull();
+});
+
+it('keeps the session check before auth when the app priority list has no StartSession', function (): void {
+    postLogoutToken($this, $this->identityProvider, ['sid' => 'fake-session-1'])->assertOk();
+    $kernel = app(Kernel::class);
+    $kernel->setMiddlewarePriority([AuthenticatesRequests::class]);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect($kernel->getMiddlewarePriority())->toBe([EnsureOidcSessionIsActiveMiddleware::class, AuthenticatesRequests::class]);
+
+    $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
+        ->withSession(ssoSession('fake-session-1'))
+        ->get('/guarded')
+        ->assertRedirect('/login');
 });
 
 it('refuses a logout token whose sub, sid or jti does not fit the revocation table', function (string $claim): void {
