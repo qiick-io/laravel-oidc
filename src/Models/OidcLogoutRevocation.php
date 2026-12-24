@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
 use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
 use Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait;
 
@@ -67,29 +68,11 @@ class OidcLogoutRevocation extends Model
     {
         return $query->where('issuer', $issuer)
             ->where('sub', $subject)
-            ->whereNotIn('sid', self::query()->where('issuer', $issuer)->where('sub', '<>', $subject)->whereNotNull('sid')->select('sid'));
-    }
-
-    /**
-     * The revocations attributable to one person: the subject's own rows at the
-     * issuer, and the subject-less (front-channel) rows whose SID the subject
-     * corroborates. The eraser removes this set; the exporter discloses only the
-     * subject's own rows, because the inference can change once a competing
-     * subject's rows are erased.
-     *
-     * @param  Builder<self>  $query
-     * @return Builder<self>
-     */
-    public function scopeAttributableTo(Builder $query, string $issuer, string $subject): Builder
-    {
-        return $query->where('issuer', $issuer)->where(function (Builder $query) use ($issuer, $subject): void {
-            $query->where('sub', $subject)->orWhere(function (Builder $query) use ($issuer, $subject): void {
-                $query->whereNull('sub')->whereIn(
-                    'sid',
-                    self::query()->corroboratingSessionsOf($issuer, $subject)->whereNotNull('sid')->select('sid'),
-                );
-            });
-        });
+            // Correlated, so it follows the (issuer, sid) index instead of reading every other subject's rows.
+            ->whereNotExists(self::query()->from('oidc_logout_revocations as competing')
+                ->whereColumn('competing.issuer', 'oidc_logout_revocations.issuer')
+                ->whereColumn('competing.sid', 'oidc_logout_revocations.sid')
+                ->where('competing.sub', '<>', $subject));
     }
 
     /**
@@ -114,11 +97,28 @@ class OidcLogoutRevocation extends Model
     public static function maximumConfiguredLifetimeSeconds(): int
     {
         $maximumRetentionSeconds = self::maximumRetentionSeconds();
-        $sessionLifetimeMinutes = min(max(1, Config::integer('session.lifetime')), intdiv($maximumRetentionSeconds, 60));
+        $sessionLifetimeMinutes = min(self::sessionLifetimeMinutes(), intdiv($maximumRetentionSeconds, 60));
         $sessionLifetimeSeconds = $sessionLifetimeMinutes * 60;
         $configuredSeconds = Config::get('oidc.backchannel_logout.revocation_ttl_seconds');
 
         return min($maximumRetentionSeconds, max($sessionLifetimeSeconds, is_int($configuredSeconds) ? $configuredSeconds : $sessionLifetimeSeconds));
+    }
+
+    /**
+     * Laravel accepts the digit string of an uncast `env('SESSION_LIFETIME')`, as skeletons before
+     * Laravel 11 ship it.
+     *
+     * @throws InvalidArgumentException when session.lifetime is not a whole number of minutes
+     */
+    public static function sessionLifetimeMinutes(): int
+    {
+        $lifetimeMinutes = filter_var(Config::get('session.lifetime'), FILTER_VALIDATE_INT);
+
+        if ($lifetimeMinutes === false) {
+            throw new InvalidArgumentException('session.lifetime must be a whole number of minutes.');
+        }
+
+        return max(1, $lifetimeMinutes);
     }
 
     /** Provide the default even if the host cached its config before this key existed. */
@@ -130,6 +130,6 @@ class OidcLogoutRevocation extends Model
     /** Compare in minutes so even an oversized session lifetime cannot overflow. */
     public static function isSessionLifetimeCovered(): bool
     {
-        return max(1, Config::integer('session.lifetime')) <= intdiv(self::maximumRetentionSeconds(), 60);
+        return self::sessionLifetimeMinutes() <= intdiv(self::maximumRetentionSeconds(), 60);
     }
 }

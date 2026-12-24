@@ -162,6 +162,15 @@ it('refuses an expired token, with the configured leeway', function (): void {
         ->toThrow(InvalidTokenException::class, 'expired');
 });
 
+it('refuses a long-expired token even when the configured leeway is one day', function (): void {
+    Config::set('oidc.id_token.leeway_seconds', 86_400);
+    $now = Date::now()->getTimestamp();
+
+    expect(validateIdToken(signedIdToken($this->identityProvider, ['iat' => $now - 600, 'exp' => $now - 299]))['sub'])->toBe('fake-subject-1')
+        ->and(fn () => validateIdToken(signedIdToken($this->identityProvider, ['iat' => $now - 7_200, 'exp' => $now - 301])))
+        ->toThrow(InvalidTokenException::class, 'expired');
+});
+
 it('refuses a token issued in the future', function (array $overrides): void {
     $now = Date::now()->getTimestamp();
 
@@ -218,6 +227,16 @@ it('accepts a sub of exactly 255 ASCII characters', function (): void {
     $subject = str_repeat('a', 255);
 
     expect(validateIdToken(signedIdToken($this->identityProvider, ['sub' => $subject]))['sub'])->toBe($subject);
+});
+
+it('refuses a sid too long for either logout channel to revoke', function (): void {
+    validateIdToken(signedIdToken($this->identityProvider, ['sid' => str_repeat('i', 256)]));
+})->throws(InvalidTokenException::class, '[sid] is longer than 255 characters');
+
+it('accepts a sid of exactly 255 characters', function (): void {
+    $sessionId = str_repeat('i', 255);
+
+    expect(validateIdToken(signedIdToken($this->identityProvider, ['sid' => $sessionId]))['sid'])->toBe($sessionId);
 });
 
 it('rejects control characters in signed token identifiers', function (string $claim, string $value): void {
@@ -302,7 +321,7 @@ it('does not leak its clock or leeway into php-jwt', function (): void {
 });
 
 /*
- * S1: at_hash is OPTIONAL in the code flow; when present it must match
+ * at_hash is OPTIONAL in the code flow; when present it must match
  * (OIDC Core 3.1.3.8 / 3.2.2.9).
  */
 

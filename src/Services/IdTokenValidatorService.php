@@ -109,6 +109,11 @@ final readonly class IdTokenValidatorService
             throw new InvalidTokenException('id_token [sid] contains invalid characters.');
         }
 
+        // Both logout channels refuse a longer `sid`, so this session could never be revoked.
+        if (is_string($sessionId) && strlen($sessionId) > 255) {
+            throw new InvalidTokenException('id_token [sid] is longer than 255 characters.');
+        }
+
         $claims['sub'] = $subject;
         $nonce = $claims['nonce'] ?? null;
 

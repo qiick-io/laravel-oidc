@@ -10,7 +10,7 @@ use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Tests\Support\PackageTestCase;
 
 /**
- * S4: oidc.routes.except must be applied at boot, so the config is set before
+ * oidc.routes.except must be applied at boot, so the config is set before
  * the application is created (Config::set after boot is too late for routes).
  */
 final class RoutesExceptTest extends PackageTestCase

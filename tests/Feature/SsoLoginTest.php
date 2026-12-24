@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
@@ -175,6 +176,69 @@ it('auto-links only verified local accounts when the user model requires verific
         expect(UserIdentity::query()->count())->toBe(0);
     }
 })->with([true, false]);
+
+it('never auto-links a local account whose email was not verified, on a model without email verification', function (): void {
+    // Someone registered the address of the SSO user first and still knows its password.
+    $preRegistered = localUser('victim@example.com', ['email_verified_at' => null]);
+    $identityProvider = fakeProvider(['auto_link' => true, 'provision_users' => true]);
+
+    expect($preRegistered)->not->toBeInstanceOf(MustVerifyEmail::class);
+    assertRefused(ssoLogin($this, $identityProvider, ['email' => 'victim@example.com']), LoginRefusalReasonEnum::LocalEmailNotVerified);
+    expect(auth()->check())->toBeFalse()
+        ->and(UserIdentity::query()->count())->toBe(0)
+        ->and(User::query()->count())->toBe(1);
+
+    $preRegistered->forceFill(['email_verified_at' => now()])->save();
+    ssoLogin($this, $identityProvider, ['email' => 'victim@example.com'])->assertRedirect('/');
+    expect(auth()->id())->toBe($preRegistered->id);
+});
+
+it('never auto-links when the user model is stricter than email_verified_at', function (): void {
+    // An app may ask for its own proof of ownership in hasVerifiedEmail(). The date alone is not enough then.
+    $strictUserModel = new class extends User implements MustVerifyEmail
+    {
+        protected $table = 'users';
+
+        public function hasVerifiedEmail(): bool
+        {
+            return false;
+        }
+    };
+    config()->set('auth.providers.users.model', $strictUserModel::class);
+    $user = localUser();
+
+    expect($user->email_verified_at)->not->toBeNull();
+    assertRefused(ssoLogin($this, fakeProvider(['auto_link' => true, 'provision_users' => true]), ['email' => $user->email]), LoginRefusalReasonEnum::LocalEmailNotVerified);
+    expect(UserIdentity::query()->count())->toBe(0)
+        ->and(User::query()->count())->toBe(1);
+});
+
+it('refuses to auto-link when the user model has no verification column, also under strict models', function (): void {
+    $unverifiableUserModel = new class extends User
+    {
+        protected $table = 'users';
+
+        protected static function booted(): void
+        {
+            self::retrieved(function (self $user): void {
+                $attributes = $user->getAttributes();
+                unset($attributes['email_verified_at']);
+                $user->setRawAttributes($attributes, sync: true);
+            });
+        }
+    };
+    config()->set('auth.providers.users.model', $unverifiableUserModel::class);
+    localUser();
+    Model::preventAccessingMissingAttributes();
+
+    try {
+        assertRefused(ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => 'ada@example.com']), LoginRefusalReasonEnum::LocalEmailNotVerified);
+    } finally {
+        Model::preventAccessingMissingAttributes(false);
+    }
+
+    expect(UserIdentity::query()->count())->toBe(0);
+});
 
 it('refuses an ambiguous case-insensitive email match', function (): void {
     localUser('Ada@example.com');

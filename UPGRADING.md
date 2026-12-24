@@ -2,6 +2,26 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## 1.0.0-rc.6 (from 1.0.0-rc.5)
+
+Correct these settings before you update. A wrong value in the first two stops the boot, also with SSO off:
+
+- `oidc.home`, `oidc.login_url` and `oidc.logout.redirect_to` must be paths on this app with one leading slash, such as `/dashboard`. An absolute or protocol-relative URL, a path without the slash and an empty value are refused. A wrong value set later at runtime is replaced by the default with a warning. Use `route('dashboard', absolute: false)` there.
+- `oidc.id_token.leeway_seconds` must be from 0 to 300. A larger value set at runtime counts as 300.
+- `session.lifetime` must be a whole number of minutes, and the cache store that OIDC uses must exist in `config/cache.php`. A wrong value stops the boot when `oidc.enabled` is on.
+
+Then run `composer update qiick/laravel-oidc` and `php artisan oidc:check`, and rebuild the configuration cache. No database migration is required.
+
+- **Auto-linking needs a verified local email (GHSA-mx9r-g2h5-v4qc).** This now applies to every user model, not only to models that implement `MustVerifyEmail`. If your users have no `email_verified_at`, SSO no longer links to their accounts: the login is refused with `local_email_not_verified`, and no second account is created. Existing links keep working. Before you update, let these people verify their address, or link them with `oidc:import-legacy-subjects`. Do not fill `email_verified_at` for all users at once: that brings the problem back. After the update, review the rows of `user_identities` with `link_method = 'auto_link_email'` whose user has no `email_verified_at`. Auto-linking is off by default.
+- **Session driver.** `oidc:configure`, and `oidc:check` while SSO is on, now fail for the `cookie` session driver, which cannot hold an SSO session. Set `SESSION_DRIVER` to `database`, `redis` or `file`. `oidc:configure` also warns when no route matches `oidc.login_url`.
+- **Published migrations.** `vendor:publish --tag=oidc-migrations` now keeps the package's file names. If your app ran the dated copies of an earlier release, keep them and do not publish again. If those copies are still pending, delete them and publish again.
+- **Session check order.** `EnsureOidcSessionIsActiveMiddleware` now runs directly after `StartSession` in the `web` group. If you add it to another middleware group, place it directly after `StartSession` there too, before your own middleware that reads the user.
+- **Back-channel logout.** `logout_token` is read from the request body only. A logout that cannot be stored because the database is unavailable answers 400 instead of 500, so update monitoring that expects the 500. On SQLite, use the connection settings that the README lists.
+- **Scopes and token claims.** `openid` is always requested, also when your own provider repository leaves it out. An `id_token` whose `sid` is longer than 255 characters is refused at login.
+- **Local logout.** `RpInitiatedLogoutService::endSessionUrl()` now also returns `null` when a custom provider repository cannot build its settings. Complete the local logout in that case.
+- **Role map.** A numeric IdP role such as `'1001'` can now be a key of `oidc.roles.map`. Give every entry its key.
+- **Removed.** The undocumented query scope `OidcLogoutRevocation::attributableTo()` is gone. Use `OidcEraser` to erase a person's logout records.
+
 ## 1.0.0-rc.5 (from 1.0.0-rc.4)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. The upgrade requires no database migration.

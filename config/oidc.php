@@ -74,9 +74,10 @@ return [
     'provision_users' => false,
 
     /*
-     * Link an SSO identity to an existing local user with the same verified
-     * email. Off by default: turn it on only for an IdP that does not let
-     * users choose an arbitrary email, or it becomes an account takeover path.
+     * Link an SSO identity to an existing local user with the same email,
+     * verified at the IdP and in the app (`email_verified_at`). Off by default:
+     * turn it on only for an IdP that does not let users choose an arbitrary
+     * email, or it becomes an account takeover path.
      */
     'auto_link' => false,
 
@@ -118,7 +119,9 @@ return [
     /*
      * Where the user lands after an SSO login (`redirect()->intended()`), and
      * where a failed SSO login sends the user, with the message in the
-     * `email` error bag key.
+     * `email` error bag key. Both must be a path on this app (one leading
+     * slash, no host), or the boot stops. A new Laravel app has no `/login`
+     * route: point `login_url` at the login page your app really has.
      */
     'home' => '/',
 
@@ -189,6 +192,8 @@ return [
         /*
          * IdP role => app role, or a list of app roles. For example Externa:
          * ['owner' => 'admin', 'admin' => 'admin', 'member' => 'editor'].
+         * Give every entry its key: after a numeric role such as '1001', PHP reads
+         * an entry without one as the IdP role '1002', and no check can notice.
          */
         'map' => [],
 
@@ -256,7 +261,8 @@ return [
 
         /*
          * Where the post-logout return route sends the browser. Taken from
-         * config only, never from the request.
+         * config only, never from the request, and must be a path on this
+         * app (one leading slash, no host).
          */
         'redirect_to' => '/',
 
@@ -355,7 +361,8 @@ return [
         'algorithms' => ['RS256'],
 
         /*
-         * Clock skew tolerated on `exp`, `iat` and `nbf`, in seconds.
+         * Clock skew tolerated on `exp`, `iat` and `nbf`, in seconds, from 0
+         * to 300. OIDC Core 2 says usually no more than a few minutes.
          */
         'leeway_seconds' => 60,
 

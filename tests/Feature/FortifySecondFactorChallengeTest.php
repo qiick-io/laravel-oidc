@@ -98,7 +98,7 @@ it('challenges a self-enrolled user after verified auto-link even when userinfo 
         'mfa.trust_provider' => true,
         'mfa.amr_values' => ['mfa'],
     ]);
-    $user = userWithTwoFactor(['two_factor_secret' => 'secret', 'two_factor_confirmed_at' => Date::now()]);
+    $user = userWithTwoFactor(['email_verified_at' => Date::now(), 'two_factor_secret' => 'secret', 'two_factor_confirmed_at' => Date::now()]);
     app()->instance(SecondFactorChallengeContract::class, fortifyChallengeService(false));
     $authorizationUrl = (string) $this->get('/auth/oidc/redirect')->assertRedirect()->headers->get('Location');
 

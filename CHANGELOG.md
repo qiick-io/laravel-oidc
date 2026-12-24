@@ -7,6 +7,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.6] - 2026-12-24
+
+### Added
+
+- `oidc:check` and `oidc:configure` report a `login page` check, which warns when no route matches `oidc.login_url`. A new Laravel app has no `/login` route.
+
+### Changed
+
+- README, migration docs and install commands no longer pin the current release candidate. Install with `qiick/laravel-oidc:^1.0@rc` and `qiick/laravel-outbound:^1.0@rc` until `1.0.0`. The Packagist badge includes prereleases. The historical `^1.0@beta` first-install line stays under the beta upgrade notes.
+
+- **Contributing:** a pull request now records its changes in its own file in `changelog.d/` instead of `CHANGELOG.md`. The release pull request folds the files into the new version section. CI fails when a pull request adds lines under `[Unreleased]`.
+
+### Removed
+
+- The query scope `OidcLogoutRevocation::attributableTo()` (`scopeAttributableTo`). It was not documented, and only the eraser used it.
+
+### Fixed
+
+- `RpInitiatedLogoutService::endSessionUrl()` returns `null` when a custom provider repository cannot build its settings, so the app can still complete local logout.
+
+- **Parallel back-channel logouts on SQLite are no longer lost.** With Laravel's default SQLite settings some of them answered 500 with `database is locked`, and those sessions stayed signed in. The package now waits and tries again, also when it replaces the user's remember token. If the database is still unavailable, the endpoint answers 400 instead of 500, as Back-Channel Logout 1.0 §2.8 asks for a failed logout, and stores nothing. The README lists the SQLite settings to use.
+
+- The migration guide passes the issuer exactly as the IdP publishes it, and the public API page says that migrations are forward-only from the first 1.0 release candidate.
+
+- **Erasing a user no longer slows down with every stored logout.** The eraser made one cache lookup for each session-only logout of the issuer, inside its transaction. With 200,000 such rows one erasure took 31 seconds on PostgreSQL. It now reads them in batches before the transaction, and inside it reads and locks only the person's rows. The report counts the same rows and cache entries.
+
+- **A wrong host setting no longer breaks every page.** With a `session.lifetime` that was not an integer, or an `oidc.cache.store` that `config/cache.php` does not define, every `web` request answered 500, also with SSO off. The package now accepts a digit string such as an uncast `env('SESSION_LIFETIME')`. Other wrong values stop the boot when `oidc.enabled` is on, and `oidc:check` reports them also while SSO is off. `oidc:configure` lists them as a failed `host settings` check.
+- **The `cookie` session driver is reported.** It cannot hold an SSO session, so a login succeeded and was gone on the next request. `oidc:check` and `oidc:configure` now fail for it, and the README names the requirement.
+
+- **`openid` is always requested.** When an app's own provider repository returned scopes without `openid`, the authorization request left it out. `ProviderConfigurationData` now adds it, as the README says.
+- **IdP roles and groups with a numeric name can be mapped.** PHP stores the key `'1001'` in `oidc.roles.map` as an integer. The boot refused such a map, and a map set at runtime lost the entry. An entry without its role name (key `0`) is still refused.
+- The provisioning contract says that the email can be unverified when `oidc.require_verified_email` is off.
+
+- **Publishing the migrations of an installed app.** `vendor:publish --tag=oidc-migrations` gave the copies a new date, so the next `migrate` tried to create tables that already existed and failed. The copies now keep the package's file names. The internal `.frozen` file is no longer published.
+- The README names the `webhook_*` tables and the scheduled command that `qiick/laravel-outbound` adds, and says which UUID to pass to the eraser and exporter when the user model has no `public_id`.
+
+### Security
+
+- **Auto-link needs a verified local email for every user model (GHSA-mx9r-g2h5-v4qc).** The local address was checked only for models that implement `MustVerifyEmail`. With another model, an SSO login could be linked to an account that someone else had registered with that address and whose password they still know. Such an account is now refused with `local_email_not_verified`. Auto-link is off by default.
+
+- An `id_token` whose `sid` is longer than 255 characters is refused at login, the limit both logout channels already apply.
+
+- **`logout_token` is read from the request body only.** A token in the query string was accepted and could end up in access logs.
+
+- **Landing pages stay on the app.** `oidc.home`, `oidc.login_url` and `oidc.logout.redirect_to` accepted absolute and protocol-relative URLs, so a wrong config value made the login and logout redirects leave the app. Each must now be a path on this app. Another value stops the boot, and one set later at runtime is replaced by the default with a warning.
+- **Clock leeway is capped at 300 seconds.** `oidc.id_token.leeway_seconds` had no maximum, so a large value accepted long-expired tokens. A larger value now stops the boot, and one set later at runtime counts as 300.
+
+- **A session ended by the identity provider is closed before any other middleware runs.** The check ran directly before `auth`. Middleware that an app placed between `StartSession` and `auth` still saw the signed-out user on the first request after a logout. The check now stands directly after `StartSession` in the `web` group and in the priority list, also when an app provider adds its own middleware there later.
+
+### Upgrade notes
+
+- If you use auto-link, check that `email_verified_at` is filled only for people who proved that they own the address. A local account without it is no longer linked. Verify the address, or link the person with `oidc:import-legacy-subjects`.
+- Review existing links with `link_method = 'auto_link_email'` in `user_identities` whose user has no `email_verified_at`.
+
+- Set `oidc.home`, `oidc.login_url` and `oidc.logout.redirect_to` to paths with one leading slash, such as `/dashboard`. Replace an absolute URL, a path without the slash or an empty value. At runtime use `route('dashboard', absolute: false)`.
+- Set `oidc.id_token.leeway_seconds` to 300 or less.
+
+- Run `php artisan oidc:check` before you deploy. If it names `session.lifetime` or the cache store, correct that setting. If it names the session driver, set `SESSION_DRIVER` to `database`, `redis` or `file`.
+
+- If your app ran the dated copies that an earlier release published, keep them and do not publish again. If those copies are still pending, delete them and publish again.
+
+- Run `php artisan oidc:check` after the update. See [UPGRADING](UPGRADING.md#100-rc6-from-100-rc5).
+
 ## [1.0.0-rc.5] - 2026-12-22
 
 ### Upgrade notes
@@ -348,7 +411,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.5...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.6...HEAD
+[1.0.0-rc.6]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [1.0.0-rc.3]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.2...v1.0.0-rc.3

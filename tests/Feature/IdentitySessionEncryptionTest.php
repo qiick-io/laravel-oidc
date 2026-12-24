@@ -18,9 +18,9 @@ use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Symfony\Component\HttpFoundation\Response;
 
 /*
- * Standards review S6: the id_token kept for RP-initiated logout is stored
+ * The id_token kept for RP-initiated logout is stored
  * encrypted with the app key, so a database session row never holds the raw
- * JWT. A payload that cannot be decrypted fails closed (M4).
+ * JWT. A payload that cannot be decrypted fails closed.
  */
 
 beforeEach(function (): void {
@@ -191,7 +191,7 @@ it('ends the session when the pending identity no longer reads at promotion', fu
 
     promoteParkedIdentity($session, 7);
 
-    // A stored but unreadable identity is what makes the middleware end the session (M4).
+    // A stored but unreadable identity is what makes the middleware end the session.
     expect($session->has(IdentitySessionService::SESSION_KEY))->toBeTrue()
         ->and(app(IdentitySessionService::class)->current($session))->toBeNull();
 

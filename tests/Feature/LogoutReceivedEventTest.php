@@ -13,7 +13,7 @@ use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
 /*
- * S8: every stored OIDC logout raises OidcLogoutReceivedEvent, so a product
+ * Every stored OIDC logout raises OidcLogoutReceivedEvent, so a product
  * can write its activity log; a refused or replayed logout raises none.
  */
 

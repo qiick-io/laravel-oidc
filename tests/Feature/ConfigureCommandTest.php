@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\URL;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
@@ -58,6 +59,7 @@ it('passes for a working IdP and lists the URIs to register', function (): void 
             'back-channel logout' => 'ok',
             'client' => 'ok',
             'redirect uri' => 'ok',
+            'login page' => 'warning',
             'timezone' => 'ok',
             'cache store' => 'warning',
         ])
@@ -68,6 +70,22 @@ it('passes for a working IdP and lists the URIs to register', function (): void 
         ])
         ->and($output)->not->toContain('fake-client-secret');
 });
+
+it('warns when no route serves the page a failed login returns to', function (string $loginUrl, string $expectedStatus): void {
+    FakeIdentityProvider::fake(configOverrides: ['login_url' => $loginUrl]);
+    Config::set('app.url', 'https://app.example.com/portal');
+    URL::useOrigin('https://app.example.com/portal');
+    Route::domain('app.example.com')->get('/sign-in', fn () => 'sign in');
+    Route::post('/post-only', fn () => 'no page');
+
+    [$exitCode, $report] = configureOidc();
+
+    expect($exitCode)->toBe(0)->and(statusesByCheck($report)['login page'])->toBe($expectedStatus);
+})->with([
+    'existing page' => ['/sign-in?sso=failed', 'ok'],
+    'missing page' => ['/login', 'warning'],
+    'no GET route' => ['/post-only', 'warning'],
+]);
 
 it('warns only when role mapping uses the organisation claim without an organisation', function (array $roleSettings, ?string $expectedStatus): void {
     FakeIdentityProvider::fake(configOverrides: ['roles.enabled' => true, ...$roleSettings]);
@@ -161,6 +179,8 @@ it('checks whether a required local Fortify challenge has an enrolled user', fun
     localUser(attributes: [
         'two_factor_secret' => $secret,
         'two_factor_confirmed_at' => $isConfirmed ? Date::now() : null,
+        // Stands in for an app's active column: a user without a value is inactive.
+        'email_verified_at' => null,
     ]);
 
     $this->artisan('oidc:check')->assertExitCode($exitCode);
@@ -351,6 +371,33 @@ it('replaces an existing line with a value holding a backslash or a dollar sign 
     expect(file_get_contents($this->environmentDirectory.'/.env'))->toStartWith("OIDC_CLIENT_SECRET='a\\1\$1b'\nAPP_NAME=Externa\n");
 });
 
+it('reports an unusable host setting as a failure and still runs the other checks', function (string $key, string $value, string $detail, bool $isDiscoveryChecked): void {
+    FakeIdentityProvider::fake();
+    Config::set($key, $value);
+
+    [$exitCode, $report] = configureOidc();
+    $statuses = statusesByCheck($report);
+
+    expect($exitCode)->toBe(1)
+        ->and(collect($report['checks'])->firstWhere('check', 'host settings'))->toBe(['check' => 'host settings', 'status' => 'failure', 'detail' => $detail])
+        ->and($statuses)->toHaveKeys(['settings', 'client', 'redirect uri', 'timezone'])->not->toHaveKeys(['cache store'])
+        ->and(array_key_exists('discovery', $statuses))->toBe($isDiscoveryChecked);
+})->with([
+    'undefined cache store' => ['oidc.cache.store', 'undefined-store', 'oidc.cache.store must name a store that config/cache.php defines.', false],
+    'session lifetime that is not a number' => ['session.lifetime', 'two hours', 'session.lifetime must be a whole number of minutes.', true],
+]);
+
+it('fails for the cookie session driver, which loses the login', function (): void {
+    FakeIdentityProvider::fake();
+    Config::set('session.driver', 'cookie');
+
+    [$exitCode, $report] = configureOidc();
+
+    expect($exitCode)->toBe(1)
+        ->and(statusesByCheck($report)['session driver'])->toBe('failure')
+        ->and(collect($report['checks'])->firstWhere('check', 'session driver')['detail'])->toContain('Use a server-side driver');
+});
+
 it('refuses to write a secret that cannot be quoted safely', function (): void {
     FakeIdentityProvider::fake(clientSecret: "it's");
     file_put_contents($this->environmentDirectory.'/.env', "APP_NAME=Externa\n");
@@ -394,6 +441,7 @@ it('reports the detail of every check for a working IdP', function (): void {
         ['check' => 'back-channel logout', 'status' => 'ok', 'detail' => 'The IdP sends back-channel logout tokens with sid.'],
         ['check' => 'client', 'status' => 'ok', 'detail' => 'Confidential client (client_secret_basic).'],
         ['check' => 'redirect uri', 'status' => 'ok', 'detail' => 'http://localhost/auth/oidc/callback'],
+        ['check' => 'login page', 'status' => 'warning', 'detail' => "No GET route matches oidc.login_url [/login]: a failed SSO login would end on a 404. Set it to the path of the app's login page."],
         ['check' => 'timezone', 'status' => 'ok', 'detail' => 'app.timezone is UTC.'],
         ['check' => 'cache store', 'status' => 'warning', 'detail' => 'Cache store [array] uses the array driver, accepted only because APP_ENV is testing. Any deployed app needs a shared store (database, redis).'],
     ]);

@@ -14,7 +14,7 @@ use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
 /*
- * Standards review S7: RP-initiated logout sends a random `state` (OIDC
+ * RP-initiated logout sends a random `state` (OIDC
  * RP-Initiated Logout 1.0 §2) and the package's post-logout return route
  * checks it against a short-lived cookie before redirecting to the app's
  * configured landing page. The app's session is invalidated before the

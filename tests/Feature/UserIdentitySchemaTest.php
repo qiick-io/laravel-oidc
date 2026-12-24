@@ -12,7 +12,7 @@ use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 
 /*
- * M1 / M3: enriched user_identities create migration and HasUuids public_id.
+ * Enriched user_identities create migration and HasUuids public_id.
  * CI runs this file on SQLite, MySQL, MariaDB and PostgreSQL through DB_CONNECTION.
  */
 

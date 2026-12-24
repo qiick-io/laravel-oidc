@@ -22,7 +22,7 @@ New and optional: SSO-only mode with a break-glass admin, role mapping, `oidc:co
 ## 2. Install
 
 ```bash
-composer require qiick/laravel-oidc
+composer require 'qiick/laravel-oidc:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan migrate                    # user_identities
 php artisan oidc:import-legacy-subjects
 ```
@@ -56,7 +56,7 @@ final readonly class OidcSettingsRepositoryService implements ProviderConfigurat
         }
 
         return new ProviderConfigurationData(
-            issuer: rtrim((string) $this->settings->oidcIssuer(), '/'),
+            issuer: trim((string) $this->settings->oidcIssuer()), // exactly as the IdP publishes it
             clientId: (string) $this->settings->oidcClientId(),
             clientSecret: $this->settings->oidcClientSecret(),       // already decrypted by the service
             redirectUri: url('auth/oidc/callback'),
@@ -70,7 +70,7 @@ final readonly class OidcSettingsRepositoryService implements ProviderConfigurat
 $this->app->bind(ProviderConfigurationRepositoryContract::class, OidcSettingsRepositoryService::class);
 ```
 
-- **Issuer:** today both apps `rtrim('/')` the issuer before discovery. The package compares the issuer with the discovery document exactly. Keep the `rtrim` only if the IdP publishes its issuer without a trailing slash (Keycloak, Zitadel, Signaculum). Entra ID and Google publish none either. `oidc:configure` says which one is right.
+- **Issuer:** today both apps `rtrim('/')` the issuer before discovery. The package compares the issuer with the discovery document exactly, so pass it as the IdP publishes it and drop the `rtrim`: an IdP whose issuer ends with a slash would never match. `oidc:configure` says which one is right.
 - **Other settings** come from config, set in `config/oidc.php` or at runtime in the same provider:
   - `provision_users` ← `oidc_jit_provisioning`;
   - `allowed_domains` ← **Externa** `allowedDomains()`;
@@ -80,7 +80,7 @@ $this->app->bind(ProviderConfigurationRepositoryContract::class, OidcSettingsRep
 
 ## 4. Linking and JIT
 
-- **Auto-link.** Package default `oidc.auto_link` (bound through `SsoSettingsContract`) is **`false`** (Decision Luca, 2026-11-13): opt in per provider for a trusted IdP. Today Externa/Excubia always auto-link by email; after migration keep logins working for users who have never signed in through SSO only by turning auto-link on (or by running `oidc:import-legacy-subjects` so identities already exist). Show the switch next to JIT with the warning from the README.
+- **Auto-link.** Package default `oidc.auto_link` (bound through `SsoSettingsContract`) is **`false`** (Decision Luca, 2026-11-13): opt in per provider for a trusted IdP. Today Externa/Excubia always auto-link by email; after migration keep logins working for users who have never signed in through SSO only by turning auto-link on (or by running `oidc:import-legacy-subjects` so identities already exist). Show the switch next to JIT with the warning from the README. Accounts without a verified local email are refused, whatever the user model.
 - **Provisioning.** Bind `UserProvisioningContract` with the user creation each app does today. Take the names from `$identity->personName()`: it returns `given_name` → `first_name` and `family_name` → `last_name`, the rule agreed with Signaculum (its `profile` scope sends both). For IdPs without `given_name` it splits `name`, with the **last** word as the last name.
   - **Externa:** first and last name from `personName()`, `password = null`, `email_verified_at = now()`, `is_active = true`, then `default_user_role()` if it exists and `is_assignable`;
   - **Excubia App:** the same fields, plus the `reader` role (`RoleEnum::Reader`).
@@ -212,7 +212,7 @@ Add tests for:
 
 ## Checklist
 
-- [ ] `composer require qiick/laravel-oidc`, `migrate`, `oidc:import-legacy-subjects`
+- [ ] `composer require 'qiick/laravel-oidc:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'`, `migrate`, `oidc:import-legacy-subjects`
 - [ ] `ProviderConfigurationRepositoryContract` reads the `oidc_*` settings
 - [ ] `oidc.users.active_column = is_active`, `jit`, `allowed_domains`
 - [ ] Auto-link default applied (auto-link setting off; opt in only for a trusted IdP)

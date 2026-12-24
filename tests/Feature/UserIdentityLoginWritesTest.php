@@ -15,8 +15,8 @@ use Qiick\Oidc\Export\OidcExporter;
 use Qiick\Oidc\Models\UserIdentity;
 
 /*
- * M2: every login writes last_* auth metadata from the validated id_token.
- * S9: UserClaimSynchronizationContract runs after role mapping (no-op by default).
+ * Every login writes last_* auth metadata from the validated id_token.
+ * UserClaimSynchronizationContract runs after role mapping (no-op by default).
  */
 
 it('writes last login auth metadata from the validated id_token on every login', function (): void {

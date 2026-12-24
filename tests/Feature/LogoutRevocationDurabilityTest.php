@@ -22,7 +22,7 @@ use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
 /*
- * M10 security core: durable oidc_logout_revocations.
+ * The security core of the durable oidc_logout_revocations table.
  * - unique (issuer, jti) refuses replay
  * - cache miss never means "not revoked" (table answers)
  * - failed table read means revoked (fail closed)

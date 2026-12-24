@@ -20,8 +20,8 @@ use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 
 /*
- * S3: front-channel logout behind oidc.frontchannel_logout.enabled (default off).
- * S4: oidc.routes.except skips selected named routes.
+ * Front-channel logout behind oidc.frontchannel_logout.enabled (default off).
+ * oidc.routes.except skips selected named routes.
  */
 
 beforeEach(function (): void {

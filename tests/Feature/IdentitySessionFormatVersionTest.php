@@ -10,8 +10,8 @@ use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Services\IdentitySessionService;
 
 /*
- * M4: session payload carries format_version; unknown versions fail closed.
- * S6 made version 2 (encrypted id_token); version 1 stays readable.
+ * The session payload carries format_version; unknown versions fail closed.
+ * Version 2 encrypts the id_token; version 1 stays readable.
  */
 
 beforeEach(function (): void {
