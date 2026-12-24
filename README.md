@@ -47,7 +47,7 @@ project that defaults to stable versions.
 ```bash
 composer require 'qiick/laravel-oidc:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan vendor:publish --tag=oidc-config
-php artisan migrate   # user_identities and oidc_logout_revocations
+php artisan migrate   # user_identities, oidc_logout_revocations and the webhook_* tables of laravel-outbound
 php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client-id=my-app --client-secret=...
 ```
 
@@ -122,7 +122,11 @@ What the package implements, from the accepted Signaculum SSO design (2026-11-05
 php artisan migrate   # creates user_identities and oidc_logout_revocations
 ```
 
-The package loads its migrations itself. An app that wants them in its own `database/migrations` publishes them (`php artisan vendor:publish --tag=oidc-migrations`) and sets `oidc.migrations.load` (`OIDC_MIGRATIONS_LOAD`) to `false`, so they do not run twice.
+The package loads its migrations itself. An app that wants them in its own `database/migrations` publishes them (`php artisan vendor:publish --tag=oidc-migrations`) and sets `oidc.migrations.load` (`OIDC_MIGRATIONS_LOAD`) to `false`. The copies keep the package's file names, so you can publish them before or after the first `migrate`.
+
+Up to `1.0.0-rc.5` the copies got the date of the day you published them. If those dated copies have run, keep them and do not publish again. If `migrate:status` shows them as pending because the package migrations ran first, delete them and publish again.
+
+`qiick/laravel-outbound`, which this package requires, adds five `webhook_*` tables to `migrate` and the command `outbound:prune-deliveries` to the schedule. OIDC does not use them.
 
 The package registers these routes under `oidc.routes.prefix` (`auth/oidc`). An app that registers one of them itself lists its name in `oidc.routes.except` and still gets the others; `oidc.routes.enabled = false` turns all of them off.
 
@@ -280,7 +284,7 @@ Repeated notices for the same issuer and SID return success while the revocation
 
 ### Erasing a user's OIDC data
 
-Call the eraser from the product's erasure orchestrator after it has blocked sign-in and invalidated the user's sessions. Pass the local user key as a decimal string and the user public ID as a UUID. The optional `publicIds` list can also match a package identity by its public UUID.
+Call the eraser from the product's erasure orchestrator after it has blocked sign-in and invalidated the user's sessions. Pass the local user key as a decimal string and the user public ID as a UUID. The examples assume a `public_id` UUID column on the app's user model. A stock Laravel user has none, so pass another UUID that the app keeps for the person, or a fresh `(string) Str::uuid()`: the package checks the format and does not match rows with it. The optional `publicIds` list can also match a package identity by its public UUID.
 
 ```php
 use Qiick\Oidc\Erasure\OidcEraser;
