@@ -193,6 +193,26 @@ it('never auto-links a local account whose email was not verified, on a model wi
     expect(auth()->id())->toBe($preRegistered->id);
 });
 
+it('never auto-links when the user model is stricter than email_verified_at', function (): void {
+    // An app may ask for its own proof of ownership in hasVerifiedEmail(). The date alone is not enough then.
+    $strictUserModel = new class extends User implements MustVerifyEmail
+    {
+        protected $table = 'users';
+
+        public function hasVerifiedEmail(): bool
+        {
+            return false;
+        }
+    };
+    config()->set('auth.providers.users.model', $strictUserModel::class);
+    $user = localUser();
+
+    expect($user->email_verified_at)->not->toBeNull();
+    assertRefused(ssoLogin($this, fakeProvider(['auto_link' => true, 'provision_users' => true]), ['email' => $user->email]), LoginRefusalReasonEnum::LocalEmailNotVerified);
+    expect(UserIdentity::query()->count())->toBe(0)
+        ->and(User::query()->count())->toBe(1);
+});
+
 it('refuses to auto-link when the user model has no verification column, also under strict models', function (): void {
     $unverifiableUserModel = new class extends User
     {
