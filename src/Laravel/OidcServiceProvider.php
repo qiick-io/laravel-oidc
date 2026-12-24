@@ -426,11 +426,21 @@ final class OidcServiceProvider extends ServiceProvider
 
         if ($httpKernel instanceof HttpKernel) {
             // Through the kernel, not the router: the kernel re-syncs its groups onto the router.
+            // Right after `StartSession` is the first place with a session to inspect. The place in the
+            // group counts for middleware the priority list does not name.
+            $middlewareGroups = $httpKernel->getMiddlewareGroups();
+            $sessionPosition = array_search(self::SESSION_START_MIDDLEWARE, $middlewareGroups['web'] ?? [], true);
+
+            if (is_int($sessionPosition) && ! in_array(EnsureOidcSessionIsActiveMiddleware::class, $middlewareGroups['web'], true)) {
+                array_splice($middlewareGroups['web'], $sessionPosition + 1, 0, EnsureOidcSessionIsActiveMiddleware::class);
+                $httpKernel->setMiddlewareGroups($middlewareGroups);
+            }
+
+            // Does nothing when the group has the check already.
             $httpKernel->appendMiddlewareToGroup('web', EnsureOidcSessionIsActiveMiddleware::class);
 
-            // The priority list reorders the group, so appending alone would run the check after
-            // `auth`. Right after `StartSession` is the first place with a session to inspect. A
-            // custom list without it keeps the check before `auth`.
+            // The priority list reorders the group, so the check needs the same place there. A custom
+            // list without `StartSession` keeps it before `auth`.
             in_array(self::SESSION_START_MIDDLEWARE, $httpKernel->getMiddlewarePriority(), true)
                 ? $httpKernel->addToMiddlewarePriorityAfter(self::SESSION_START_MIDDLEWARE, EnsureOidcSessionIsActiveMiddleware::class)
                 : $httpKernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, EnsureOidcSessionIsActiveMiddleware::class);

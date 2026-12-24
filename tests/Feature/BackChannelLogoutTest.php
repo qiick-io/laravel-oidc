@@ -353,7 +353,7 @@ it('orders its session check right after the session starts and before auth', fu
         ->and($session)->toBeLessThan($auth);
 });
 
-it('hides the user of a revoked session from middleware an app places right after the session starts', function (): void {
+it('hides the user of a revoked session from middleware an app places right after the session starts', function (Closure $placeEarlyMiddleware): void {
     $seenByEarlyMiddleware = 'not-run';
     app()->bind('early-user-middleware', function () use (&$seenByEarlyMiddleware): object {
         return new class($seenByEarlyMiddleware)
@@ -368,10 +368,9 @@ it('hides the user of a revoked session from middleware an app places right afte
             }
         };
     });
-    // After the package booted, as an app provider does it.
-    app(Kernel::class)->addToMiddlewarePriorityAfter(StartSession::class, 'early-user-middleware');
-    Route::middleware(['web', 'early-user-middleware'])->get('/early', fn () => auth()->check() ? 'signed-in' : 'guest');
     postLogoutToken($this, $this->identityProvider, ['sid' => 'fake-session-1'])->assertOk();
+    $placeEarlyMiddleware(app(Kernel::class));
+    Route::middleware('web')->get('/early', fn () => auth()->check() ? 'signed-in' : 'guest');
 
     $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
         ->withSession(ssoSession('fake-session-1'))
@@ -379,6 +378,26 @@ it('hides the user of a revoked session from middleware an app places right afte
         ->assertSeeText('guest');
 
     expect($seenByEarlyMiddleware)->toBeNull();
+})->with([
+    'in the priority list, by an app provider that boots after the package' => function (Kernel $kernel): void {
+        $kernel->appendMiddlewareToGroup('web', 'early-user-middleware');
+        $kernel->addToMiddlewarePriorityAfter(StartSession::class, 'early-user-middleware');
+    },
+    'in the web group only, before the package boots' => function (Kernel $kernel): void {
+        $groups = $kernel->getMiddlewareGroups();
+        $groups['web'] = array_values(array_diff($groups['web'], [EnsureOidcSessionIsActiveMiddleware::class]));
+        array_splice($groups['web'], array_search(StartSession::class, $groups['web'], true) + 1, 0, 'early-user-middleware');
+        $kernel->setMiddlewareGroups($groups);
+        app()->register(OidcServiceProvider::class, force: true);
+    },
+]);
+
+it('still checks the session in a web group that does not name StartSession', function (): void {
+    $kernel = app(Kernel::class);
+    $kernel->setMiddlewareGroups(['web' => ['app-session-start']]);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect($kernel->getMiddlewareGroups()['web'])->toBe(['app-session-start', EnsureOidcSessionIsActiveMiddleware::class]);
 });
 
 it('keeps the session check before auth when the app priority list has no StartSession', function (): void {
