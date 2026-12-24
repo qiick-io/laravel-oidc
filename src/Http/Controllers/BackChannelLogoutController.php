@@ -9,6 +9,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\RateLimiter;
+use PDOException;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\OidcException;
 use Qiick\Oidc\Services\BackChannelLogoutService;
@@ -17,7 +18,8 @@ use Throwable;
 /**
  * `POST {prefix}/backchannel-logout`, called by the IdP server, never by a
  * browser. Responses follow Back-Channel Logout 1.0, 2.8: 200 on success,
- * 400 with an OAuth error on rejection, or 429 above the rejection budget.
+ * 400 with an OAuth error when the request is invalid or the logout failed (also when
+ * the IdP or the database is unavailable), or 429 above the rejection budget.
  */
 final class BackChannelLogoutController
 {
@@ -41,7 +43,8 @@ final class BackChannelLogoutController
 
         abort_unless($isEnabled, 404);
 
-        $logoutToken = $request->input('logout_token');
+        // BCL §2.5: a form parameter in the body. In a query string the token would end up in access logs.
+        $logoutToken = $request->post('logout_token');
 
         try {
             if (! is_string($logoutToken) || $logoutToken === '') {
@@ -49,6 +52,12 @@ final class BackChannelLogoutController
             }
 
             $backChannelLogout->handle($logoutToken);
+        } catch (PDOException $exception) {
+            // The message can hold the subject and SID bindings. Not counted as a rejection: the token
+            // may be valid, and the rate limiter may use the same database.
+            logger()->error('OIDC back-channel logout could not be stored.', ['exception' => $exception::class, 'code' => $exception->getCode()]);
+
+            return $this->badRequest('The logout could not be stored.');
         } catch (OidcException $exception) {
             return $this->error($request, $config, $exception->getMessage(), shouldLog: true);
         }
@@ -83,6 +92,11 @@ final class BackChannelLogoutController
             logger()->warning('OIDC back-channel logout refused: '.$description);
         }
 
+        return $this->badRequest($description);
+    }
+
+    private function badRequest(string $description): JsonResponse
+    {
         return new JsonResponse(
             ['error' => 'invalid_request', 'error_description' => $description],
             400,

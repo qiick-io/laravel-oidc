@@ -259,6 +259,12 @@ The endpoint records the logout in `oidc_logout_revocations` and answers `200` a
 
 Add `Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware` to every other middleware group that authenticates using the Laravel session. Place it directly after `StartSession`, as the package does in `web`. Laravel's priority list also moves it ahead of `auth` and of every other middleware on that list. It cannot move it ahead of your own unlisted middleware, so one that stands before the check in the group still sees the user of an ended session. For a Sanctum SPA with `$middleware->statefulApi()` in `bootstrap/app.php`, add `$middleware->api(append: [EnsureOidcSessionIsActiveMiddleware::class])` in the same middleware configuration callback.
 
+Send the token as the form parameter `logout_token` in the request body. A token in the query string is refused, because it would end up in access logs.
+
+The endpoint answers `400` when the request is invalid or the logout failed (§2.8). That includes a logout it cannot check because the IdP's discovery or keys cannot be read, and one it cannot store because the database is unreachable. The package first tries a locked database again for about three seconds. A failed logout stores nothing, so the IdP can send the same token again; whether it does is up to the IdP. The log names the cause.
+
+On SQLite, parallel logouts compete for one write lock. Set `'transaction_mode' => 'IMMEDIATE'`, `'busy_timeout' => 5000` and `'journal_mode' => 'WAL'` on the connection in `config/database.php`; Laravel's defaults make a transaction fail at once when another one writes.
+
 Rejected requests count toward `oidc.backchannel_logout.rejected_requests_per_minute` (600 per minute per sender IP by default, `null` disables it). Further rejections from that IP return `429` with `Retry-After`, `RateLimit-Policy` and `RateLimit` (draft-ietf-httpapi-ratelimit-headers-12, policy `"oidc-backchannel-logout"`) and omit the diagnostic log message. Every valid logout still runs during a burst. Behind a reverse proxy, configure Laravel's `TrustProxies` with the actual proxy addresses so rejected requests are counted against the sender's IP.
 
 **The table is the source of truth; the cache is only an accelerator.** A cache hit ends the session at once, but a cache miss is never read as "not revoked": only the table answers that, so `cache:clear`, eviction or a cache per server never loses a logout. If the table cannot be read, the session is treated as revoked (fail closed) and the error is logged.

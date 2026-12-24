@@ -132,6 +132,10 @@ for index in "${!classes[@]}"; do
   if [[ -z "${MUTATE_PATHS:-}" && "$class" == Qiick\\Oidc\\Erasure\\* ]]; then
     class_paths="tests/Feature/OidcEraserTest.php tests/Erasure"
   fi
+  if [[ -z "${MUTATE_PATHS:-}" && ( "$class" == 'Qiick\Oidc\Services\SessionRevocationService' || "$class" == 'Qiick\Oidc\Http\Controllers\BackChannelLogoutController' ) ]]; then
+    # The retry of a locked ledger only runs outside the transaction that wraps each feature test.
+    class_paths="${paths} tests/Concurrency/LogoutTransactionTest.php"
+  fi
   if [[ -z "${MUTATE_PATHS:-}" && "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
     # Every feature test boots the provider. Pest names each covering test in one --filter regex, and
     # above about 34 KB (360 tests) PCRE refuses it: no test runs, and Pest counts the mutant as killed.
