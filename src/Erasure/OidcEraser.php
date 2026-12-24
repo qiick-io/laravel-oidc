@@ -37,6 +37,9 @@ final readonly class OidcEraser
 
     private const int LEDGER_BATCH_SIZE = 5000;
 
+    /** DynamoDB answers at most 100 keys in one call. */
+    private const int CACHE_BATCH_SIZE = 100;
+
     public function __construct(
         private CacheRepository $cache,
         private Dispatcher $events,
@@ -217,7 +220,7 @@ final readonly class OidcEraser
      * because the eraser cannot assign them.
      *
      * Anyone can add session-only rows while front-channel logout is on, so the ledger is
-     * read in batches along the (issuer, sid) index, with one cache call per batch.
+     * read in batches along the (issuer, sid) index, and the cache in smaller ones.
      *
      * @param  array<int, string>  $issuers
      * @return array{int, int}
@@ -241,13 +244,17 @@ final readonly class OidcEraser
                     ->limit(self::LEDGER_BATCH_SIZE)
                     ->selectRaw('sid, count(*) - count(sub) as session_only_rows')
                     ->pluck('session_only_rows', 'sid');
-                $rowCount += $unlinkedSessions->sum(fn (mixed $sessionOnlyRows): int => is_numeric($sessionOnlyRows) ? (int) $sessionOnlyRows : 0);
-                $sessionIds = array_map(strval(...), $unlinkedSessions->keys()->all());
-                $cacheKeys = array_map(fn (string $sessionId): string => SessionRevocationService::cacheKey('sid', $issuer, $sessionId), $sessionIds);
-                // On the store: the repository fires one event per key.
-                $cacheCount += $cacheKeys === [] ? 0 : count(array_filter($this->cache->getStore()->many($cacheKeys), fn (mixed $value): bool => $value !== null));
-                $lastSessionId = end($sessionIds);
-            } while (count($sessionIds) === self::LEDGER_BATCH_SIZE);
+                $rowCount += (int) array_sum($unlinkedSessions->all());
+                // An array key made an integer of a numeric SID.
+                $sessionIds = $unlinkedSessions->keys()->map(fn (int|string $sessionId): string => (string) $sessionId);
+                $lastSessionId = $sessionIds->last();
+
+                foreach ($sessionIds->chunk(self::CACHE_BATCH_SIZE) as $sessionIdBatch) {
+                    $cacheKeys = $sessionIdBatch->map(fn (string $sessionId): string => SessionRevocationService::cacheKey('sid', $issuer, $sessionId));
+                    // On the store: the repository fires one event per key.
+                    $cacheCount += count(array_filter($this->cache->getStore()->many($cacheKeys->values()->all()), fn (mixed $value): bool => $value !== null));
+                }
+            } while ($sessionIds->count() === self::LEDGER_BATCH_SIZE);
         }
 
         return [$rowCount, $cacheCount];
@@ -267,10 +274,10 @@ final readonly class OidcEraser
         // unique keys without keeping a join back to the person's original IDs.
         $now = Date::now('UTC');
         $row->update([
-            'public_id' => (string) Str::uuid(),
+            'public_id' => Str::uuid()->toString(),
             'user_id' => null,
             'issuer' => 'erased',
-            'subject' => (string) Str::uuid(),
+            'subject' => Str::uuid()->toString(),
             'subject_type' => null,
             'provider_key' => UserIdentity::DEFAULT_PROVIDER_KEY,
             'link_method' => null,
