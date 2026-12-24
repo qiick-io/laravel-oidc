@@ -20,6 +20,8 @@ use Qiick\Oidc\Tests\Support\ConcurrencyTestCase;
 use Qiick\Oidc\Tests\Support\PackageTestCase;
 use Qiick\Oidc\Tests\Support\User;
 
+require __DIR__.'/mutant-process.php';
+
 pest()->extend(PackageTestCase::class)->in('Feature', 'Unit', 'Integration', 'Erasure');
 pest()->extend(ConcurrencyTestCase::class)->in('Concurrency');
 

@@ -84,6 +84,19 @@ beforeEach(function (): void {
     $this->codeVerifier = str_repeat('v', 43);
 });
 
+it('signs with the header a test asks for', function (array $arguments, array $expectedHeader): void {
+    $identityProvider = FakeIdentityProvider::fake();
+    [$encodedHeader] = explode('.', $identityProvider->sign(['sub' => 'user'], ...$arguments));
+
+    expect(json_decode(JWT::urlsafeB64Decode($encodedHeader), true, flags: JSON_THROW_ON_ERROR))
+        ->toEqualCanonicalizing(array_filter([...$expectedHeader, 'alg' => 'RS256', 'kid' => $expectedHeader['kid'] ?? $identityProvider->jwks()['keys'][0]['kid']], fn (mixed $value): bool => $value !== false));
+})->with([
+    'default type' => [[], ['typ' => 'JWT']],
+    'null value next to the default type' => [['header' => ['cty' => null]], ['typ' => 'JWT', 'cty' => null]],
+    'no type' => [['isTypeOmitted' => true], []],
+    'no type and no key id' => [['isTypeOmitted' => true, 'isKeyIdOmitted' => true], ['kid' => false]],
+]);
+
 it('returns the callback URL with a fresh code and the state', function (): void {
     $callbackUrl = $this->identityProvider->authorize(fakeAuthorizationUrl($this->identityProvider, $this->codeVerifier));
 
