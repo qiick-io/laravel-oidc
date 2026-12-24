@@ -2,11 +2,14 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\Events\CacheHit;
+use Illuminate\Cache\Events\CacheMissed;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
 use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Erasure\OidcEraser;
@@ -177,3 +180,32 @@ it('rejects noncanonical user keys before a database can coerce them', function 
         ->toThrow(InvalidArgumentException::class, 'The OIDC user key must be a decimal integer.')
         ->and($identity->fresh())->not->toBeNull();
 })->with(['1-not-a-user-key', '0001', '9223372036854775808']);
+
+it('counts unattributable sessions across batches without a cache call or a query for each', function (): void {
+    $user = localUser();
+    $identity = linkIdentity($user);
+    $now = Date::now('UTC');
+    $row = ['issuer' => $identity->issuer, 'sub' => null, 'channel' => 'frontchannel', 'received_at' => $now, 'expires_at' => $now->copy()->addHour(), 'created_at' => $now, 'updated_at' => $now];
+
+    // One full batch and one more. A numeric SID becomes an integer array key.
+    foreach (array_chunk(range(1, 5001), 500) as $numbers) {
+        DB::table('oidc_logout_revocations')->insert(array_map(fn (int $number): array => [...$row, 'sid' => (string) $number], $numbers));
+    }
+
+    // One row the subject corroborates: it is erased, not kept.
+    app(SessionRevocationService::class)->revoke(new LogoutTokenData($identity->issuer, $identity->subject, 'own-sid', 'own-token'));
+    Cache::put(SessionRevocationService::cacheKey('sid', $identity->issuer, '7'), $now->getTimestamp(), 60);
+    Cache::put(SessionRevocationService::cacheKey('sid', $identity->issuer, '5001'), $now->getTimestamp(), 60);
+
+    $cacheEvents = 0;
+    Event::listen([CacheHit::class, CacheMissed::class], function () use (&$cacheEvents): void {
+        $cacheEvents++;
+    });
+    DB::enableQueryLog();
+    $report = app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), OidcEraser::DELETE, dryRun: true);
+
+    expect($report->stores['cleartext:oidc_logout_revocations.sid']['kept'])->toBe(5001)
+        ->and($report->stores['cache:'.Cache::getDefaultDriver()])->toBe(['deleted' => 1, 'anonymised' => 0, 'kept' => 2, 'reason' => 'cache_ttl'])
+        ->and($cacheEvents)->toBeLessThan(10)
+        ->and(count(DB::getQueryLog()))->toBeLessThan(15);
+});
