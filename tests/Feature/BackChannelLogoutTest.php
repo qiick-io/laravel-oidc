@@ -6,7 +6,6 @@ use Firebase\JWT\JWT;
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Contracts\Http\Kernel;
-use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
@@ -361,7 +360,7 @@ it('hides the user of a revoked session from middleware an app places right afte
         {
             public function __construct(private mixed &$seenUserId) {}
 
-            public function handle(Request $request, Closure $next): mixed
+            public function handle(mixed $request, Closure $next): mixed
             {
                 $this->seenUserId = auth()->id();
 
