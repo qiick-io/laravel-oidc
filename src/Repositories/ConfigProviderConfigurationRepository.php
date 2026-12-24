@@ -53,7 +53,7 @@ final readonly class ConfigProviderConfigurationRepository implements ProviderCo
             clientId: $this->string('oidc.client_id') ?? throw $notConfigured,
             clientSecret: $this->string('oidc.client_secret'),
             redirectUri: $this->string('oidc.redirect_uri') ?? $this->defaultRedirectUri(),
-            scopes: array_values(array_unique(['openid', ...$scopes])),
+            scopes: array_values($scopes),
             tokenEndpointAuthMethod: ($tokenEndpointAuthMethod === null ? null : TokenEndpointAuthMethodEnum::tryFrom($tokenEndpointAuthMethod))
                 ?? TokenEndpointAuthMethodEnum::ClientSecretBasic,
             postLogoutRedirectUri: $this->string('oidc.post_logout_redirect_uri') ?? $this->defaultPostLogoutRedirectUri(),
