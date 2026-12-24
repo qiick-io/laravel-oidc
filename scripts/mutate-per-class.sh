@@ -132,6 +132,10 @@ for index in "${!classes[@]}"; do
   if [[ -z "${MUTATE_PATHS:-}" && "$class" == Qiick\\Oidc\\Erasure\\* ]]; then
     class_paths="tests/Feature/OidcEraserTest.php tests/Erasure"
   fi
+  if [[ -z "${MUTATE_PATHS:-}" && ( "$class" == 'Qiick\Oidc\Services\SessionRevocationService' || "$class" == 'Qiick\Oidc\Http\Controllers\BackChannelLogoutController' ) ]]; then
+    # The retry of a locked ledger only runs outside the transaction that wraps each feature test.
+    class_paths="${paths} tests/Concurrency/LogoutTransactionTest.php"
+  fi
   if [[ "$class" == 'Qiick\Oidc\Enums\LoginRefusalReasonEnum' ]]; then
     # Pest currently produces zero mutants for the enum's literal match arms.
     # The feature suite checks every case, and any future mutants still need 95%.

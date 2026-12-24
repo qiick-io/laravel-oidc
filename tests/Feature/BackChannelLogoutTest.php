@@ -326,6 +326,7 @@ it('answers 503 when the IdP keys that would judge the token cannot be read', fu
     Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
     Http::swap(new HttpFactory);
     Http::fake(['*' => Http::response('down', 502)]);
+    Log::spy();
 
     postLogoutToken($this, $this->identityProvider)
         ->assertStatus(503)
@@ -333,6 +334,7 @@ it('answers 503 when the IdP keys that would judge the token cannot be read', fu
         ->assertExactJson(['error' => 'temporarily_unavailable']);
     // The rejection budget still bounds the log.
     postLogoutToken($this, $this->identityProvider)->assertStatus(429);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, 'HTTP 502'));
 });
 
 it('takes the logout token from the request body only', function (): void {

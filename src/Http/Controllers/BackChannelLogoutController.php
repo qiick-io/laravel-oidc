@@ -26,7 +26,7 @@ final class BackChannelLogoutController
 {
     private const int REJECTION_WINDOW_SECONDS = 60;
 
-    private const int RETRY_AFTER_SECONDS = 5;
+    private const string RETRY_AFTER_SECONDS = '5';
 
     /** The identifier in the RateLimit fields; never the sender's IP or its hash (draft-ietf-httpapi-ratelimit-headers-12 §10). */
     private const string RATE_LIMIT_POLICY = 'oidc-backchannel-logout';
@@ -112,7 +112,7 @@ final class BackChannelLogoutController
         return new JsonResponse(
             ['error' => 'temporarily_unavailable'],
             503,
-            ['Cache-Control' => 'no-store', 'Retry-After' => (string) self::RETRY_AFTER_SECONDS],
+            ['Cache-Control' => 'no-store', 'Retry-After' => self::RETRY_AFTER_SECONDS],
         );
     }
 }

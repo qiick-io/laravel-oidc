@@ -2,10 +2,15 @@
 
 declare(strict_types=1);
 
+use Carbon\CarbonInterval;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
+use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
+use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Tests\Support\User;
 
 it('retries a remember token deadlock without reinserting the logout revocation', function (): void {
@@ -54,12 +59,21 @@ function lockLedgerFor(int $failingInserts): void
 it('waits and tries again while another connection locks the logout ledger', function (): void {
     $provider = fakeProvider();
     Sleep::fake();
+    $waits = [];
+    Sleep::whenFakingSleep(function (CarbonInterval $duration) use (&$waits): void {
+        $waits[] = $duration->totalMilliseconds;
+    });
     lockLedgerFor(5);
 
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt'])])->assertOk();
 
     expect(OidcLogoutRevocation::query()->count())->toBe(1);
-    Sleep::assertSleptTimes(5);
+    // Each wait is a random time in a range that doubles.
+    expect($waits)->toHaveCount(5);
+
+    foreach ([50, 100, 200, 400, 800] as $index => $shortestMilliseconds) {
+        expect($waits[$index])->toBeGreaterThanOrEqual($shortestMilliseconds)->toBeLessThanOrEqual(2 * $shortestMilliseconds);
+    }
 });
 
 it('answers 503 for a logout it could not store and accepts the same token later', function (): void {
@@ -72,9 +86,44 @@ it('answers 503 for a logout it could not store and accepts the same token later
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])
         ->assertStatus(503)
         ->assertHeader('Retry-After', '5')
+        ->assertHeader('Cache-Control', 'no-store, private')
         ->assertExactJson(['error' => 'temporarily_unavailable']);
-    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => ! str_contains($message.json_encode($context), 'secret-subject'));
+    Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $message === 'OIDC back-channel logout could not be stored.'
+        && $context === ['exception' => QueryException::class, 'code' => 0]);
 
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])->assertOk();
     expect(OidcLogoutRevocation::query()->count())->toBe(1);
+});
+
+it('leaves the retry to an app that stores the logout in its own transaction', function (): void {
+    fakeProvider();
+    Sleep::fake();
+    lockLedgerFor(1);
+    $logoutToken = new LogoutTokenData('https://idp.example.com/realms/test', 'user-42', 'sid-1', 'jti-1');
+
+    expect(fn () => DB::transaction(fn () => app(SessionRevocationService::class)->revoke($logoutToken)))->toThrow(DeadlockException::class);
+    Sleep::assertNeverSlept();
+});
+
+it('does not wait for a database error that is not a lock', function (): void {
+    $provider = fakeProvider();
+    Sleep::fake();
+    OidcLogoutRevocation::creating(fn () => throw new QueryException('testing', 'insert', [], new PDOException('no such table')));
+
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt'])])->assertStatus(503);
+    Sleep::assertNeverSlept();
+});
+
+it('leaves a user without a remember token alone', function (): void {
+    $provider = fakeProvider();
+    $user = localUser();
+    linkIdentity($user);
+    Log::spy();
+
+    foreach ([[], ['sub' => 'nobody-here']] as $claims) {
+        $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $provider->sign($provider->logoutTokenClaims($claims), ['typ' => 'logout+jwt'])])->assertOk();
+    }
+
+    expect($user->refresh()->remember_token)->toBeNull();
+    Log::shouldNotHaveReceived('warning');
 });
