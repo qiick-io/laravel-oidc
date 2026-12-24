@@ -473,9 +473,13 @@ final class OidcServiceProvider extends ServiceProvider
             });
         }
 
-        $this->publishesMigrations([
-            __DIR__.'/../../database/migrations' => database_path('migrations'),
-        ], 'oidc-migrations');
+        // Not publishesMigrations(): it dates the copies anew, and `migrate` would then run the
+        // tables an installed app already has under the package's names a second time.
+        $migrationFiles = glob(__DIR__.'/../../database/migrations/*.php') ?: [];
+        $this->publishes(array_combine($migrationFiles, array_map(
+            fn (string $migrationFile): string => database_path('migrations/'.basename($migrationFile)),
+            $migrationFiles,
+        )), 'oidc-migrations');
     }
 
     /**
