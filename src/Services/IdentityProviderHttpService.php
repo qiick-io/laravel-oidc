@@ -129,7 +129,6 @@ final readonly class IdentityProviderHttpService
                     timeoutSeconds: $timeoutSeconds,
                     connectTimeoutSeconds: $connectTimeoutSeconds,
                     followRedirects: false,
-                    maxRedirects: 0,
                     maxResponseBytes: $this->maxResponseBytes,
                     urlOptions: $this->urlGuardOptions,
                 ),

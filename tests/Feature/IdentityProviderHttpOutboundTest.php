@@ -223,3 +223,15 @@ it('maps timeout 0 onto the literal 86400 ceiling, not only the named constant',
         ->and($seenTimeout)->toBeGreaterThanOrEqual(86399)
         ->and($seenTimeout)->toBeLessThanOrEqual(86400);
 });
+
+it('defaults to a ten-second connection and a one-megabyte response', function (): void {
+    $outbound = OutboundHttpStackData::make(new FakeHostResolver, httpsOnly: false, limits: new OutboundHttpLimits, httpFactory: app(HttpFactory::class));
+    $service = new IdentityProviderHttpService($outbound->client, new UrlGuardOptions(httpsOnly: true, allowPrivateHosts: false), timeoutSeconds: 5);
+
+    expect((new ReflectionProperty($service, 'connectTimeoutSeconds'))->getValue($service))->toBe(10)
+        ->and((new ReflectionProperty($service, 'maxResponseBytes'))->getValue($service))->toBe(1_048_576);
+});
+
+it('raises a negative timeout to one second', function (): void {
+    expect(IdentityProviderHttpService::resolveTimeoutSeconds(-5))->toBe(1);
+});

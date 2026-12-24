@@ -33,6 +33,20 @@ it('refuses to build a configuration while disabled', function (): void {
     app(ProviderConfigurationRepositoryContract::class)->configuration();
 })->throws(OidcNotConfiguredException::class);
 
+it('refuses to build a configuration that is complete but switched off', function (): void {
+    enableConfiguredProvider();
+    Config::set('oidc.enabled', false);
+
+    app(ProviderConfigurationRepositoryContract::class)->configuration();
+})->throws(OidcNotConfiguredException::class);
+
+it('refuses to build a configuration that is switched on but incomplete', function (): void {
+    enableConfiguredProvider();
+    Config::set('oidc.client_id', null);
+
+    app(ProviderConfigurationRepositoryContract::class)->configuration();
+})->throws(OidcNotConfiguredException::class);
+
 it('builds the configuration with the default callback and openid always first', function (): void {
     enableConfiguredProvider();
     Config::set('oidc.scopes', ['profile', 'email', 'qiick.orgs', 'openid', '']);
