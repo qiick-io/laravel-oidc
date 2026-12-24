@@ -34,6 +34,7 @@ OpenID Connect client for Laravel: PKCE, id_token validation, logout, role mappi
 - PHP 8.4 or later in the 8.x series (`^8.4` in `composer.json`)
 - Laravel 12 or 13 (`illuminate/*` `^12.0 || ^13.0`)
 - A host user table with a bigint `id` for the identity foreign key
+- A server-side session driver (`database`, `redis`, `file`). The `cookie` driver does not work: the session holds the `id_token` for logout, browsers drop a cookie above about 4 KB, and the user is a guest again on the next request.
 - `qiick/laravel-outbound` with the constraint in `composer.json`
 
 CI runs Pest on every cell of PHP 8.4/8.5 × Laravel 12/13 × lowest/stable, plus end-to-end jobs against Keycloak 26, Signaculum and Zitadel.
@@ -47,7 +48,7 @@ project that defaults to stable versions.
 ```bash
 composer require 'qiick/laravel-oidc:^1.0@rc' 'qiick/laravel-outbound:^1.0@rc'
 php artisan vendor:publish --tag=oidc-config
-php artisan migrate   # user_identities and oidc_logout_revocations
+php artisan migrate   # user_identities, oidc_logout_revocations and the webhook_* tables of laravel-outbound
 php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client-id=my-app --client-secret=...
 ```
 
@@ -56,6 +57,8 @@ php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client
 - the capabilities the IdP advertises: back-channel logout with `sid`, front-channel logout with `iss` and `sid` (when it is on), and the requested `acr` values against `acr_values_supported`. These are warnings only; `--json` lists them under `identity_provider_capabilities` (`frontchannel_logout_supported`, `frontchannel_logout_session_supported`, `backchannel_logout_supported`, `backchannel_logout_session_supported`, `acr_values_supported`, `claims_parameter_supported`) for a settings UI;
 - signing algorithms and JWKS keys, client type, redirect URI;
 - the configured app time zone (the OIDC tables use UTC);
+- that `session.lifetime` is a whole number and `oidc.cache.store` names a defined store (`host settings`; without a store the discovery checks are skipped);
+- that the session driver keeps sessions on the server (see [Requirements](#requirements));
 - that the cache store can make each login `state` single-use (a failure for the array driver outside tests);
 - that IdP MFA allowlists have an explicit trust setting, and that required MFA has trusted claims or usable local Fortify enrollment when using the default challenge;
 - when front-channel logout is on, that its route is registered;
@@ -122,7 +125,11 @@ What the package implements, from the accepted Signaculum SSO design (2026-11-05
 php artisan migrate   # creates user_identities and oidc_logout_revocations
 ```
 
-The package loads its migrations itself. An app that wants them in its own `database/migrations` publishes them (`php artisan vendor:publish --tag=oidc-migrations`) and sets `oidc.migrations.load` (`OIDC_MIGRATIONS_LOAD`) to `false`, so they do not run twice.
+The package loads its migrations itself. An app that wants them in its own `database/migrations` publishes them (`php artisan vendor:publish --tag=oidc-migrations`) and sets `oidc.migrations.load` (`OIDC_MIGRATIONS_LOAD`) to `false`. The copies keep the package's file names, so you can publish them before or after the first `migrate`.
+
+Up to `1.0.0-rc.5` the copies got the date of the day you published them. If those dated copies have run, keep them and do not publish again. If `migrate:status` shows them as pending because the package migrations ran first, delete them and publish again.
+
+`qiick/laravel-outbound`, which this package requires, adds five `webhook_*` tables to `migrate` and the command `outbound:prune-deliveries` to the schedule. OIDC does not use them.
 
 The package registers these routes under `oidc.routes.prefix` (`auth/oidc`). An app that registers one of them itself lists its name in `oidc.routes.except` and still gets the others; `oidc.routes.enabled = false` turns all of them off.
 
@@ -286,7 +293,7 @@ Repeated notices for the same issuer and SID return success while the revocation
 
 ### Erasing a user's OIDC data
 
-Call the eraser from the product's erasure orchestrator after it has blocked sign-in and invalidated the user's sessions. Pass the local user key as a decimal string and the user public ID as a UUID. The optional `publicIds` list can also match a package identity by its public UUID.
+Call the eraser from the product's erasure orchestrator after it has blocked sign-in and invalidated the user's sessions. Pass the local user key as a decimal string and the user public ID as a UUID. The examples assume a `public_id` UUID column on the app's user model. A stock Laravel user has none, so pass another UUID that the app keeps for the person, or a fresh `(string) Str::uuid()`: the package checks the format and does not match rows with it. The optional `publicIds` list can also match a package identity by its public UUID.
 
 ```php
 use Qiick\Oidc\Erasure\OidcEraser;
