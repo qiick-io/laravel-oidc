@@ -76,7 +76,7 @@ it('waits and tries again while another connection locks the logout ledger', fun
     }
 });
 
-it('answers 503 for a logout it could not store and accepts the same token later', function (): void {
+it('answers 400 for a logout it could not store and accepts the same token later', function (): void {
     $provider = fakeProvider();
     Sleep::fake();
     Log::spy();
@@ -84,10 +84,9 @@ it('answers 503 for a logout it could not store and accepts the same token later
     $logoutToken = $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt']);
 
     $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])
-        ->assertStatus(503)
-        ->assertHeader('Retry-After', '5')
+        ->assertStatus(400)
         ->assertHeader('Cache-Control', 'no-store, private')
-        ->assertExactJson(['error' => 'temporarily_unavailable']);
+        ->assertExactJson(['error' => 'invalid_request', 'error_description' => 'The logout could not be stored.']);
     Log::shouldHaveReceived('error')->once()->withArgs(fn (string $message, array $context): bool => $message === 'OIDC back-channel logout could not be stored.'
         && $context === ['exception' => QueryException::class, 'code' => 0]);
 
@@ -110,7 +109,7 @@ it('does not wait for a database error that is not a lock', function (): void {
     Sleep::fake();
     OidcLogoutRevocation::creating(fn () => throw new QueryException('testing', 'insert', [], new PDOException('no such table')));
 
-    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt'])])->assertStatus(503);
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $provider->sign($provider->logoutTokenClaims(), ['typ' => 'logout+jwt'])])->assertStatus(400);
     Sleep::assertNeverSlept();
 });
 

@@ -322,16 +322,15 @@ it('accepts a signed logout once that unknown replay evidence has expired', func
     ])->assertOk();
 });
 
-it('answers 503 when the IdP keys that would judge the token cannot be read', function (): void {
+it('answers 400 when the IdP keys that would judge the token cannot be read', function (): void {
     Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
     Http::swap(new HttpFactory);
     Http::fake(['*' => Http::response('down', 502)]);
     Log::spy();
 
     postLogoutToken($this, $this->identityProvider)
-        ->assertStatus(503)
-        ->assertHeader('Retry-After', '5')
-        ->assertExactJson(['error' => 'temporarily_unavailable']);
+        ->assertStatus(400)
+        ->assertJson(['error' => 'invalid_request']);
     // The rejection budget still bounds the log.
     postLogoutToken($this, $this->identityProvider)->assertStatus(429);
     Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, 'HTTP 502'));

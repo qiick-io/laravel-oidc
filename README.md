@@ -254,7 +254,7 @@ Add `Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware` to every ot
 
 Send the token as the form parameter `logout_token` in the request body. A token in the query string is refused, because it would end up in access logs.
 
-The endpoint answers `503` with `Retry-After` when it cannot judge or store a logout: the IdP's discovery or keys cannot be read, or the database stays locked or unreachable. Nothing is stored, so the IdP can send the same token again. The package waits and tries a locked database again for about three seconds first.
+The endpoint answers `400` when the request is invalid or the logout failed (§2.8). That includes a logout it cannot check because the IdP's discovery or keys cannot be read, and one it cannot store because the database is unreachable. The package first tries a locked database again for about three seconds. A failed logout stores nothing, so the IdP can send the same token again; whether it does is up to the IdP. The log names the cause.
 
 On SQLite, parallel logouts compete for one write lock. Set `'transaction_mode' => 'IMMEDIATE'`, `'busy_timeout' => 5000` and `'journal_mode' => 'WAL'` on the connection in `config/database.php`; Laravel's defaults make a transaction fail at once when another one writes.
 
