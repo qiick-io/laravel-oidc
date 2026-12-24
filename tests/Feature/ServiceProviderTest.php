@@ -177,3 +177,23 @@ it('loads the package migrations unless oidc.migrations.load is off', function (
 
     expect(in_array($packageMigrations, array_map(realpath(...), $migrator->paths()), true))->toBe($isLoaded);
 })->with(['on' => true, 'off' => false]);
+
+it('publishes migrations that an installed app has already run', function (): void {
+    $files = app('files');
+    $databasePath = sys_get_temp_dir().'/oidc-publish-'.bin2hex(random_bytes(4));
+    app()->useDatabasePath($databasePath);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    try {
+        $this->artisan('vendor:publish', ['--tag' => 'oidc-migrations'])->assertSuccessful()->run();
+
+        expect(array_map(fn (SplFileInfo $file): string => $file->getFilename(), $files->files("{$databasePath}/migrations", hidden: true)))
+            ->toBe(array_map(basename(...), glob(__DIR__.'/../../database/migrations/*.php')));
+
+        $this->artisan('migrate', ['--path' => "{$databasePath}/migrations", '--realpath' => true])
+            ->expectsOutputToContain('Nothing to migrate')
+            ->assertSuccessful()->run();
+    } finally {
+        $files->deleteDirectory($databasePath);
+    }
+});

@@ -7,6 +7,7 @@ namespace Qiick\Oidc\Erasure;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,11 @@ final readonly class OidcEraser
     public const string DELETE = 'delete';
 
     public const string ANONYMISE = 'anonymise';
+
+    private const int LEDGER_BATCH_SIZE = 5000;
+
+    /** DynamoDB answers at most 100 keys in one call. */
+    private const int CACHE_BATCH_SIZE = 100;
 
     public function __construct(
         private CacheRepository $cache,
@@ -78,27 +84,21 @@ final readonly class OidcEraser
 
         $connection = DB::connection();
 
+        $identitiesOfPerson = UserIdentity::query()
+            ->where(function (Builder $query) use ($userId, $publicIds): void {
+                $query->where('user_id', $userId)->orWhereIn('public_id', $publicIds);
+            })
+            ->orderBy('id');
+
         try {
-            return $connection->transaction(function () use ($connection, $userId, $mode, $publicIds, $dryRun): ErasureReport {
-                $identities = UserIdentity::query()
-                    ->where(function (Builder $query) use ($userId, $publicIds): void {
-                        $query->where('user_id', $userId)->orWhereIn('public_id', $publicIds);
-                    })
-                    ->orderBy('id')
-                    ->lockForUpdate()
-                    ->get();
+            // Counted before the subject that corroborates a SID is scrubbed, and before
+            // the transaction, so the person's rows are not locked while the ledger is read.
+            [$unlinkedCount, $unlinkedCacheCount] = $this->countUnlinkedRevocations((clone $identitiesOfPerson)->get()->map(fn (UserIdentity $identity): string => $identity->issuer)->unique()->all());
+
+            return $connection->transaction(function () use ($connection, $identitiesOfPerson, $unlinkedCount, $unlinkedCacheCount, $mode, $dryRun): ErasureReport {
+                $identities = $identitiesOfPerson->lockForUpdate()->get();
                 $cacheKeys = [];
                 $revocations = $this->counts();
-
-                // Capture unresolved SID-only rows before scrubbing the subject
-                // that corroborates any attributable SID in this issuer.
-                $issuers = $identities->map(fn (UserIdentity $identity): string => $identity->issuer)->unique();
-                $unlinkedRevocations = $this->unlinkedRevocations($issuers->all());
-                $unlinkedCount = (clone $unlinkedRevocations)->whereNull('sub')->count();
-                $unlinkedCacheCount = $unlinkedRevocations->select(['issuer', 'sid'])->distinct()->cursor()
-                    ->filter(fn (OidcLogoutRevocation $revocation): bool => $revocation->sid !== null
-                        && $this->cache->has(SessionRevocationService::cacheKey('sid', $revocation->issuer, $revocation->sid)))
-                    ->count();
 
                 foreach ($identities as $identity) {
                     $this->eraseRevocations($identity, $mode, $dryRun, $cacheKeys, $revocations);
@@ -145,30 +145,43 @@ final readonly class OidcEraser
     /**
      * Match session-only rows only within the issuer and only when a subject
      * revocation corroborates the SID without a competing subject
-     * ({@see OidcLogoutRevocation::scopeAttributableTo()}).
+     * ({@see OidcLogoutRevocation::scopeCorroboratingSessionsOf()}). The exporter leaves
+     * those rows out, because the inference can change once a competing subject's rows are erased.
      *
      * @param  list<string>  $cacheKeys
      * @param  StoreCounts  $counts
      */
     private function eraseRevocations(UserIdentity $identity, string $mode, bool $dryRun, array &$cacheKeys, array &$counts): void
     {
-        $corroboratingRevocations = OidcLogoutRevocation::query()
+        $sessionIds = OidcLogoutRevocation::query()
             ->corroboratingSessionsOf($identity->issuer, $identity->subject)
+            ->whereNotNull('sid')
             ->distinct()
-            ->get(['sid']);
+            ->get(['sid'])
+            ->map(fn (OidcLogoutRevocation $revocation): string => (string) $revocation->sid);
         $cacheKeys[] = SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject);
 
-        foreach ($corroboratingRevocations as $revocation) {
-            if ($revocation->sid !== null) {
-                $cacheKeys[] = SessionRevocationService::cacheKey('sid', $identity->issuer, $revocation->sid);
-            }
+        foreach ($sessionIds as $sessionId) {
+            $cacheKeys[] = SessionRevocationService::cacheKey('sid', $identity->issuer, $sessionId);
         }
 
+        // Two indexed reads: one query with OR would read, and on MySQL lock, the issuer's whole ledger.
         $linkedRevocations = OidcLogoutRevocation::query()
-            ->attributableTo($identity->issuer, $identity->subject)
+            ->where('issuer', $identity->issuer)
+            ->where('sub', $identity->subject)
             ->orderBy('id')
             ->lockForUpdate()
             ->get();
+
+        foreach ($sessionIds->chunk(self::LEDGER_BATCH_SIZE) as $sessionIdBatch) {
+            $linkedRevocations = $linkedRevocations->concat(OidcLogoutRevocation::query()
+                ->where('issuer', $identity->issuer)
+                ->whereNull('sub')
+                ->whereIn('sid', $sessionIdBatch)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get());
+        }
 
         foreach ($linkedRevocations as $revocation) {
             // A front-channel key derives from the SID and is erased with it.
@@ -202,23 +215,49 @@ final readonly class OidcEraser
     }
 
     /**
-     * Find SIDs without exactly one corroborating subject. They remain in the
-     * issuer's ledger and cache until expiry because the eraser cannot assign them.
+     * Count the session-only rows and the cache entries of SIDs without exactly one
+     * corroborating subject. They remain in the issuer's ledger and cache until expiry
+     * because the eraser cannot assign them.
+     *
+     * Anyone can add session-only rows while front-channel logout is on, so the ledger is
+     * read in batches along the (issuer, sid) index, and the cache in smaller ones.
      *
      * @param  array<int, string>  $issuers
-     * @return Builder<OidcLogoutRevocation>
+     * @return array{int, int}
      */
-    private function unlinkedRevocations(array $issuers): Builder
+    private function countUnlinkedRevocations(array $issuers): array
     {
-        return OidcLogoutRevocation::query()
-            ->whereIn('issuer', $issuers)
-            ->whereNotNull('sid')
-            ->whereNotExists(DB::table('oidc_logout_revocations as evidence')
-                ->whereColumn('evidence.issuer', 'oidc_logout_revocations.issuer')
-                ->whereColumn('evidence.sid', 'oidc_logout_revocations.sid')
-                ->groupBy('evidence.issuer', 'evidence.sid')
-                ->havingRaw('count(distinct evidence.sub) = 1')
-                ->selectRaw('1'));
+        $rowCount = 0;
+        $cacheCount = 0;
+
+        foreach ($issuers as $issuer) {
+            $lastSessionId = null;
+
+            do {
+                $unlinkedSessions = OidcLogoutRevocation::query()->toBase()
+                    ->where('issuer', $issuer)
+                    ->whereNotNull('sid')
+                    ->when($lastSessionId !== null, fn (QueryBuilder $query) => $query->where('sid', '>', $lastSessionId))
+                    ->groupBy('sid')
+                    ->havingRaw('count(distinct sub) <> 1')
+                    ->orderBy('sid')
+                    ->limit(self::LEDGER_BATCH_SIZE)
+                    ->selectRaw('sid, count(*) - count(sub) as session_only_rows')
+                    ->pluck('session_only_rows', 'sid');
+                $rowCount += (int) array_sum($unlinkedSessions->all());
+                // An array key made an integer of a numeric SID.
+                $sessionIds = $unlinkedSessions->keys()->map(fn (int|string $sessionId): string => (string) $sessionId);
+                $lastSessionId = $sessionIds->last();
+
+                foreach ($sessionIds->chunk(self::CACHE_BATCH_SIZE) as $sessionIdBatch) {
+                    $cacheKeys = $sessionIdBatch->map(fn (string $sessionId): string => SessionRevocationService::cacheKey('sid', $issuer, $sessionId));
+                    // On the store: the repository fires one event per key.
+                    $cacheCount += count(array_filter($this->cache->getStore()->many($cacheKeys->values()->all()), fn (mixed $value): bool => $value !== null));
+                }
+            } while ($sessionIds->count() === self::LEDGER_BATCH_SIZE);
+        }
+
+        return [$rowCount, $cacheCount];
     }
 
     private function eraseIdentity(UserIdentity $identity, string $mode): void
@@ -235,10 +274,10 @@ final readonly class OidcEraser
         // unique keys without keeping a join back to the person's original IDs.
         $now = Date::now('UTC');
         $row->update([
-            'public_id' => (string) Str::uuid(),
+            'public_id' => Str::uuid()->toString(),
             'user_id' => null,
             'issuer' => 'erased',
-            'subject' => (string) Str::uuid(),
+            'subject' => Str::uuid()->toString(),
             'subject_type' => null,
             'provider_key' => UserIdentity::DEFAULT_PROVIDER_KEY,
             'link_method' => null,
