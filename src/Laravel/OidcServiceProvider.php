@@ -433,6 +433,7 @@ final class OidcServiceProvider extends ServiceProvider
             // Through the kernel, not the router: the kernel re-syncs its groups onto the router.
             // Right after `StartSession` is the first place with a session to inspect. The place in the
             // group counts for middleware the priority list does not name.
+            /** @var array<string, array<int, string>> $middlewareGroups Laravel 12 declares a plain array */
             $middlewareGroups = $httpKernel->getMiddlewareGroups();
             $sessionPosition = array_search(self::SESSION_START_MIDDLEWARE, $middlewareGroups['web'] ?? [], true);
 
