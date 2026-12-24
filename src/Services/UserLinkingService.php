@@ -30,8 +30,8 @@ use Qiick\Oidc\Models\UserIdentity;
  * Maps a validated SSO identity to a local user, in this order:
  *
  * 1. (issuer, sub) already linked: that user. The email does not matter.
- * 2. Otherwise, with auto-link on: the local user with the same verified email,
- *    unless that user is already linked to another identity of this issuer.
+ * 2. Otherwise, with auto-link on: the local user with the same email, verified
+ *    at the IdP and locally, unless that user is already linked to another identity of this issuer.
  *    Auto-link is a per-provider decision, off by default: an IdP that lets
  *    users choose any email would turn it into an account takeover.
  * 3. Otherwise, with JIT on: a new user, if the email domain is allowed. An
@@ -153,7 +153,7 @@ final readonly class UserLinkingService
 
         $this->assertActive($user);
 
-        if ($user instanceof MustVerifyEmail && ! $user->hasVerifiedEmail()) {
+        if (! $this->hasVerifiedLocalEmail($user)) {
             throw new LoginRefusedException(LoginRefusalReasonEnum::LocalEmailNotVerified);
         }
 
@@ -299,6 +299,19 @@ final readonly class UserLinkingService
             false, 'false' => false,
             default => null,
         };
+    }
+
+    /**
+     * Anyone can register an address that is not theirs. Linking its owner's SSO identity to such an
+     * account would share it with the person who still knows the password. So an account without proof
+     * is refused, also when the model has no verification at all. The raw attribute never throws for a
+     * missing column, unlike the property under Laravel's strict models.
+     */
+    private function hasVerifiedLocalEmail(Model&Authenticatable $user): bool
+    {
+        return $user instanceof MustVerifyEmail
+            ? $user->hasVerifiedEmail()
+            : ($user->getAttributes()['email_verified_at'] ?? null) !== null;
     }
 
     /**
