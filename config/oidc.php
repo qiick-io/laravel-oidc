@@ -74,9 +74,10 @@ return [
     'provision_users' => false,
 
     /*
-     * Link an SSO identity to an existing local user with the same verified
-     * email. Off by default: turn it on only for an IdP that does not let
-     * users choose an arbitrary email, or it becomes an account takeover path.
+     * Link an SSO identity to an existing local user with the same email,
+     * verified at the IdP and in the app (`email_verified_at`). Off by default:
+     * turn it on only for an IdP that does not let users choose an arbitrary
+     * email, or it becomes an account takeover path.
      */
     'auto_link' => false,
 

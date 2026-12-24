@@ -179,6 +179,8 @@ it('checks whether a required local Fortify challenge has an enrolled user', fun
     localUser(attributes: [
         'two_factor_secret' => $secret,
         'two_factor_confirmed_at' => $isConfirmed ? Date::now() : null,
+        // Stands in for an app's active column: a user without a value is inactive.
+        'email_verified_at' => null,
     ]);
 
     $this->artisan('oidc:check')->assertExitCode($exitCode);

@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Auto-link needs a verified local email for every user model (GHSA-mx9r-g2h5-v4qc).** The local address was checked only for models that implement `MustVerifyEmail`. With another model, an SSO login could be linked to an account that someone else had registered with that address and whose password they still know. Such an account is now refused with `local_email_not_verified`. Auto-link is off by default.
+
 - An `id_token` whose `sid` is longer than 255 characters is refused at login, the limit both logout channels already apply.
 
 - **`logout_token` is read from the request body only.** A token in the query string was accepted and could end up in access logs.
@@ -55,6 +57,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A session ended by the identity provider is closed before any other middleware runs.** The check ran directly before `auth`. Middleware that an app placed between `StartSession` and `auth` still saw the signed-out user on the first request after a logout. The check now stands directly after `StartSession` in the `web` group and in the priority list, also when an app provider adds its own middleware there later.
 
 ### Upgrade notes
+
+- If you use auto-link, check that `email_verified_at` is filled only for people who proved that they own the address. A local account without it is no longer linked. Verify the address, or link the person with `oidc:import-legacy-subjects`.
+- Review existing links with `link_method = 'auto_link_email'` in `user_identities` whose user has no `email_verified_at`.
 
 - Set `oidc.home`, `oidc.login_url` and `oidc.logout.redirect_to` to paths with one leading slash, such as `/dashboard`. Replace an absolute URL, a path without the slash or an empty value. At runtime use `route('dashboard', absolute: false)`.
 - Set `oidc.id_token.leeway_seconds` to 300 or less.

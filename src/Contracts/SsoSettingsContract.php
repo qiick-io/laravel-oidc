@@ -26,7 +26,7 @@ interface SsoSettingsContract
     /** Just-in-time provisioning of a local user on the first SSO login (`oidc.provision_users`). */
     public function isUserProvisioningEnabled(): bool;
 
-    /** Linking an SSO identity to a local user with the same verified email (`oidc.auto_link`). */
+    /** Linking an SSO identity to a local user with the same email, verified on both sides (`oidc.auto_link`). */
     public function isAutoLinkEnabled(): bool;
 
     /** SSO-only mode: only break-glass accounts may still use a password (`oidc.sso_only`). */

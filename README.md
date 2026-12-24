@@ -89,7 +89,7 @@ An administrator turns these on in the app, so each change can be permission-che
 | --- | --- | --- |
 | `isEnabled()` | `oidc.enabled` = `false` | Turns the SSO login on (the issuer and client id must be set too). |
 | `isUserProvisioningEnabled()` | `oidc.provision_users` = `false` | Create a local user on the first SSO login. |
-| `isAutoLinkEnabled()` | `oidc.auto_link` = `false` | Link to an existing local user with the same verified email. **Off by default** (Decision Luca, 2026-11-13); turn on only for a trusted IdP. |
+| `isAutoLinkEnabled()` | `oidc.auto_link` = `false` | Link to an existing local user with the same email, verified at the IdP and in the app. **Off by default** (Decision Luca, 2026-11-13); turn on only for a trusted IdP. |
 | `isSsoOnlyEnabled()` | `oidc.sso_only` = `false` | SSO-only mode: hide the password form; a break-glass local admin still works. |
 | `isFrontChannelLogoutEnabled()` | `oidc.frontchannel_logout.enabled` = `false` | The front-channel logout endpoint, see below. |
 
@@ -147,7 +147,7 @@ Point your SSO button at `route('oidc.redirect')`. The callback validates everyt
 The identity key is (`issuer`, `sub`), stored in `user_identities`. On each login:
 
 1. If (issuer, sub) is already linked, that user signs in. The email does not matter.
-2. Otherwise, with auto-link on, the local user with the same **verified** email is linked, unless that user is already linked to another identity of this issuer. Turn it on only for an IdP where users cannot choose an arbitrary email.
+2. Otherwise, with auto-link on, the local user with the same **verified** email is linked, unless that user is already linked to another identity of this issuer. The local address must be verified too: `hasVerifiedEmail()` for a model that implements `MustVerifyEmail`, otherwise a filled `email_verified_at`. A model with neither is never linked. Fill `email_verified_at` only after the person proved that they own the address, not at registration: someone else could register it first, keep the password and share the account. Turn auto-link on only for an IdP where users cannot choose an arbitrary email.
 3. Otherwise, with provisioning on, a new user is created if the email domain is in `oidc.allowed_domains` (empty allows all). An existing account with that email is never duplicated.
 4. Otherwise the login is refused.
 
@@ -441,7 +441,7 @@ What the package defends against, and what it leaves to the app and the IdP. Dec
 | Forged or replayed login response | `state` checked and single-use per pending login (at most five per session, ten minutes each); PKCE `S256` on every login (RFC 7636); `nonce` bound to the `id_token` (OIDC Core 3.1.3.7); RFC 9207 `iss` checked whenever present, and required when the IdP advertises it. |
 | Forged or substituted `id_token` | Signature through the IdP's JWKS with an allowlist of algorithms (never `none` or HMAC), RSA keys of 2048 bits or more, EC keys on their own curve; `iss`, `aud`, `azp`, `exp`, `iat`, `at_hash`, `auth_time` against `max_age`; a `crit` header is refused. |
 | Substituted userinfo | Its `sub` must equal the `id_token` `sub` (OIDC Core 5.3.4). A claim in the `id_token` always wins over userinfo, and `amr`, `acr`, `auth_time`, `sid`, `azp` and `nbf` are never taken from userinfo. |
-| Account takeover through email | Auto-link is off by default and requires provider verification under the default policy. Verification applies to the address it accompanies. Auto-link requires one matching local account and, for models implementing `MustVerifyEmail`, a verified local address. Enable auto-link only for an IdP that controls email ownership. A unique key allows each local user to link at most one identity per issuer, including concurrent first logins. |
+| Account takeover through email | Auto-link is off by default and requires provider verification under the default policy. Verification applies to the address it accompanies. Auto-link requires one matching local account with a verified local address, for every user model. Enable auto-link only for an IdP that controls email ownership. A unique key allows each local user to link at most one identity per issuer, including concurrent first logins. |
 | MFA bypass | Trust in IdP MFA is off by default. Once the app opts in, the provider must return a signed `amr` or `acr` from the app's allowlist and satisfy any requested `acr`. Fortify prompts users who enabled TOTP voluntarily when signed proof is absent. If a required local challenge cannot start, OIDC refuses the login and logs the reason with a request identifier. |
 | A logout that is lost | Back-channel and front-channel logouts are stored in `oidc_logout_revocations` before the endpoint answers. **The table is the source of truth; the cache is only an accelerator**, so `cache:clear`, eviction or one cache per server never loses a logout. A failed table read ends the session (fail closed). |
 | Forged front-channel logout | The feature is off by default. The issuer must match the configured issuer. The matching `sid` is the sole proof of the browser notice. Someone who obtains a valid SID can terminate the local sessions tied to it. The effect is limited to session denial of service. |

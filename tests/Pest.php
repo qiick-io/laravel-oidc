@@ -139,7 +139,7 @@ function ssoLogin(PackageTestCase $testCase, FakeIdentityProvider $identityProvi
 
 function localUser(string $email = 'ada@example.com', array $attributes = []): User
 {
-    return User::query()->forceCreate(['name' => 'Ada', 'email' => $email, 'password' => 'not-used', ...$attributes]);
+    return User::query()->forceCreate(['name' => 'Ada', 'email' => $email, 'email_verified_at' => now(), 'password' => 'not-used', ...$attributes]);
 }
 
 function linkIdentity(User $user, string $subject = 'fake-subject-1', string $issuer = 'https://idp.example.com/realms/test'): UserIdentity
