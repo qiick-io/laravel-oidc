@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Schema;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
+use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\OidcSchemaService;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 
@@ -23,6 +24,14 @@ final class CheckOidcCommand extends Command
 
     public function handle(ProviderConfigurationRepositoryContract $configurationRepository, SsoSettingsContract $settings, OidcSchemaService $schema): int
     {
+        $hostProblem = OidcServiceProvider::hostConfigurationProblem();
+
+        if ($hostProblem !== null) {
+            $this->error($hostProblem);
+
+            return self::FAILURE;
+        }
+
         // A repository can require credentials before reporting readiness. The switch
         // still requests deploy checks when an enabled installation is incomplete.
         $isEnabled = $configurationRepository->isEnabled() || $settings->isEnabled();

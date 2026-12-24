@@ -7,6 +7,7 @@ namespace Qiick\Oidc\Http\Middleware;
 use Closure;
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\SessionRevocationService;
@@ -31,7 +32,7 @@ final readonly class EnsureOidcSessionIsActiveMiddleware
     public function __construct(
         private AuthFactory $auth,
         private IdentitySessionService $identitySession,
-        private SessionRevocationService $sessionRevocation,
+        private Container $container,
     ) {}
 
     /**
@@ -47,10 +48,13 @@ final readonly class EnsureOidcSessionIsActiveMiddleware
         $hasStoredIdentity = $session->has(IdentitySessionService::SESSION_KEY);
         $identity = $this->identitySession->current($session);
 
+        // The revocation service is built only for an SSO session, so a wrong cache or session
+        // setting cannot break the pages of everyone else.
+        //
         // Fail closed: a stored payload that cannot be read (unknown
         // format_version, corrupt shape) ends the session the same way a
         // revocation does, so the login never silently loses BCL coverage.
-        if ($hasStoredIdentity && ($identity === null || $this->sessionRevocation->isRevoked($identity))) {
+        if ($hasStoredIdentity && ($identity === null || $this->container->make(SessionRevocationService::class)->isRevoked($identity))) {
             $guard = $this->auth->guard();
 
             if ($guard instanceof StatefulGuard) {
