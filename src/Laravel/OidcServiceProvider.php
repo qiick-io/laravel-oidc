@@ -85,6 +85,9 @@ use Throwable;
  */
 final class OidcServiceProvider extends ServiceProvider
 {
+    /** The host framework's class. Only its name is needed, so the package does not require illuminate/session. */
+    private const string SESSION_START_MIDDLEWARE = 'Illuminate\Session\Middleware\StartSession';
+
     public function register(): void
     {
         $this->mergeConfigDefaults();
@@ -420,7 +423,7 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
-     * Ends a session the IdP logged out, before `auth` lets the request through.
+     * Ends a session the IdP logged out before any other middleware can see its user.
      */
     private function registerSessionMiddleware(): void
     {
@@ -428,18 +431,37 @@ final class OidcServiceProvider extends ServiceProvider
 
         if ($httpKernel instanceof HttpKernel) {
             // Through the kernel, not the router: the kernel re-syncs its groups onto the router.
+            // Right after `StartSession` is the first place with a session to inspect. The place in the
+            // group counts for middleware the priority list does not name.
+            $middlewareGroups = $httpKernel->getMiddlewareGroups();
+            $sessionPosition = array_search(self::SESSION_START_MIDDLEWARE, $middlewareGroups['web'] ?? [], true);
+
+            if (is_int($sessionPosition) && ! in_array(EnsureOidcSessionIsActiveMiddleware::class, $middlewareGroups['web'], true)) {
+                array_splice($middlewareGroups['web'], $sessionPosition + 1, 0, EnsureOidcSessionIsActiveMiddleware::class);
+                $httpKernel->setMiddlewareGroups($middlewareGroups);
+            }
+
+            // Does nothing when the group has the check already.
             $httpKernel->appendMiddlewareToGroup('web', EnsureOidcSessionIsActiveMiddleware::class);
 
-            // Appending to the group is not enough. The priority list reorders the group, and
-            // `auth` is in that list while this middleware is not, so `auth` would run first:
-            // the request after a back-channel logout would pass `auth` and reach the controller
-            // with a session the identity provider has already ended. Insert it immediately
-            // before `auth` — not at the head of the list, which would also put it before
-            // `StartSession`, where there is no session to inspect and it silently does nothing.
-            $httpKernel->addToMiddlewarePriorityBefore(
-                AuthenticatesRequests::class,
-                EnsureOidcSessionIsActiveMiddleware::class,
-            );
+            // The priority list reorders the group, so the check needs the same place there. A custom
+            // list without `StartSession` keeps it before `auth`.
+            in_array(self::SESSION_START_MIDDLEWARE, $httpKernel->getMiddlewarePriority(), true)
+                ? $httpKernel->addToMiddlewarePriorityAfter(self::SESSION_START_MIDDLEWARE, EnsureOidcSessionIsActiveMiddleware::class)
+                : $httpKernel->addToMiddlewarePriorityBefore(AuthenticatesRequests::class, EnsureOidcSessionIsActiveMiddleware::class);
+
+            // An app provider that boots later can insert its own middleware at the same place, in
+            // front of the check. The router sorts after this event, so the check moves back.
+            Route::matched(static function (): void {
+                $router = app('router');
+                $priority = array_values(array_filter($router->middlewarePriority, fn (mixed $middleware): bool => $middleware !== EnsureOidcSessionIsActiveMiddleware::class));
+                $sessionPosition = array_search(self::SESSION_START_MIDDLEWARE, $priority, true);
+
+                if ($sessionPosition !== false) {
+                    array_splice($priority, $sessionPosition + 1, 0, EnsureOidcSessionIsActiveMiddleware::class);
+                    $router->middlewarePriority = $priority;
+                }
+            });
         }
     }
 

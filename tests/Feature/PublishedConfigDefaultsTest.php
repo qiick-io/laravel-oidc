@@ -141,6 +141,7 @@ it('reports the full key when a present config value is invalid at boot', functi
     'wrong string type' => ['oidc.home', false],
     'explicit null for a required key' => ['oidc.http.connect_timeout_seconds', null],
     'negative duration' => ['oidc.id_token.leeway_seconds', -1],
+    'negative timeout' => ['oidc.http.timeout_seconds', -1],
     'leeway that accepts long-expired tokens' => ['oidc.id_token.leeway_seconds', 301],
     'zero response cap' => ['oidc.http.max_response_bytes', 0],
     'zero maximum retention' => ['oidc.backchannel_logout.max_retention_seconds', 0],
@@ -173,6 +174,22 @@ it('refuses a landing page outside the app at boot', function (string $key, stri
     'no leading slash' => 'dashboard',
     'empty' => '',
 ]);
+
+it('accepts the smallest and blank values of numeric settings at boot', function (string $key, mixed $value): void {
+    Config::set($key, $value);
+
+    expect(app()->register(OidcServiceProvider::class, force: true))->toBeInstanceOf(OidcServiceProvider::class);
+})->with([
+    'no clock leeway' => ['oidc.id_token.leeway_seconds', 0],
+    'no maximum age' => ['oidc.mfa.max_age', '  '],
+]);
+
+it('names the allowed range of the clock leeway', function (): void {
+    Config::set('oidc.id_token.leeway_seconds', 301);
+
+    expect(fn () => app()->register(OidcServiceProvider::class, force: true))
+        ->toThrow(InvalidArgumentException::class, 'oidc.id_token.leeway_seconds must be an integer from 0 to 300.');
+});
 
 it('accepts landing pages inside the app and the largest leeway', function (): void {
     Config::set([
