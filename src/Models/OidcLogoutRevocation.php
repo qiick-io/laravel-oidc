@@ -67,29 +67,11 @@ class OidcLogoutRevocation extends Model
     {
         return $query->where('issuer', $issuer)
             ->where('sub', $subject)
-            ->whereNotIn('sid', self::query()->where('issuer', $issuer)->where('sub', '<>', $subject)->whereNotNull('sid')->select('sid'));
-    }
-
-    /**
-     * The revocations attributable to one person: the subject's own rows at the
-     * issuer, and the subject-less (front-channel) rows whose SID the subject
-     * corroborates. The eraser removes this set; the exporter discloses only the
-     * subject's own rows, because the inference can change once a competing
-     * subject's rows are erased.
-     *
-     * @param  Builder<self>  $query
-     * @return Builder<self>
-     */
-    public function scopeAttributableTo(Builder $query, string $issuer, string $subject): Builder
-    {
-        return $query->where('issuer', $issuer)->where(function (Builder $query) use ($issuer, $subject): void {
-            $query->where('sub', $subject)->orWhere(function (Builder $query) use ($issuer, $subject): void {
-                $query->whereNull('sub')->whereIn(
-                    'sid',
-                    self::query()->corroboratingSessionsOf($issuer, $subject)->whereNotNull('sid')->select('sid'),
-                );
-            });
-        });
+            // Correlated, so it follows the (issuer, sid) index instead of reading every other subject's rows.
+            ->whereNotExists(self::query()->from('oidc_logout_revocations as competing')
+                ->whereColumn('competing.issuer', 'oidc_logout_revocations.issuer')
+                ->whereColumn('competing.sid', 'oidc_logout_revocations.sid')
+                ->where('competing.sub', '<>', $subject));
     }
 
     /**
