@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
+use InvalidArgumentException;
 use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
@@ -21,6 +22,7 @@ use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\OidcException;
+use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
@@ -73,7 +75,6 @@ final class ConfigureOidcCommand extends Command
     private ?array $capabilities = null;
 
     public function handle(
-        DiscoveryService $discovery,
         IdentityProviderHttpService $identityProviderHttp,
         BreakGlassPolicyContract $breakGlassPolicy,
         SecondFactorChallengeContract $secondFactorChallenge,
@@ -82,20 +83,25 @@ final class ConfigureOidcCommand extends Command
         $this->capabilities = null;
         $this->applyOptions();
 
-        return $this->runChecks($discovery, $identityProviderHttp, $breakGlassPolicy, $secondFactorChallenge, $this->laravel->make(SsoSettingsContract::class));
+        return $this->runChecks($identityProviderHttp, $breakGlassPolicy, $secondFactorChallenge, $this->laravel->make(SsoSettingsContract::class));
     }
 
     private function runChecks(
-        DiscoveryService $discovery,
         IdentityProviderHttpService $identityProviderHttp,
         BreakGlassPolicyContract $breakGlassPolicy,
         SecondFactorChallengeContract $secondFactorChallenge,
         SsoSettingsContract $settings,
     ): int {
         $configuration = $this->resolveConfiguration($this->configurationRepository($settings));
+        $hostProblem = OidcServiceProvider::hostConfigurationProblem();
+
+        if ($hostProblem !== null) {
+            $this->record('host settings', 'failure', $hostProblem);
+        }
 
         if ($configuration !== null) {
-            $discoveryDocument = $this->checkDiscovery($discovery, $configuration);
+            $discovery = $this->discoveryService($hostProblem);
+            $discoveryDocument = $discovery === null ? null : $this->checkDiscovery($discovery, $configuration);
 
             if ($discoveryDocument !== null) {
                 $this->checkSigningKeys($identityProviderHttp, $discoveryDocument);
@@ -106,12 +112,17 @@ final class ConfigureOidcCommand extends Command
             $this->checkRedirectUri($configuration->redirectUri);
             $this->checkLoginPage();
             $this->checkTimezone();
-            $this->checkCacheStore();
+
+            // Both read the settings a host problem names, and would throw.
+            if ($hostProblem === null) {
+                $this->checkCacheStore();
+                $this->checkSessionLifetime();
+            }
+
             $this->checkFrontChannelLogout();
             $this->checkMultiFactor($secondFactorChallenge);
             $this->checkRoleMapping();
             $this->checkBreakGlass($breakGlassPolicy, $settings);
-            $this->checkSessionLifetime();
             $this->checkSessionDriver();
         }
 
@@ -125,6 +136,16 @@ final class ConfigureOidcCommand extends Command
         $this->report($hasFailure, $urisToRegister);
 
         return $hasFailure ? self::FAILURE : self::SUCCESS;
+    }
+
+    /** Null for an undefined cache store, which `host settings` reports: discovery cannot run without a store. */
+    private function discoveryService(?string $hostProblem): ?DiscoveryService
+    {
+        try {
+            return $this->laravel->make(DiscoveryService::class);
+        } catch (InvalidArgumentException $exception) {
+            return $hostProblem !== null ? null : throw $exception;
+        }
     }
 
     private function checkRoleMapping(): void

@@ -369,6 +369,22 @@ it('replaces an existing line with a value holding a backslash or a dollar sign 
     expect(file_get_contents($this->environmentDirectory.'/.env'))->toStartWith("OIDC_CLIENT_SECRET='a\\1\$1b'\nAPP_NAME=Externa\n");
 });
 
+it('reports an unusable host setting as a failure and still runs the other checks', function (string $key, string $value, string $detail, bool $isDiscoveryChecked): void {
+    FakeIdentityProvider::fake();
+    Config::set($key, $value);
+
+    [$exitCode, $report] = configureOidc();
+    $statuses = statusesByCheck($report);
+
+    expect($exitCode)->toBe(1)
+        ->and(collect($report['checks'])->firstWhere('check', 'host settings'))->toBe(['check' => 'host settings', 'status' => 'failure', 'detail' => $detail])
+        ->and($statuses)->toHaveKeys(['settings', 'client', 'redirect uri', 'timezone'])->not->toHaveKeys(['cache store'])
+        ->and(array_key_exists('discovery', $statuses))->toBe($isDiscoveryChecked);
+})->with([
+    'undefined cache store' => ['oidc.cache.store', 'undefined-store', 'oidc.cache.store must name a store that config/cache.php defines.', false],
+    'session lifetime that is not a number' => ['session.lifetime', 'two hours', 'session.lifetime must be a whole number of minutes.', true],
+]);
+
 it('fails for the cookie session driver, which loses the login', function (): void {
     FakeIdentityProvider::fake();
     Config::set('session.driver', 'cookie');
