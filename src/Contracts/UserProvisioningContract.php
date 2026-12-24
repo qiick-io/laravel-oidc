@@ -20,7 +20,8 @@ use Qiick\Oidc\Data\AuthenticatedIdentityData;
 interface UserProvisioningContract
 {
     /**
-     * @param  string  $email  the verified, lower-cased email
+     * @param  string  $email  the lower-cased email. The IdP verified it unless `oidc.require_verified_email` is off:
+     *                         then read the `email_verified` claim before marking the account as verified
      */
     public function provision(AuthenticatedIdentityData $identity, string $email): Model&Authenticatable;
 }

@@ -19,6 +19,7 @@ use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
@@ -384,13 +385,17 @@ final class OidcServiceProvider extends ServiceProvider
         $config = $this->config($this->app);
         $this->validateConfiguration($this->configurationDefaults(), $config->array('oidc'), 'oidc');
 
+        if ($config->boolean('oidc.enabled') && ($hostProblem = self::hostConfigurationProblem()) !== null) {
+            throw new InvalidArgumentException($hostProblem);
+        }
+
         // Fails the deploy when the shipped config turns SSO on. A product setting is never read
         // at boot (its store may not exist yet): oidc:configure runs the same check, and
         // SessionRevocationService treats an uncovered session as revoked.
         if ($config->boolean('oidc.enabled') && ! OidcLogoutRevocation::isSessionLifetimeCovered()) {
             throw new InvalidArgumentException(sprintf(
                 'session.lifetime exceeds oidc.backchannel_logout.max_retention_seconds (%d minutes versus %d seconds). Lower session.lifetime or raise the revocation retention ceiling.',
-                $this->config($this->app)->integer('session.lifetime'),
+                OidcLogoutRevocation::sessionLifetimeMinutes(),
                 OidcLogoutRevocation::maximumRetentionSeconds(),
             ));
         }
@@ -466,6 +471,30 @@ final class OidcServiceProvider extends ServiceProvider
             Route::prefix($this->optionalString($this->app, 'oidc.routes.prefix') ?? 'auth/oidc')
                 ->group(__DIR__.'/../../routes/oidc.php');
         }
+    }
+
+    /**
+     * The first host setting the package cannot work with. The boot throws it when the config turns
+     * SSO on; `oidc:check` reports it in every state, before someone turns SSO on.
+     *
+     * @internal
+     */
+    public static function hostConfigurationProblem(): ?string
+    {
+        try {
+            OidcLogoutRevocation::sessionLifetimeMinutes();
+        } catch (InvalidArgumentException $exception) {
+            return $exception->getMessage();
+        }
+
+        $configuredStore = Config::get('oidc.cache.store');
+        $isOwnStore = is_string($configuredStore) && trim($configuredStore) !== '';
+        $storeName = $isOwnStore ? trim($configuredStore) : Config::get('cache.default');
+
+        // Laravel builds the `null` store without an entry in cache.stores.
+        return is_string($storeName) && ($storeName === 'null' || is_array(Config::get("cache.stores.{$storeName}")))
+            ? null
+            : ($isOwnStore ? 'oidc.cache.store' : 'cache.default').' must name a store that config/cache.php defines.';
     }
 
     /**
@@ -598,7 +627,8 @@ final class OidcServiceProvider extends ServiceProvider
         }
 
         foreach ($value as $identityProviderRole => $localRoles) {
-            if (! is_string($identityProviderRole) || (! is_string($localRoles) && ! $this->isStringList($localRoles))) {
+            // PHP turns the key '1001' into an integer. Key 0 is a value without its `role =>`.
+            if ($identityProviderRole === 0 || (! is_string($localRoles) && ! $this->isStringList($localRoles))) {
                 return false;
             }
         }
@@ -609,7 +639,7 @@ final class OidcServiceProvider extends ServiceProvider
     /**
      * `oidc.roles.map` with every value normalised to a list of role names.
      *
-     * @return array<string, list<string>>
+     * @return array<array-key, list<string>>
      */
     private function roleMap(Application $app): array
     {
@@ -618,7 +648,7 @@ final class OidcServiceProvider extends ServiceProvider
         foreach ($this->config($app)->array('oidc.roles.map', []) as $identityProviderRole => $appRoles) {
             $appRoleList = array_values(array_filter(is_array($appRoles) ? $appRoles : [$appRoles], is_string(...)));
 
-            if (is_string($identityProviderRole) && $appRoleList !== []) {
+            if ($identityProviderRole !== 0 && $appRoleList !== []) {
                 $roleMap[$identityProviderRole] = $appRoleList;
             }
         }

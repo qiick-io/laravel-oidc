@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migrator;
+use Illuminate\Support\Facades\Route;
+use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
@@ -53,6 +55,43 @@ it('boots with a longer local session lifetime when OIDC is disabled', function 
     config()->set('session.lifetime', 181);
 
     expect(app()->register(OidcServiceProvider::class, force: true))->toBeInstanceOf(OidcServiceProvider::class);
+});
+
+it('refuses a host setting it cannot work with at boot when OIDC is enabled', function (string $key, mixed $value, string $message): void {
+    config()->set('oidc.enabled', true);
+    config()->set($key, $value);
+
+    expect(fn () => app()->register(OidcServiceProvider::class, force: true))->toThrow(InvalidArgumentException::class, $message);
+})->with('unusable host settings');
+
+it('reports an unusable host setting in oidc:check and keeps other pages working while OIDC is off', function (string $key, mixed $value, string $message): void {
+    config()->set('oidc.enabled', false);
+    config()->set($key, $value);
+    app()->register(OidcServiceProvider::class, force: true);
+    Route::middleware(EnsureOidcSessionIsActiveMiddleware::class)->get('/plain-page', fn (): string => 'ok');
+
+    $this->artisan('oidc:check')->expectsOutputToContain($message)->assertFailed()->run();
+    $this->get('/plain-page')->assertOk();
+})->with('unusable host settings');
+
+dataset('unusable host settings', [
+    'a lifetime that is not a number' => ['session.lifetime', 'two hours', 'session.lifetime must be a whole number of minutes.'],
+    'no lifetime' => ['session.lifetime', null, 'session.lifetime must be a whole number of minutes.'],
+    'an undefined OIDC store' => ['oidc.cache.store', 'undefined-store', 'oidc.cache.store must name a store that config/cache.php defines.'],
+    'an undefined default store' => ['cache.default', 'undefined-store', 'cache.default must name a store that config/cache.php defines.'],
+]);
+
+it('boots with every cache store name Laravel can build', function (?string $storeName): void {
+    config()->set(['oidc.enabled' => true, 'oidc.cache.store' => $storeName]);
+
+    expect(app()->register(OidcServiceProvider::class, force: true))->toBeInstanceOf(OidcServiceProvider::class);
+})->with(['the default' => null, 'blank' => ' ', 'padded' => ' array ', 'the null store' => 'null']);
+
+it('reads a session lifetime that arrives from the environment as a digit string', function (): void {
+    config()->set(['oidc.enabled' => true, 'session.lifetime' => '180']);
+    app()->register(OidcServiceProvider::class, force: true);
+
+    expect(builtWith(SessionRevocationService::class, 'revocationSeconds'))->toBe(10_800);
 });
 
 it('lets an app publish the config file', function (): void {
@@ -107,12 +146,14 @@ it('normalises the role map to string IdP roles with a list of string app roles'
         'member' => ['editor', 7, 'viewer'],
         'nobody' => [],
         'numbers' => [1, 2],
-        3 => 'admin',
+        '1001' => 'admin',
+        0 => 'forgotten-key',
     ]);
 
     expect(builtWith(RoleMappingService::class, 'roleMap'))->toBe([
         'owner' => ['admin'],
         'member' => ['editor', 'viewer'],
+        '1001' => ['admin'],
     ]);
 });
 

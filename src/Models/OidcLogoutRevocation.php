@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\MassPrunable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
+use InvalidArgumentException;
 use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
 use Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait;
 
@@ -96,11 +97,28 @@ class OidcLogoutRevocation extends Model
     public static function maximumConfiguredLifetimeSeconds(): int
     {
         $maximumRetentionSeconds = self::maximumRetentionSeconds();
-        $sessionLifetimeMinutes = min(max(1, Config::integer('session.lifetime')), intdiv($maximumRetentionSeconds, 60));
+        $sessionLifetimeMinutes = min(self::sessionLifetimeMinutes(), intdiv($maximumRetentionSeconds, 60));
         $sessionLifetimeSeconds = $sessionLifetimeMinutes * 60;
         $configuredSeconds = Config::get('oidc.backchannel_logout.revocation_ttl_seconds');
 
         return min($maximumRetentionSeconds, max($sessionLifetimeSeconds, is_int($configuredSeconds) ? $configuredSeconds : $sessionLifetimeSeconds));
+    }
+
+    /**
+     * Laravel accepts the digit string of an uncast `env('SESSION_LIFETIME')`, as skeletons before
+     * Laravel 11 ship it.
+     *
+     * @throws InvalidArgumentException when session.lifetime is not a whole number of minutes
+     */
+    public static function sessionLifetimeMinutes(): int
+    {
+        $lifetimeMinutes = filter_var(Config::get('session.lifetime'), FILTER_VALIDATE_INT);
+
+        if ($lifetimeMinutes === false) {
+            throw new InvalidArgumentException('session.lifetime must be a whole number of minutes.');
+        }
+
+        return max(1, $lifetimeMinutes);
     }
 
     /** Provide the default even if the host cached its config before this key existed. */
@@ -112,6 +130,6 @@ class OidcLogoutRevocation extends Model
     /** Compare in minutes so even an oversized session lifetime cannot overflow. */
     public static function isSessionLifetimeCovered(): bool
     {
-        return max(1, Config::integer('session.lifetime')) <= intdiv(self::maximumRetentionSeconds(), 60);
+        return self::sessionLifetimeMinutes() <= intdiv(self::maximumRetentionSeconds(), 60);
     }
 }

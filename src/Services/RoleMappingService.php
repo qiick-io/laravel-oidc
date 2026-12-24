@@ -31,7 +31,7 @@ use Qiick\Oidc\Data\AuthenticatedIdentityData;
 final readonly class RoleMappingService
 {
     /**
-     * @param  array<string, list<string>>  $roleMap  IdP role => app roles
+     * @param  array<array-key, list<string>>  $roleMap  IdP role => app roles; PHP stores a numeric role name as an integer key
      * @param  list<string>  $forbiddenRoles
      */
     public function __construct(

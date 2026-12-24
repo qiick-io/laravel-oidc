@@ -191,6 +191,8 @@ return [
         /*
          * IdP role => app role, or a list of app roles. For example Externa:
          * ['owner' => 'admin', 'admin' => 'admin', 'member' => 'editor'].
+         * Give every entry its key: after a numeric role such as '1001', PHP reads
+         * an entry without one as the IdP role '1002', and no check can notice.
          */
         'map' => [],
 
