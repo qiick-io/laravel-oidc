@@ -11,6 +11,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\RateLimiter;
 use PDOException;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
+use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Exceptions\OidcException;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Throwable;
@@ -51,29 +52,42 @@ final class BackChannelLogoutController
                 return $this->error($request, $config, 'Missing logout_token.');
             }
 
-            $backChannelLogout->handle($logoutToken);
+            // Checked before the work: a sender over the limit gets no request to the IdP. A valid
+            // logout from the same address still passes while discovery and the keys are cached.
+            $backChannelLogout->handle($logoutToken, canRequestProvider: ! $this->hasReachedRejectionLimit($request, $config));
         } catch (PDOException $exception) {
             // The message can hold the subject and SID bindings. Not counted as a rejection: the token
             // may be valid, and the rate limiter may use the same database.
             logger()->error('OIDC back-channel logout could not be stored.', ['exception' => $exception::class, 'code' => $exception->getCode()]);
 
             return $this->badRequest('The logout could not be stored.');
+        } catch (InvalidTokenException $exception) {
+            return $this->error($request, $config, $exception->getMessage(), $exception->getMessage());
         } catch (OidcException $exception) {
-            return $this->error($request, $config, $exception->getMessage(), shouldLog: true);
+            // The message can name an internal host (oidc.http.server_origin): for the log only.
+            return $this->error($request, $config, 'The logout_token could not be checked.', $exception->getMessage());
         }
 
         return new Response('', 200, ['Cache-Control' => 'no-store']);
     }
 
     /** Count rejections only, so an IdP can still deliver every valid logout in a burst. */
-    private function error(Request $request, Repository $config, string $description, bool $shouldLog = false): JsonResponse
+    private function error(Request $request, Repository $config, string $description, ?string $logMessage = null): JsonResponse
     {
-        $limit = $config->get('oidc.backchannel_logout.rejected_requests_per_minute');
-        // v1 names SHA-256 over the IP; a short-lived counter, so a new version just starts a new window.
-        $limiterKey = sprintf('oidc:v1:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
+        $limit = $this->rejectionLimit($config);
+        $limiterKey = $this->limiterKey($request);
 
-        if (is_int($limit) && RateLimiter::increment($limiterKey, self::REJECTION_WINDOW_SECONDS) > $limit) {
-            $retryAfter = RateLimiter::availableIn($limiterKey);
+        try {
+            $retryAfter = $limit !== null && RateLimiter::increment($limiterKey, self::REJECTION_WINDOW_SECONDS) > $limit
+                ? RateLimiter::availableIn($limiterKey)
+                : null;
+        } catch (Throwable $exception) {
+            // The counter may share a busy database with the app (SQLite). The request is refused either way.
+            logger()->warning('OIDC back-channel logout rejection could not be counted.', ['exception' => $exception::class]);
+            $retryAfter = null;
+        }
+
+        if ($limit !== null && $retryAfter !== null) {
 
             // Draft §2, §3 and §5: the rejection budget is exhausted, so `a` is 0 and `w` equals Retry-After.
             return new JsonResponse(
@@ -88,11 +102,37 @@ final class BackChannelLogoutController
             );
         }
 
-        if ($shouldLog) {
-            logger()->warning('OIDC back-channel logout refused: '.$description);
+        if ($logMessage !== null) {
+            logger()->warning('OIDC back-channel logout refused: '.$logMessage);
         }
 
         return $this->badRequest($description);
+    }
+
+    private function hasReachedRejectionLimit(Request $request, Repository $config): bool
+    {
+        $limit = $this->rejectionLimit($config);
+
+        try {
+            // False before the first rejection of a window, also with a limit of 0: there is no counter yet.
+            return $limit !== null && RateLimiter::tooManyAttempts($this->limiterKey($request), $limit);
+        } catch (Throwable) {
+            // A cache outage must not drop a valid logout.
+            return false;
+        }
+    }
+
+    private function rejectionLimit(Repository $config): ?int
+    {
+        $limit = $config->get('oidc.backchannel_logout.rejected_requests_per_minute');
+
+        return is_int($limit) ? $limit : null;
+    }
+
+    private function limiterKey(Request $request): string
+    {
+        // v1 names SHA-256 over the IP; a short-lived counter, so a new version just starts a new window.
+        return sprintf('oidc:v1:backchannel-logout:%s', hash('sha256', (string) $request->ip()));
     }
 
     private function badRequest(string $description): JsonResponse
