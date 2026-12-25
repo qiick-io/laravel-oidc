@@ -31,8 +31,8 @@ use Symfony\Component\HttpFoundation\Response;
  * 3. hand over to a pending challenge or log in, regenerate the session ID,
  *    keep the identity for logout and announce it.
  *
- * Remember-me is off unless `oidc.remember` is on: a remember cookie would
- * outlive the IdP session and a back-channel logout.
+ * No remember-me cookie is set: a session restored from it holds no SSO
+ * identity, so the IdP could not end it (Back-Channel Logout 1.0, section 2.7).
  */
 final readonly class OidcLoginService
 {
@@ -46,7 +46,6 @@ final readonly class OidcLoginService
         private SsoLoginAuthorizationService $authorizations,
         private AuthFactory $auth,
         private Dispatcher $events,
-        private bool $shouldRemember,
         private string $guardName,
     ) {}
 
@@ -83,7 +82,7 @@ final readonly class OidcLoginService
         }
 
         $this->authorizations->recordCallbackLogin($this->guardName, $user);
-        $guard->login($user, $this->shouldRemember);
+        $guard->login($user);
 
         $session = $request->session();
         $session->regenerate();
@@ -130,7 +129,7 @@ final readonly class OidcLoginService
             return null;
         }
 
-        $challenge = $this->secondFactorChallenge->challenge($request, $user, $this->shouldRemember);
+        $challenge = $this->secondFactorChallenge->challenge($request, $user, shouldRemember: false);
 
         if ($challenge === null) {
             $reason = LoginRefusalReasonEnum::SecondFactorUnavailable;

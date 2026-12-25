@@ -223,6 +223,13 @@ it('stops the boot when a published config still sets a key removed in 1.0', fun
     ['backchannel_logout.rate_limit', 'backchannel_logout.rejected_requests_per_minute'],
 ]);
 
+it('stops the boot when a config still has oidc.remember, whatever its value', function (?bool $value): void {
+    Config::set('oidc.remember', $value);
+
+    expect(fn () => app()->register(OidcServiceProvider::class, force: true))
+        ->toThrow(InvalidArgumentException::class, 'oidc.remember was removed: an SSO login never sets the remember-me cookie. Delete the key from config/oidc.php (see UPGRADING.md).');
+})->with(['on' => true, 'off' => false, 'null' => null]);
+
 it('refuses a removed key set to null as well', function (): void {
     Config::set('oidc.only', null);
 

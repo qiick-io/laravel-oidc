@@ -52,7 +52,7 @@ The IDs are stable: a removed check keeps its number, marked "withdrawn", and a 
 
 | ID | Check | Spec | Covering test |
 | --- | --- | --- | --- |
-| SEC-40 | The session is regenerated at login and gets no remember cookie by default | OWASP session fixation | `SsoLoginTest › regenerates the session and sets no remember cookie by default` |
+| SEC-40 | The session is regenerated at login and gets no remember cookie | OWASP session fixation | `SsoLoginTest › regenerates the session and sets no remember cookie` |
 | SEC-41 | The stored `id_token` is encrypted; an unreadable one or an unknown payload version ends the session | standards review S6 | `IdentitySessionEncryptionTest › stores the id_token encrypted and reads it back in clear`; `› ends a session whose stored id_token cannot be decrypted`; `› ends the session when the pending identity no longer reads at promotion` |
 | SEC-42 | Back-channel `logout_token`: signed, `iss`, `aud`, `iat`, `exp`, the logout event (its value a JSON object), no `nonce`, `sub` or `sid`, `jti`; an `id_token` is not a logout token | OIDC Back-Channel Logout §2.6 | `BackChannelLogoutTest › refuses invalid logout tokens with 400`; `› refuses an id_token posted as a logout_token`; `› refuses a forged signature and a missing token`; `› refuses a logout_token whose logout event value is not a JSON object` |
 | SEC-43 | Each `jti` is accepted once (unique `(issuer, jti)`), and the row outlives the token | OIDC Back-Channel Logout §2.6 step 8 | `BackChannelLogoutTest › accepts each jti once`; `LogoutRevocationDurabilityTest › refuses a replayed logout_token via the unique (issuer, jti) key`; `› sets expires_at to the later of revocation lifetime and token exp plus 120 seconds` |

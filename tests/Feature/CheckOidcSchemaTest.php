@@ -17,6 +17,14 @@ it('passes the deploy check after a fresh migration without writing the environm
     expect(app()->environmentFilePath())->not->toBeFile();
 });
 
+it('reports a removed key that the app sets after the boot', function (): void {
+    Config::set('oidc.remember', true);
+
+    $this->artisan('oidc:check')
+        ->expectsOutputToContain('oidc.remember was removed')
+        ->assertFailed();
+});
+
 it('rejects a MariaDB JSON column replaced with unchecked longtext', function (): void {
     fakeProvider();
 

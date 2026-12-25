@@ -146,13 +146,29 @@ it('revokes the managed roles when the user left the organisation', function ():
     expect($this->roleSynchronization->calls[0]['granted'])->toBe([]);
 });
 
-it('leaves local roles alone without the claim, when disabled or with a malformed claim', function (array $roleConfig, array $claims): void {
+it('keeps the assigned roles and logs one warning without a readable claim', function (array $claims): void {
+    Log::spy();
+
+    ssoLogin($this, roleMappedProvider(), $claims)->assertRedirect('/');
+
+    expect($this->roleSynchronization->calls)->toBe([]);
+    Log::shouldHaveReceived('warning')->once()->with(
+        'OIDC role mapping found no readable role claim in the login. The assigned roles stay as they are.',
+        ['claim' => 'orgs'],
+    );
+})->with([
+    'no claim' => [[]],
+    'claim not a list' => [['orgs' => 'acme:admin']],
+]);
+
+it('leaves local roles alone and logs nothing when role mapping is off', function (array $roleConfig, array $claims): void {
+    Log::spy();
+
     ssoLogin($this, roleMappedProvider($roleConfig), $claims)->assertRedirect('/');
 
     expect($this->roleSynchronization->calls)->toBe([]);
+    Log::shouldNotHaveReceived('warning');
 })->with([
-    'no claim' => [[], []],
-    'claim not a list' => [[], ['orgs' => 'acme:admin']],
     'disabled' => [['enabled' => false], ['orgs' => [['id' => 'org-1', 'slug' => 'acme', 'roles' => ['admin']]]]],
     'empty map' => [['map' => []], ['orgs' => [['id' => 'org-1', 'slug' => 'acme', 'roles' => ['admin']]]]],
 ]);

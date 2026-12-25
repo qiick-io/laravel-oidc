@@ -32,6 +32,8 @@ interface SecondFactorChallengeContract
      * Auth::login(), or the login is refused. Return null when the challenge
      * cannot be started. When this contract required MFA, the package logs
      * and refuses that login.
+     *
+     * @param  bool  $shouldRemember  always false: an SSO login sets no remember-me cookie
      */
     public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response;
 }
