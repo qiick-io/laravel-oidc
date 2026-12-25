@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.8] - 2026-12-25
+
+### Added
+
+- `oidc:check` and `oidc:configure` warn when a middleware group uses the Laravel session without `EnsureOidcSessionIsActiveMiddleware`, for example `api` with Sanctum's `statefulApi()`. A user the IdP signed out stays signed in there.
+- They also fail when `oidc.post_logout_redirect_uri` is not an absolute http or https URL.
+
+- **Step-up through SSO.** `StepUpAuthenticationService` starts a new authentication at the IdP and exchanges its code for a component that owns `state`, nonce and the PKCE verifier, such as `qiick/laravel-access`. It refuses an answer from another IdP account than the signed-in user's. `isSsoSession()` tells whether a session came from an SSO login. Apps no longer need the internal discovery, HTTP and token services for this.
+- `AuthorizationCodeFlowService::assertProviderIsUsable()` checks an issuer against a fresh discovery document, for a settings page.
+
+### Changed
+
+- **Role mapping logs one warning when the login has no readable role claim.** The roles already assigned stay, as before.
+
+### Removed
+
+- **Breaking: `oidc.remember` is gone.** An SSO login never sets the remember-me cookie: the IdP cannot end a session that the cookie restored, and a logout token without `sub` leaves the cookie valid. A config that still has the key, with any value, stops the boot with a hint. `oidc:check` also reports a key set at runtime.
+- **Breaking: `SecondFactorChallengeContract::challenge()` loses its `$shouldRemember` parameter.** With `oidc.remember` gone it could only be `false`. An app class that still requires it stops with a PHP fatal error.
+
+### Fixed
+
+- `RpInitiatedLogoutService::endSessionUrl()` leaves out a post-logout URI that is not an absolute http or https URL, also one from an app's own provider repository, and logs a warning. It was sent to the identity provider as it was.
+- A very large `oidc.http.timeout_seconds` or `oidc.http.connect_timeout_seconds` counts as 24 hours. It threw a `TypeError` on the first request to the IdP.
+
+- **Rollbacks and rolling deploys.** A discovery document cached by a newer release with one more field made every login and logout answer 500 until the cache entry expired. Unknown fields are now ignored, and a cached document with a missing or changed field is read from the identity provider again.
+
+- **SSO sessions end when SSO is turned off.** They stayed open until they expired, while the logout endpoint answered 404, so the IdP could no longer end them. `EnsureOidcSessionIsActiveMiddleware` now ends such a session on its next request. Local sessions stay, and settings that cannot be read sign nobody out.
+- **Expired logout records are pruned while SSO is off.** The hourly `oidc:prune-logout-revocations` was skipped, so rows with `sub`, `sid` and `jti` stayed past their expiry.
+
+- **Email addresses with an internationalised domain.** Auto-link and provisioning refused a verified address such as `anna@müller.example` with "missing email claim". The domain is now converted to its ASCII form (`xn--mller-kva.example`), and the new user is stored with it. An existing local account and `oidc.allowed_domains` match in either spelling.
+
+### Upgrade notes
+
+- Delete `remember` from `config/oidc.php` and clear the configuration cache before you update. If the option was on, end the cookies already set as [UPGRADING.md](UPGRADING.md) describes.
+- If your app implements `SecondFactorChallengeContract`, remove `$shouldRemember` from `challenge()`, or give it the default `false` before you update.
+
+- If `oidc.post_logout_redirect_uri` holds a relative path, replace it with the absolute URL registered at the identity provider. `oidc:check` now fails for it, and the logout request leaves it out.
+
+- Turning SSO off now signs out every user who signed in through SSO, including the administrator who turns it off. Say so next to the switch in your settings page.
+
+- Run `php artisan oidc:check` after the update. See [UPGRADING](UPGRADING.md#100-rc8-from-100-rc7).
+
 ## [1.0.0-rc.7] - 2026-12-25
 
 ### Fixed
@@ -434,7 +476,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.7...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.8...HEAD
+[1.0.0-rc.8]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.4...v1.0.0-rc.5
