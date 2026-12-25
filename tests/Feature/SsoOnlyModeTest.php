@@ -10,6 +10,7 @@ use Illuminate\Auth\Events\Validated;
 use Illuminate\Auth\GuardHelpers;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Contracts\Auth\UserProvider;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -28,6 +29,7 @@ use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Listeners\EnforceSsoOnlyListener;
 use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Services\IdentitySessionService;
+use Qiick\Oidc\Services\LocalLoginUserProviderService;
 use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
@@ -498,4 +500,46 @@ it('covers a user provider that is not Eloquent through the guard events', funct
     expect(Auth::attempt(['email' => 'ada@example.com', 'password' => 'correct-password']))->toBeFalse()
         ->and(fn () => Auth::validate(['email' => 'ada@example.com', 'password' => 'correct-password']))
         ->toThrow(ValidationException::class, 'These credentials do not match our records.');
+});
+
+it('guards the password check of the guard that fired the event, not the default one', function (): void {
+    userWithRoles('ada@example.com', ['admin'], true);
+    Auth::provider('own-eloquent', fn () => new EloquentUserProvider(app('hash'), UserWithRoles::class));
+    Config::set('auth.providers.own', ['driver' => 'own-eloquent']);
+    Config::set('auth.guards.admin', ['driver' => 'session', 'provider' => 'own']);
+
+    expect(Auth::guard('admin')->attempt(['email' => 'ada@example.com', 'password' => 'correct-password']))->toBeFalse();
+});
+
+it('replaces the user provider once, and only of a session guard', function (): void {
+    Config::set('auth.guards.api', ['driver' => 'token', 'provider' => 'users']);
+    $tokenProvider = Auth::guard('api')->getProvider();
+    Event::dispatch(new Attempting('api', [], false));
+    expect(Auth::guard('api')->getProvider())->toBe($tokenProvider);
+
+    Event::dispatch(new Attempting('web', [], false));
+    $guardedProvider = Auth::guard('web')->getProvider();
+    expect($guardedProvider)->toBeInstanceOf(LocalLoginUserProviderService::class);
+    Event::dispatch(new Attempting('web', [], false));
+    expect(Auth::guard('web')->getProvider())->toBe($guardedProvider);
+});
+
+it('passes every other call on to the user provider of the app', function (): void {
+    $user = userWithRoles('ada@example.com');
+    $credentials = ['email' => 'ada@example.com', 'password' => 'correct-password'];
+    $appProvider = Mockery::mock(UserProvider::class);
+    $appProvider->shouldReceive('retrieveById')->once()->with(7)->andReturn($user);
+    $appProvider->shouldReceive('retrieveByToken')->once()->with(7, 'token')->andReturn($user);
+    $appProvider->shouldReceive('retrieveByCredentials')->once()->with($credentials)->andReturn($user);
+    $appProvider->shouldReceive('updateRememberToken')->once()->with($user, 'new-token');
+    $appProvider->shouldReceive('rehashPasswordIfRequired')->once()->with($user, $credentials, false);
+    $appProvider->shouldReceive('rehashPasswordIfRequired')->once()->with($user, $credentials, true);
+    $userProvider = new LocalLoginUserProviderService($appProvider, ssoOnly(), fn () => null);
+
+    expect($userProvider->retrieveById(7))->toBe($user)
+        ->and($userProvider->retrieveByToken(7, 'token'))->toBe($user)
+        ->and($userProvider->retrieveByCredentials($credentials))->toBe($user);
+    $userProvider->updateRememberToken($user, 'new-token');
+    $userProvider->rehashPasswordIfRequired($user, $credentials);
+    $userProvider->rehashPasswordIfRequired($user, $credentials, true);
 });

@@ -22,11 +22,6 @@ use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
  */
 final readonly class IdentityProviderBackoffService
 {
-    private const int FIRST_PAUSE_SECONDS = 5;
-
-    /** Long enough that the pauses keep growing between two attempts of a quiet app. */
-    private const int FAILURE_MEMORY_SECONDS = 3600;
-
     public function __construct(
         private CacheRepository $cache,
         private int $maximumPauseSeconds,
@@ -42,39 +37,35 @@ final readonly class IdentityProviderBackoffService
      */
     public function attempt(string $cacheKey, Closure $fetch): mixed
     {
-        // Zero disables the pause, as it does for the JWKS refetch cooldown.
-        if ($this->maximumPauseSeconds === 0) {
-            return $fetch();
-        }
-
+        // Redis returns a stored number as a string.
         $lastPause = $this->cache->get($this->failureKey($cacheKey));
-        $lastPauseSeconds = is_int($lastPause) ? $lastPause : 0;
+        $lastPauseSeconds = is_numeric($lastPause) ? (int) $lastPause : null;
 
-        if ($lastPauseSeconds > 0 && ! $this->cache->add($this->pauseKey($cacheKey), true, $lastPauseSeconds)) {
+        // A maximum of zero stores a pause of zero, which switches the pauses off, as for the JWKS refetch cooldown.
+        if ($lastPauseSeconds > 0 && ! $this->cache->add($this->pauseKey($cacheKey), $lastPauseSeconds, $lastPauseSeconds)) {
             throw new IdentityProviderRequestException('The identity provider could not be read a moment ago. The package waits before it asks again.');
         }
 
         try {
             $document = $fetch();
         } catch (IdentityProviderRequestException $exception) {
-            $pauseSeconds = min($this->maximumPauseSeconds, max(self::FIRST_PAUSE_SECONDS, $lastPauseSeconds * 2));
-            $this->cache->put($this->pauseKey($cacheKey), true, $pauseSeconds);
-            $this->cache->put($this->failureKey($cacheKey), $pauseSeconds, self::FAILURE_MEMORY_SECONDS);
+            $pauseSeconds = min($this->maximumPauseSeconds, max(5, $lastPauseSeconds * 2));
+            $this->cache->put($this->pauseKey($cacheKey), $pauseSeconds, $pauseSeconds);
+            // One hour, so the pauses keep growing between two attempts of a quiet app.
+            $this->cache->put($this->failureKey($cacheKey), $pauseSeconds, 3600);
 
             throw $exception;
         }
 
-        if ($lastPauseSeconds > 0) {
-            $this->reset($cacheKey);
-        }
+        $this->reset($cacheKey);
 
         return $document;
     }
 
+    /** Without a remembered failure the pause is not looked at. */
     public function reset(string $cacheKey): void
     {
         $this->cache->forget($this->failureKey($cacheKey));
-        $this->cache->forget($this->pauseKey($cacheKey));
     }
 
     private function failureKey(string $cacheKey): string

@@ -92,7 +92,7 @@ final readonly class DiscoveryService
      */
     private function fetch(ProviderConfigurationData $configuration): DiscoveryDocumentData
     {
-        $metadata = $this->identityProviderHttp->getJson($this->discoveryUrl($configuration), maximumSeconds: IdentityProviderHttpService::METADATA_TIMEOUT_SECONDS);
+        $metadata = $this->identityProviderHttp->getMetadata($this->discoveryUrl($configuration));
 
         $issuer = $this->requiredUrl($metadata, 'issuer');
 

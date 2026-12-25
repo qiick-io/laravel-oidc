@@ -114,8 +114,8 @@ final class BackChannelLogoutController
         $limit = $this->rejectionLimit($config);
 
         try {
-            // With a limit of 0 the first rejection counts, or no logout could ever read the keys.
-            return $limit !== null && RateLimiter::tooManyAttempts($this->limiterKey($request), max(1, $limit));
+            // False before the first rejection of a window, also with a limit of 0: there is no counter yet.
+            return $limit !== null && RateLimiter::tooManyAttempts($this->limiterKey($request), $limit);
         } catch (Throwable) {
             // A cache outage must not drop a valid logout.
             return false;

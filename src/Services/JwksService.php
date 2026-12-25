@@ -113,7 +113,7 @@ final readonly class JwksService
      */
     private function fetchAndCache(DiscoveryDocumentData $discovery, string $cacheKey): array
     {
-        $keySet = $this->identityProviderHttp->getJson($discovery->jwksUri, maximumSeconds: IdentityProviderHttpService::METADATA_TIMEOUT_SECONDS);
+        $keySet = $this->identityProviderHttp->getMetadata($discovery->jwksUri);
         $publishedKeys = $keySet['keys'] ?? null;
 
         if (! is_array($publishedKeys)) {

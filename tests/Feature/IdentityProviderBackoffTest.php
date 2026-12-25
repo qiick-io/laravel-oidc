@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Cache\Repository;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
@@ -64,5 +66,44 @@ it('does not wait when the cooldown is 0', function (): void {
     Config::set('oidc.cache.jwks_refetch_cooldown_seconds', 0);
 
     expect(($this->attempt)())->toBe('failed')
+        ->and(($this->attempt)())->toBe('failed')
         ->and(($this->attempt)())->toBe('failed');
+});
+
+it('pauses with the shortest maximum of one second', function (): void {
+    Config::set('oidc.cache.jwks_refetch_cooldown_seconds', 1);
+
+    expect(($this->attempt)())->toBe('failed')
+        ->and(($this->attempt)())->toBe('refused');
+});
+
+it('pauses with a store that returns numbers as strings, as Redis does', function (): void {
+    $cache = new Repository(new class extends ArrayStore
+    {
+        public function get($key): mixed
+        {
+            $value = parent::get($key);
+
+            return is_int($value) ? (string) $value : $value;
+        }
+    });
+    $backoff = new IdentityProviderBackoffService($cache, maximumPauseSeconds: 30);
+
+    foreach (range(1, 3) as $ignored) {
+        expect(fn () => $backoff->attempt('test-document', function (): never {
+            $this->fetches++;
+
+            throw new IdentityProviderRequestException('down');
+        }))->toThrow(IdentityProviderRequestException::class);
+    }
+
+    expect($this->fetches)->toBe(1);
+});
+
+it('remembers a failure for one hour', function (): void {
+    ($this->attempt)();
+    $this->travel(3599)->seconds();
+    expect(Cache::has('test-document:failure'))->toBeTrue();
+    $this->travel(1)->seconds();
+    expect(Cache::has('test-document:failure'))->toBeFalse();
 });

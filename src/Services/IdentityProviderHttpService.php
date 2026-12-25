@@ -25,12 +25,6 @@ use Qiick\Outbound\Ssrf\UrlGuardOptions;
  */
 final readonly class IdentityProviderHttpService
 {
-    /**
-     * Discovery and the JWKS are read inside public, unauthenticated requests, so an IdP that
-     * hangs may hold a PHP worker only briefly. A lower configured timeout still wins.
-     */
-    public const int METADATA_TIMEOUT_SECONDS = 5;
-
     public function __construct(
         private PinnedHttpClient $pinnedHttp,
         private UrlGuardOptions $urlGuardOptions,
@@ -56,6 +50,20 @@ final readonly class IdentityProviderHttpService
             },
             $maximumSeconds,
         );
+    }
+
+    /**
+     * GETs discovery or the JWKS, for five seconds at most. They are read inside public,
+     * unauthenticated requests, so an IdP that hangs may hold a PHP worker only briefly.
+     * A lower configured timeout still wins.
+     *
+     * @return array<array-key, mixed>
+     *
+     * @throws IdentityProviderRequestException
+     */
+    public function getMetadata(string $url): array
+    {
+        return $this->getJson($url, maximumSeconds: 5);
     }
 
     /**

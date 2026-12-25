@@ -620,9 +620,24 @@ it('does not tell the caller which host it could not reach', function (): void {
 it('still answers when the rejection counter fails', function (): void {
     RateLimiter::shouldReceive('tooManyAttempts')->andThrow(new RuntimeException('database is locked'));
     RateLimiter::shouldReceive('increment')->andThrow(new RuntimeException('database is locked'));
+    Log::spy();
 
     postLogoutToken($this, $this->identityProvider, ['jti' => 'same'])->assertOk();
     postLogoutToken($this, $this->identityProvider, ['jti' => 'same'])
         ->assertStatus(400)
         ->assertJson(['error_description' => 'logout_token [jti] was already used.']);
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []): bool => str_contains($message, 'could not be counted') && $context === ['exception' => RuntimeException::class])->once();
+});
+
+it('still reads the keys for a sender below the rejection limit', function (): void {
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 2);
+    $this->post('/auth/oidc/backchannel-logout')->assertStatus(400);
+
+    postLogoutToken($this, $this->identityProvider)->assertOk();
+});
+
+it('may request the IdP by default when the service is called directly', function (): void {
+    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['sid' => 'direct']), ['typ' => 'logout+jwt']);
+
+    expect(app(BackChannelLogoutService::class)->handle($logoutToken)->sessionId)->toBe('direct');
 });
