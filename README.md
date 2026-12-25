@@ -59,6 +59,7 @@ php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client
 - the configured app time zone (the OIDC tables use UTC);
 - that `session.lifetime` is a whole number and `oidc.cache.store` names a defined store (`host settings`; without a store the discovery checks are skipped);
 - that the session driver keeps sessions on the server (see [Requirements](#requirements));
+- that every middleware group with a Laravel session, such as `api` with Sanctum's `statefulApi()`, also has the logout check (see [Back-channel logout](#back-channel-logout));
 - that the cache store can make each login `state` single-use (a failure for the array driver outside tests);
 - that IdP MFA allowlists have an explicit trust setting, and that required MFA has trusted claims or usable local Fortify enrollment when using the default challenge;
 - when front-channel logout is on, that its route is registered;
@@ -99,7 +100,7 @@ An administrator turns these on in the app, so each change can be permission-che
 | --- | --- | --- |
 | Auto-link (`oidc.auto_link`) | **off** | Opt in per provider. Existing Externa/Excubia installs that always auto-linked must turn auto-link on in their settings UI after migration if they still need email linking. |
 | Verified email (`oidc.require_verified_email`) | **on** | Auto-link and JIT need `email_verified: true`. Per-provider opt-out for IdPs that never send the claim (Entra ID). |
-| Remember-me for SSO (`oidc.remember`) | **off** | A remember cookie would outlive the IdP session and a back-channel logout. |
+| Remember-me for SSO (`oidc.remember`) | **off** | A remember cookie would outlive the IdP session and a back-channel logout. The IdP cannot end a session that the cookie restored, and a logout token without `sub` leaves the cookie valid. |
 | 2FA after SSO | The app's challenge runs when required. Trust in IdP MFA is off by default. | Opt in with `oidc.mfa.trust_provider` and configure the accepted claims for the chosen IdP. |
 
 ### Timestamps are UTC

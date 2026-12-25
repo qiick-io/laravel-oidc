@@ -111,8 +111,9 @@ return [
 
     /*
      * Use Laravel's "remember me" cookie for SSO logins. Off by default: the
-     * IdP session is the long-lived one, and a remember cookie would outlive
-     * a back-channel logout.
+     * IdP session is the long-lived one, and the IdP cannot end a session that
+     * the remember cookie restored: it holds no SSO identity. A logout token
+     * without `sub` does not void the cookie either.
      */
     'remember' => false,
 

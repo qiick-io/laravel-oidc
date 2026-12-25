@@ -22,6 +22,7 @@ use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
 use Qiick\Oidc\Exceptions\OidcException;
+use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
@@ -42,7 +43,8 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  * discovery document and the capabilities it advertises, the JWKS, the
  * signing algorithms, the redirect and logout URIs, the login page, the app time zone,
  * whether the cache store can make each login state single-use, the
- * session lifetime and driver, the front-channel logout setup when it is on, MFA and, in SSO-only mode,
+ * session lifetime and driver, the logout check of every middleware group with a session,
+ * the remember-me cookie, the front-channel logout setup when it is on, MFA and, in SSO-only mode,
  * that a break-glass account exists. It
  * prints the URIs to register at the IdP. With `--write-env` it writes the
  * settings to `.env`, only when no check failed. `--json` prints a machine
@@ -60,6 +62,12 @@ final class ConfigureOidcCommand extends Command
         {--json : Print the report as JSON}';
 
     protected $description = 'Check the OpenID Connect setup against the IdP and print the URIs to register there';
+
+    /** Only the names are needed: the package requires neither illuminate/session nor laravel/sanctum. */
+    private const array SESSION_MIDDLEWARE = [
+        'Illuminate\Session\Middleware\StartSession',
+        'Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful',
+    ];
 
     /**
      * @var list<array{check: string, status: 'ok'|'warning'|'failure', detail: string}>
@@ -110,6 +118,7 @@ final class ConfigureOidcCommand extends Command
 
             $this->checkClient($configuration);
             $this->checkRedirectUri($configuration->redirectUri);
+            $this->checkPostLogoutRedirectUri($configuration->postLogoutRedirectUri);
             $this->checkLoginPage();
             $this->checkTimezone();
 
@@ -124,6 +133,8 @@ final class ConfigureOidcCommand extends Command
             $this->checkRoleMapping();
             $this->checkBreakGlass($breakGlassPolicy, $settings);
             $this->checkSessionDriver();
+            $this->checkSessionMiddleware();
+            $this->checkRememberCookie();
         }
 
         if (! $this->hasFailure() && $this->option('write-env')) {
@@ -427,6 +438,44 @@ final class ConfigureOidcCommand extends Command
         }
 
         $this->record('redirect uri', 'ok', $redirectUri);
+    }
+
+    private function checkPostLogoutRedirectUri(?string $postLogoutRedirectUri): void
+    {
+        if ($postLogoutRedirectUri === null) {
+            return;
+        }
+
+        if (! in_array(parse_url($postLogoutRedirectUri, PHP_URL_SCHEME), ['http', 'https'], true) || ! is_string(parse_url($postLogoutRedirectUri, PHP_URL_HOST))) {
+            $this->record('post-logout uri', 'failure', "[{$postLogoutRedirectUri}] is not an absolute http or https URL. Correct oidc.post_logout_redirect_uri, or leave it empty for the package route.");
+        }
+    }
+
+    /**
+     * A group that reads the Laravel session without the package's check keeps a user signed in
+     * after an IdP logout. Sanctum starts the session inside its own middleware for a SPA.
+     */
+    private function checkSessionMiddleware(): void
+    {
+        foreach (Route::getMiddlewareGroups() as $groupName => $middlewareGroup) {
+            // A middleware can carry parameters after a colon.
+            $middlewareNames = array_map(
+                static fn (mixed $middleware): string => is_string($middleware) ? explode(':', $middleware, 2)[0] : '',
+                is_array($middlewareGroup) ? $middlewareGroup : [],
+            );
+
+            if (array_intersect(self::SESSION_MIDDLEWARE, $middlewareNames) !== [] && ! in_array(EnsureOidcSessionIsActiveMiddleware::class, $middlewareNames, true)) {
+                $this->record('session middleware', 'warning', "The middleware group [{$groupName}] uses the Laravel session without EnsureOidcSessionIsActiveMiddleware: a user the IdP signed out stays signed in there. Add it as the README describes under Back-channel logout.");
+            }
+        }
+    }
+
+    /** A session restored from the cookie has no SSO identity, so no logout token can match it. */
+    private function checkRememberCookie(): void
+    {
+        if (Config::boolean('oidc.remember')) {
+            $this->record('remember me', 'warning', 'oidc.remember is on: the IdP cannot end a session that the remember-me cookie restored, and a logout without sub leaves the cookie valid. Turn it off if an IdP logout must always sign the user out.');
+        }
     }
 
     /**

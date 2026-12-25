@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\RouteCollection;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
+use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 use Qiick\Oidc\Tests\Support\Fortify\FakeFortify;
@@ -744,4 +746,48 @@ it('compares the requested acr values with the advertised ones', function (?stri
     'not advertised' => ['gold', null, null],
     'nothing requested' => [null, ['silver'], null],
     'empty request' => ['', ['silver'], null],
+]);
+
+it('warns about a middleware group that reads the session without the logout check', function (array $middlewareGroup, bool $isWarningExpected): void {
+    FakeIdentityProvider::fake();
+    Route::middlewareGroup('api', $middlewareGroup);
+
+    [$exitCode, $report] = configureOidc();
+    $sessionChecks = collect($report['checks'])->where('check', 'session middleware')->values();
+
+    expect($exitCode)->toBe(0)
+        ->and($sessionChecks)->toHaveCount($isWarningExpected ? 1 : 0);
+
+    if ($isWarningExpected) {
+        expect($sessionChecks[0]['status'])->toBe('warning')
+            ->and($sessionChecks[0]['detail'])->toContain('[api]');
+    }
+})->with([
+    'Sanctum SPA' => [['Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful', 'throttle:api'], true],
+    'own session group' => [[StartSession::class.':custom'], true],
+    'Sanctum SPA with the check' => [['Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful', EnsureOidcSessionIsActiveMiddleware::class], false],
+    'stateless' => [['throttle:api'], false],
+]);
+
+it('warns when the remember-me cookie is on', function (): void {
+    FakeIdentityProvider::fake(configOverrides: ['remember' => true]);
+
+    [$exitCode, $report] = configureOidc();
+
+    expect($exitCode)->toBe(0)
+        ->and(statusesByCheck($report)['remember me'])->toBe('warning');
+});
+
+it('fails for a post-logout URI that is not a web address', function (string $postLogoutRedirectUri, bool $isFailureExpected): void {
+    FakeIdentityProvider::fake(configOverrides: ['post_logout_redirect_uri' => $postLogoutRedirectUri]);
+
+    [$exitCode, $report] = configureOidc();
+
+    expect($exitCode)->toBe($isFailureExpected ? 1 : 0)
+        ->and(statusesByCheck($report)['post-logout uri'] ?? null)->toBe($isFailureExpected ? 'failure' : null);
+})->with([
+    'script' => ['javascript:alert(1)', true],
+    'path' => ['/bye', true],
+    'no host' => ['https:/bye', true],
+    'web address' => ['https://app.example.com/bye', false],
 ]);
