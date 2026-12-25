@@ -230,6 +230,39 @@ $challenge = app(OidcLoginService::class)->login($request, $identity);          
 
 `$identity->claims` holds the validated `id_token` claims plus the userinfo claims (`oidc.userinfo`, on by default). The userinfo `sub` must match the `id_token`, and the signed `id_token` wins any conflict.
 
+### Step-up through SSO
+
+A step-up asks a signed-in user to authenticate again at the IdP before a sensitive action. `StepUpAuthenticationService` is for a component that creates and stores its own `state`, nonce and PKCE verifier, such as `qiick/laravel-access`:
+
+```php
+use Qiick\Oidc\Services\StepUpAuthenticationService;
+
+$stepUp = app(StepUpAuthenticationService::class);
+
+// Start: `state`, `nonce`, `code_challenge` and `code_challenge_method` (S256) are required.
+$url = $stepUp->authorizationUrl($issuer, [
+    'state' => $state,
+    'nonce' => $nonce,
+    'code_challenge' => $codeChallenge,
+    'code_challenge_method' => 'S256',
+    'prompt' => 'login',
+    'max_age' => 0,
+]);
+
+// On the redirect URI, after you matched `state` with this browser and used it up:
+$identity = $stepUp->authenticate($request, $issuer, $code, $codeVerifier, $nonce); // throws an OidcException subclass
+```
+
+The IdP returns to `oidc.redirect_uri`, the same URI as for a login. The package checks the response `iss`, exchanges the code with the configured client authentication, validates the `id_token` and adds the userinfo claims (`oidc.userinfo`). It signs nobody in and writes nothing. **Your app must check the rest before it accepts the action:**
+
+- `issuer` and `subject` are linked to the user who is signed in;
+- `authTime()` is not null and recent. `max_age` only asks the IdP for a fresh login, and `authenticate()` does not know what you asked for;
+- `amr()` or `acr()` proves the strength you need. The three values come from the signed `id_token` only.
+
+`isSsoSession($request->session())` tells whether the current session came from an SSO login.
+
+A settings page can check a new issuer before it stores it: `app(AuthorizationCodeFlowService::class)->assertProviderIsUsable($configuration)` drops the cached discovery document, fetches it again and throws an `OidcException` when the IdP does not answer or cannot be used.
+
 ### Logout
 
 RP-initiated logout also asks the IdP to end its session. Resolve the URL before clearing the local session so the service can read the stored `id_token`. If discovery fails or the provider settings cannot be read, `endSessionUrl()` returns `null` and the app still signs the user out locally.
