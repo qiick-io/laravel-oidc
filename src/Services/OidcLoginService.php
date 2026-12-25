@@ -129,7 +129,7 @@ final readonly class OidcLoginService
             return null;
         }
 
-        $challenge = $this->secondFactorChallenge->challenge($request, $user, shouldRemember: false);
+        $challenge = $this->secondFactorChallenge->challenge($request, $user);
 
         if ($challenge === null) {
             $reason = LoginRefusalReasonEnum::SecondFactorUnavailable;

@@ -143,7 +143,7 @@ function bindSignaculumAppSecondFactor(): void
             return true;
         }
 
-        public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response
+        public function challenge(Request $request, Model&Authenticatable $user): ?Response
         {
             $request->session()->put('login.id', $user->getKey());
 
@@ -162,7 +162,7 @@ function disableSignaculumAppSecondFactor(): void
             return false;
         }
 
-        public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response
+        public function challenge(Request $request, Model&Authenticatable $user): ?Response
         {
             return null;
         }

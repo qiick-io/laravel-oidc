@@ -102,9 +102,9 @@ final readonly class SsoSecondFactorChallengeService implements SecondFactorChal
         return $this->settings->isTwoFactorRequired();
     }
 
-    public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response
+    public function challenge(Request $request, Model&Authenticatable $user): ?Response
     {
-        return (new FortifySecondFactorChallengeService(isRequiredByDefault: true))->challenge($request, $user, $shouldRemember);
+        return (new FortifySecondFactorChallengeService(isRequiredByDefault: true))->challenge($request, $user);
     }
 }
 ```

@@ -40,7 +40,7 @@ function bindAppSecondFactor(bool $isRequired = true, bool $hasSecondFactor = tr
             return $this->isRequired;
         }
 
-        public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response
+        public function challenge(Request $request, Model&Authenticatable $user): ?Response
         {
             if (! $this->hasSecondFactor) {
                 return null;
