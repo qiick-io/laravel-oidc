@@ -24,6 +24,7 @@ use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Qiick\Oidc\Console\Commands\CheckOidcCommand;
@@ -47,6 +48,7 @@ use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
 use Qiick\Oidc\Repositories\ConfigSsoSettingsRepository;
+use Qiick\Oidc\Services\AuthorizationCodeExchangeService;
 use Qiick\Oidc\Services\AuthorizationCodeFlowService;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
@@ -168,13 +170,18 @@ final class OidcServiceProvider extends ServiceProvider
             trustedAudiences: $this->stringList($app, 'oidc.id_token.trusted_audiences'),
         ));
 
-        $this->app->bind(AuthorizationCodeFlowService::class, fn (Application $app): AuthorizationCodeFlowService => new AuthorizationCodeFlowService(
-            configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
+        $this->app->bind(AuthorizationCodeExchangeService::class, fn (Application $app): AuthorizationCodeExchangeService => new AuthorizationCodeExchangeService(
             discovery: $app->make(DiscoveryService::class),
             identityProviderHttp: $app->make(IdentityProviderHttpService::class),
             idTokenValidator: $app->make(IdTokenValidatorService::class),
             userinfo: $app->make(UserinfoService::class),
             shouldFetchUserinfo: $this->config($app)->boolean('oidc.userinfo', true),
+        ));
+
+        $this->app->bind(AuthorizationCodeFlowService::class, fn (Application $app): AuthorizationCodeFlowService => new AuthorizationCodeFlowService(
+            configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
+            discovery: $app->make(DiscoveryService::class),
+            codeExchange: $app->make(AuthorizationCodeExchangeService::class),
             leewaySeconds: $this->leewaySeconds($app),
             isRequestedAcrRequired: $this->config($app)->boolean('oidc.mfa.require_requested_acr', false),
             cache: $this->cacheStore($app),
@@ -553,8 +560,9 @@ final class OidcServiceProvider extends ServiceProvider
         if ($shouldSchedulePruning) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
                 $schedule->command('oidc:prune-logout-revocations')
-                    // Read when the schedule runs: an administrator may have turned SSO on since boot.
-                    ->when(fn (): bool => $this->app->make(SsoSettingsContract::class)->isEnabled())
+                    // Also while SSO is off: the rows hold personal data and must not outlive their expiry.
+                    // An app that never migrated the table has nothing to prune.
+                    ->when(static fn (): bool => Schema::hasTable((new OidcLogoutRevocation)->getTable()))
                     ->hourly()
                     ->onOneServer()
                     ->withoutOverlapping();
