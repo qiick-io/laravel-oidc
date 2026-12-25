@@ -65,12 +65,16 @@ final readonly class DiscoveryDocumentData
     }
 
     /**
-     * Rebuilds the value from the cached array written by toArray().
+     * Rebuilds the value from the cached array written by toArray(). A newer
+     * release that shares the cache (a rollback, a rolling deploy) may have
+     * written fields this one does not know: they are left out.
      *
      * @param  array<string, mixed>  $attributes
      */
     public static function fromArray(array $attributes): self
     {
+        $attributes = array_filter($attributes, static fn (string $name): bool => property_exists(self::class, $name), ARRAY_FILTER_USE_KEY);
+
         /** @var array{issuer: string, authorizationEndpoint: string, tokenEndpoint: string, jwksUri: string, userinfoEndpoint: ?string, endSessionEndpoint: ?string, idTokenSigningAlgorithms: list<string>, isAuthorizationResponseIssuerSupported: bool, isFrontChannelLogoutSupported?: bool, isFrontChannelLogoutSessionSupported?: bool, isBackChannelLogoutSupported?: bool, isBackChannelLogoutSessionSupported?: bool, acrValuesSupported?: ?list<string>, isClaimsParameterSupported?: bool} $attributes */
         return new self(...$attributes);
     }

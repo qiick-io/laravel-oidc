@@ -376,3 +376,12 @@ it('keeps the capabilities through the cache and rebuilds a document cached with
         ->and($cachedByAnOlderRelease->acrValuesSupported)->toBeNull()
         ->and($cachedByAnOlderRelease->issuer)->toBe($discovery->issuer);
 });
+
+it('ignores a field that a newer release added to the cached document', function (): void {
+    fakeProvider();
+    $configuration = app(ProviderConfigurationRepositoryContract::class)->configuration();
+    $discoveryDocument = app(DiscoveryService::class)->discover($configuration);
+
+    expect(DiscoveryDocumentData::fromArray([...$discoveryDocument->toArray(), 'isSomethingNewSupported' => true]))
+        ->toEqual($discoveryDocument);
+});
