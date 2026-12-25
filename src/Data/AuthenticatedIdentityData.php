@@ -25,7 +25,8 @@ final readonly class AuthenticatedIdentityData
      *
      * @param  array<array-key, mixed>  $claims  verified claims plus permitted UserInfo claims
      * @param  bool  $isRequestedAuthenticationContextMet  false when the login asked for an `acr` and the
-     *                                                     id_token has none of the requested values
+     *                                                     id_token has none of the requested values, and always for a
+     *                                                     step-up, where the package does not know what was asked: read acr()
      * @param  int|null  $callbackStartedAt  the RP clock at the start of the callback, for logout ordering
      */
     public function __construct(

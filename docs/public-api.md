@@ -18,10 +18,11 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Contracts\UserProvisioningContract` | implemented by the app (an app binds its own) |
 | `Repositories\ConfigProviderConfigurationRepository` | default repository; an app may wrap it |
 | `Repositories\ConfigSsoSettingsRepository` | default SSO settings (the config defaults); an app may wrap it |
-| `Services\AuthorizationCodeFlowService` | `redirect()`, `handleCallback()` |
+| `Services\AuthorizationCodeFlowService` | `redirect()`, `handleCallback()`, `assertProviderIsUsable()` |
 | `Services\OidcLoginService` | `login()` |
 | `Services\RpInitiatedLogoutService` | `endSessionUrl()` |
 | `Services\SsoOnlyModeService` | `loginOptions()`, `canUseLocalLogin()` |
+| `Services\StepUpAuthenticationService` | `authorizationUrl()`, `authenticate()`, `isSsoSession()` |
 | `Services\SsoLoginAuthorizationService` | `recordSecondFactor()`, called by an app's own `SecondFactorChallengeContract` right before the `Auth::login()` that ends its challenge |
 | `Services\UserLinkingService` | `resolve()`; apps construct it with named arguments |
 | `Services\EloquentUserProvisioningService` | default `UserProvisioningContract` |
