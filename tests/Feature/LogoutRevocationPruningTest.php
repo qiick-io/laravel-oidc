@@ -9,7 +9,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
-use Qiick\Oidc\Contracts\SsoSettingsContract;
+use Illuminate\Support\Facades\Schema;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 
@@ -116,7 +116,7 @@ it('keeps a revocation refreshed after the batch selected it', function (): void
     expect(OidcLogoutRevocation::query()->whereKey($revocation->id)->exists())->toBeTrue();
 });
 
-it('schedules pruning with its schedule flag and runs it only while SSO is on', function (bool $isOidcEnabled, bool $isScheduleEnabled, bool $shouldPrune): void {
+it('schedules pruning with its schedule flag, whether SSO is on or off', function (bool $isOidcEnabled, bool $isScheduleEnabled, bool $shouldPrune): void {
     Config::set([
         'oidc.enabled' => $isOidcEnabled,
         'oidc.backchannel_logout.schedule' => $isScheduleEnabled,
@@ -141,20 +141,15 @@ it('schedules pruning with its schedule flag and runs it only while SSO is on', 
 })->with([
     'both enabled' => [true, true, true],
     'schedule disabled' => [true, false, false],
-    'OIDC disabled' => [false, true, false],
+    'OIDC disabled' => [false, true, true],
 ]);
 
-it('reads the SSO switch for pruning when the schedule runs, not at boot', function (): void {
-    Config::set(['oidc.enabled' => false, 'oidc.backchannel_logout.schedule' => true]);
+it('does not prune in an app without the table', function (): void {
     $prune = collect(app(Schedule::class)->events())
         ->first(fn (Event $event): bool => str_contains($event->command ?? '', 'oidc:prune-logout-revocations'));
+    Schema::shouldReceive('hasTable')->with('oidc_logout_revocations')->andReturnFalse();
+
     expect($prune?->filtersPass(app()))->toBeFalse();
-
-    $settings = Mockery::mock(SsoSettingsContract::class);
-    $settings->shouldReceive('isEnabled')->andReturn(true);
-    app()->instance(SsoSettingsContract::class, $settings);
-
-    expect($prune->filtersPass(app()))->toBeTrue();
 });
 
 it('falls back to batches of 1000, and of at least 1, for an unusable --chunk', function (string $chunk): void {

@@ -24,6 +24,7 @@ use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Qiick\Oidc\Console\Commands\CheckOidcCommand;
@@ -559,8 +560,9 @@ final class OidcServiceProvider extends ServiceProvider
         if ($shouldSchedulePruning) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
                 $schedule->command('oidc:prune-logout-revocations')
-                    // Read when the schedule runs: an administrator may have turned SSO on since boot.
-                    ->when(fn (): bool => $this->app->make(SsoSettingsContract::class)->isEnabled())
+                    // Also while SSO is off: the rows hold personal data and must not outlive their expiry.
+                    // An app that never migrated the table has nothing to prune.
+                    ->when(static fn (): bool => Schema::hasTable((new OidcLogoutRevocation)->getTable()))
                     ->hourly()
                     ->onOneServer()
                     ->withoutOverlapping();

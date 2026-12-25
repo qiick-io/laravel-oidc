@@ -2,6 +2,12 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## 1.0.0-rc.8 (from 1.0.0-rc.7)
+
+Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No database migration is required.
+
+- **Turning SSO off.** Every user who signed in through SSO is now signed out on their next request once SSO is off, including the administrator who turned it off. Say so next to the switch in your settings page. A test that puts an SSO identity in the session must also turn SSO on. The hourly `oidc:prune-logout-revocations` now also runs while SSO is off.
+
 ## 1.0.0-rc.7 (from 1.0.0-rc.6)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No database migration is required.
