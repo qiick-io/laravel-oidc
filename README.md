@@ -59,6 +59,7 @@ php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client
 - the configured app time zone (the OIDC tables use UTC);
 - that `session.lifetime` is a whole number and `oidc.cache.store` names a defined store (`host settings`; without a store the discovery checks are skipped);
 - that the session driver keeps sessions on the server (see [Requirements](#requirements));
+- that every middleware group with a Laravel session, such as `api` with Sanctum's `statefulApi()`, also has the logout check (see [Back-channel logout](#back-channel-logout));
 - that the cache store can make each login `state` single-use (a failure for the array driver outside tests);
 - that IdP MFA allowlists have an explicit trust setting, and that required MFA has trusted claims or usable local Fortify enrollment when using the default challenge;
 - when front-channel logout is on, that its route is registered;
@@ -99,7 +100,7 @@ An administrator turns these on in the app, so each change can be permission-che
 | --- | --- | --- |
 | Auto-link (`oidc.auto_link`) | **off** | Opt in per provider. Existing Externa/Excubia installs that always auto-linked must turn auto-link on in their settings UI after migration if they still need email linking. |
 | Verified email (`oidc.require_verified_email`) | **on** | Auto-link and JIT need `email_verified: true`. Per-provider opt-out for IdPs that never send the claim (Entra ID). |
-| Remember-me for SSO (`oidc.remember`) | **off** | A remember cookie would outlive the IdP session and a back-channel logout. |
+| Remember-me for SSO | **never** | The IdP cannot end a session that a remember cookie restored, and a logout token without `sub` leaves the cookie valid. |
 | 2FA after SSO | The app's challenge runs when required. Trust in IdP MFA is off by default. | Opt in with `oidc.mfa.trust_provider` and configure the accepted claims for the chosen IdP. |
 
 ### Timestamps are UTC
@@ -151,6 +152,8 @@ The identity key is (`issuer`, `sub`), stored in `user_identities`. On each logi
 3. Otherwise, with provisioning on, a new user is created if the email domain is in `oidc.allowed_domains` (empty allows all). An existing account with that email is never duplicated.
 4. Otherwise the login is refused.
 
+An address with an internationalised domain is stored with the domain in its ASCII form: `anna@müller.example` becomes `anna@xn--mller-kva.example`. An existing local account matches in either spelling, and so does `oidc.allowed_domains`. The part before the `@` must be ASCII.
+
 Users with `false` in `oidc.users.active_column` (for example `is_active`) are always refused. The default JIT provisioning fills `name` (the `name` claim, else `given_name` + `family_name`), `email`, an unusable random password and `email_verified_at`. Apps with `first_name` / `last_name` columns use `$identity->personName()`: it returns `given_name` / `family_name`, or `name` split with the last word as the family name. Apps with other columns or a default role bind their own provisioning:
 
 ```php
@@ -175,7 +178,7 @@ Off by default (`oidc.roles.enabled`). At every SSO login, before the user is si
 
 - Only the app roles that appear as values of `map` are ever granted or revoked. Every other local role is left alone.
 - `super-admin`, the `forbidden` roles and the `oidc.break_glass.roles` are never granted, even when mapped, and never revoked, so the break-glass admin stays local and the IdP cannot open SSO-only mode.
-- The organisation ID must exactly match a membership's `id` after converting integer claim IDs to strings. A user missing from the configured organisation loses the mapped roles. Without the claim in the login, local roles stay as they are.
+- The organisation ID must exactly match a membership's `id` after converting integer claim IDs to strings. A user missing from the configured organisation loses the mapped roles. Without a readable claim in the login, the assigned roles stay as they are and one warning is logged. If your IdP leaves the claim out for a user who has no roles, it cannot take away the last role: remove that role in the app.
 - For an IdP with a flat role or group list, set `claim` to its path (Keycloak `realm_access.roles`, Entra ID `roles`) and leave `organisation` null. Zitadel's `urn:zitadel:iam:org:project:roles` map (role name → org ids) is also accepted: the map keys are the role names. When Zitadel asserts project roles it also puts the project id in the id_token `aud`; add that project id to `oidc.id_token.trusted_audiences`.
 
 The default `RoleSynchronizationContract` calls spatie/laravel-permission's `hasRole` / `assignRole` / `removeRole`. A mapped role missing in the app is skipped with a warning. Apps using Spatie teams must establish the correct team context before role synchronization or bind their own `RoleSynchronizationContract` to scope role changes.
@@ -231,6 +234,39 @@ $challenge = app(OidcLoginService::class)->login($request, $identity);          
 
 `$identity->claims` holds the validated `id_token` claims plus the userinfo claims (`oidc.userinfo`, on by default). The userinfo `sub` must match the `id_token`, and the signed `id_token` wins any conflict.
 
+### Step-up through SSO
+
+A step-up asks a signed-in user to authenticate again at the IdP before a sensitive action. `StepUpAuthenticationService` is for a component that creates and stores its own `state`, nonce and PKCE verifier, such as `qiick/laravel-access`:
+
+```php
+use Qiick\Oidc\Services\StepUpAuthenticationService;
+
+$stepUp = app(StepUpAuthenticationService::class);
+
+// Start: `state`, `nonce`, `code_challenge` and `code_challenge_method` (S256) are required.
+$url = $stepUp->authorizationUrl($issuer, [
+    'state' => $state,
+    'nonce' => $nonce,
+    'code_challenge' => $codeChallenge,
+    'code_challenge_method' => 'S256',
+    'prompt' => 'login',
+    'max_age' => 0,
+]);
+
+// On the redirect URI, after you matched `state` with this browser and used it up:
+// $expectedSubject is `user_identities.subject` of the signed-in user at this issuer, never a value from the request.
+$identity = $stepUp->authenticate($request, $issuer, $expectedSubject, $code, $codeVerifier, $nonce); // throws an OidcException subclass
+```
+
+The IdP returns to `oidc.redirect_uri`, the same URI as for a login. The package checks the response `iss`, exchanges the code with the configured client authentication, validates the `id_token`, refuses another `sub` than the expected one and adds the userinfo claims (`oidc.userinfo`). It signs nobody in and writes nothing. **Your app must check the rest before it accepts the action:**
+
+- `authTime()` is not null and recent. `max_age` only asks the IdP for a fresh login, and `authenticate()` does not know what you asked for;
+- `amr()` or `acr()` proves the strength you need. They hold what the IdP returned, not what you asked for: an IdP may ignore `acr_values`. The three values come from the signed `id_token` only.
+
+`isSsoSession($request->session())` tells whether the current session came from an SSO login.
+
+A settings page can check a new issuer before it stores it: `app(AuthorizationCodeFlowService::class)->assertProviderIsUsable($configuration)` drops the cached discovery document, fetches it again and throws an `OidcException` when the IdP does not answer or cannot be used.
+
 ### Logout
 
 RP-initiated logout also asks the IdP to end its session. Resolve the URL before clearing the local session so the service can read the stored `id_token`. If discovery fails or the provider settings cannot be read, `endSessionUrl()` returns `null` and the app still signs the user out locally.
@@ -258,6 +294,8 @@ The endpoint records the logout in `oidc_logout_revocations` and answers `200` a
 - With `sid`, logout ends sessions with that issuer and SID. When the logout also has `sub`, it ends sessions without a SID for that issuer and subject if they were authenticated at or before the logout.
 - With `sub` alone, logout ends every session for that issuer and subject authenticated at or before the logout.
 
+**Turning SSO off signs out every SSO user on their next request**, including the administrator who turned it off if they signed in through SSO. The endpoint answers `404` while SSO is off, so the IdP could no longer end those sessions. Local sessions stay. Settings that cannot be read are not a decision to turn SSO off and sign nobody out.
+
 Add `Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware` to every other middleware group that authenticates using the Laravel session. Place it directly after `StartSession`, as the package does in `web`. Laravel's priority list also moves it ahead of `auth` and of every other middleware on that list. It cannot move it ahead of your own unlisted middleware, so one that stands before the check in the group still sees the user of an ended session. For a Sanctum SPA with `$middleware->statefulApi()` in `bootstrap/app.php`, add `$middleware->api(append: [EnsureOidcSessionIsActiveMiddleware::class])` in the same middleware configuration callback.
 
 Send the token as the form parameter `logout_token` in the request body. A token in the query string is refused, because it would end up in access logs.
@@ -276,7 +314,7 @@ An OIDC session request without a cache hit performs one or two indexed lookups 
 
 A logout row, including one with only a session ID, stays active for at least the Laravel `session.lifetime` in effect when it is written. The row can live longer to satisfy `oidc.backchannel_logout.revocation_ttl_seconds` or to cover the logout token's expiry plus the greater of 120 seconds and the JWT clock leeway. The application chooses its database retention ceiling through `oidc.backchannel_logout.max_retention_seconds`. It defaults to 30 days. Increase it only to cover longer sessions or replay windows required by the application. With `oidc.enabled=true`, the package refuses to boot if `session.lifetime` exceeds the ceiling. The runtime session check also ends OIDC sessions if their configured lifetime exceeds the ceiling, including when a custom provider repository enables SSO. The logout endpoint refuses tokens whose replay window exceeds the ceiling. Each cache entry expires within 24 hours, and the database can still revoke a session after its cache entry expires.
 
-When `oidc.enabled` is true, the package schedules `oidc:prune-logout-revocations` hourly with `onOneServer()` and `withoutOverlapping()`. Run Laravel's scheduler and configure a shared scheduler cache if you run it on several servers. Set `oidc.backchannel_logout.schedule` to `false` if your app schedules the command itself. Run `php artisan oidc:prune-logout-revocations --dry-run` to see how many rows are eligible.
+The package schedules `oidc:prune-logout-revocations` hourly with `onOneServer()` and `withoutOverlapping()`. It also runs while SSO is off, so stored logouts never outlive their expiry. Run Laravel's scheduler and configure a shared scheduler cache if you run it on several servers. Set `oidc.backchannel_logout.schedule` to `false` if your app schedules the command itself. Run `php artisan oidc:prune-logout-revocations --dry-run` to see how many rows are eligible.
 
 The model is also `MassPrunable`, so `model:prune` uses the same eligibility rules. A missed run only leaves extra rows.
 
@@ -353,7 +391,6 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | --- | --- | --- |
 | `oidc.allowed_domains` | `[]` | JIT only for these email domains; empty allows all. |
 | `oidc.require_verified_email` | `true` | Auto-link and JIT need `email_verified: true` (**on by default**, Decision Luca, 2026-11-13). Turn off only for an IdP whose emails the organisation controls (Entra ID sends no `email_verified`). |
-| `oidc.remember` | `false` | Use the remember-me cookie for SSO logins (**off by default**; a remember cookie would outlive IdP logout). |
 | `oidc.home` / `oidc.login_url` | `/` / `/login` | Where a successful and a failed SSO login land. Each must be a path on this app (one leading slash, no host). A new Laravel app has no `/login` route: set `oidc.login_url` to the login page your app has (`oidc:check` warns when no route matches). |
 | `oidc.users.model` | `null` | The user model; `null` uses `auth.providers.users.model`. |
 | `oidc.users.table` / `email_column` / `active_column` | `users` / `email` / `null` | The users table, its email column and an optional boolean "active" column. |
@@ -361,7 +398,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.roles.*` | disabled | Role mapping, see above. |
 | `oidc.mfa.required` / `trust_provider` / `amr_values` / `acr_values` / `request_acr_values` | `false` / `false` / `[]` / `[]` / `null` | Second factor, see above. |
 | `oidc.mfa.max_age` / `require_requested_acr` | `null` / `false` | Recent login and strict `acr`, see "Second factor (MFA)". |
-| `oidc.post_logout_redirect_uri` | `null` | `null` means the package return route `{APP_URL}/auth/oidc/logged-out`, which checks the logout `state`. Sent on RP-initiated logout. |
+| `oidc.post_logout_redirect_uri` | `null` | `null` means the package return route `{APP_URL}/auth/oidc/logged-out`, which checks the logout `state`. Sent on RP-initiated logout. Must be an absolute http or https URL; another value is left out with a warning, and the user then stays on the IdP's page. |
 | `oidc.logout.redirect_to` | `/` | Where the post-logout return route sends the browser: a path on this app (one leading slash, no host). |
 | `oidc.userinfo` | `true` | Merge the userinfo claims into the identity. |
 | `oidc.routes.enabled` / `prefix` / `middleware` | `true` / `auth/oidc` / `['web', 'guest']` | The package routes; `middleware` applies to redirect and callback. |
@@ -413,7 +450,6 @@ The package ships no UI. An app that edits SSO in an admin page (Externa and Exc
 | Trusted audiences | `oidc.id_token.trusted_audiences` | list of strings |
 | Clock leeway | `oidc.id_token.leeway_seconds` | seconds, 0 to 300 |
 | Fetch userinfo | `oidc.userinfo` | boolean |
-| Remember-me for SSO | `oidc.remember` | boolean; warn that the cookie outlives a logout |
 | Front-channel logout | `oidc.frontchannel_logout.enabled` | boolean; show the front-channel URI to copy when on |
 
 Next to a field, the UI can say "not supported by this IdP" from the capabilities `oidc:configure --json` reports under `identity_provider_capabilities` (for example `acr_values_supported` for the `acr` fields, `frontchannel_logout_session_supported` for front-channel logout). These hints never block saving.

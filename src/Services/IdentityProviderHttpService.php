@@ -110,7 +110,8 @@ final readonly class IdentityProviderHttpService
 
     /**
      * `0` keeps the historical "no limit" meaning by mapping onto a 24-hour
-     * ceiling, so outbound's ≥1s / ≤limits contract still holds.
+     * ceiling, so outbound's ≥1s / ≤limits contract still holds. A larger value
+     * gets the same ceiling.
      */
     public static function resolveTimeoutSeconds(int $configuredSeconds): int
     {
@@ -118,7 +119,7 @@ final readonly class IdentityProviderHttpService
             return 86_400;
         }
 
-        return max(1, $configuredSeconds);
+        return min(86_400, max(1, $configuredSeconds));
     }
 
     /**

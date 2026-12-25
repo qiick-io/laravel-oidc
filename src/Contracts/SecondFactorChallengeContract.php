@@ -31,7 +31,8 @@ interface SecondFactorChallengeContract
      * SsoLoginAuthorizationService::recordSecondFactor() right before that
      * Auth::login(), or the login is refused. Return null when the challenge
      * cannot be started. When this contract required MFA, the package logs
-     * and refuses that login.
+     * and refuses that login. The challenge must not set a remember-me cookie:
+     * the IdP could not end a session restored from it.
      */
-    public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response;
+    public function challenge(Request $request, Model&Authenticatable $user): ?Response;
 }

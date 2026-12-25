@@ -8,6 +8,7 @@ use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
@@ -191,7 +192,7 @@ final readonly class UserLinkingService
     {
         $domain = Str::afterLast($email, '@');
 
-        if ($this->allowedDomains !== [] && ! in_array($domain, $this->allowedDomains, true)) {
+        if ($this->allowedDomains !== [] && ! in_array($domain, array_map($this->asciiDomain(...), $this->allowedDomains), true)) {
             throw new LoginRefusedException(LoginRefusalReasonEnum::DomainNotAllowed);
         }
 
@@ -263,7 +264,9 @@ final readonly class UserLinkingService
 
     /**
      * The lower-cased email claim, checked against `email_verified` (OIDC Core
-     * 5.1).
+     * 5.1). An internationalised domain is returned in its ASCII form (RFC 5891
+     * A-labels): one spelling per mailbox, which no database collation can
+     * confuse with an unaccented domain.
      *
      * @throws LoginRefusedException
      */
@@ -277,7 +280,11 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::EmailNotReleased);
         }
 
-        if (filter_var(trim($email), FILTER_VALIDATE_EMAIL) === false) {
+        $email = mb_strtolower(trim($email));
+        $asciiDomain = $this->asciiDomain(Str::afterLast($email, '@'));
+        $email = Str::contains($email, '@') ? Str::beforeLast($email, '@').'@'.$asciiDomain : $email;
+
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             throw new LoginRefusedException(LoginRefusalReasonEnum::EmailMissing);
         }
 
@@ -285,7 +292,26 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::EmailNotVerified);
         }
 
-        return mb_strtolower(trim($email));
+        return $email;
+    }
+
+    /**
+     * The A-label form of an internationalised domain, or the domain as it is. Nontransitional
+     * processing keeps `straße` and `strasse` apart, which are different owners. A spelling
+     * that only maps to another domain, such as full-width letters, stays as it is and fails
+     * the email check.
+     */
+    private function asciiDomain(string $domain): string
+    {
+        // idn_to_ascii() throws on an empty domain and answers false for one it cannot convert.
+        $asciiDomain = $domain === '' ? $domain : (idn_to_ascii($domain, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $domain);
+
+        return $this->unicodeDomain($asciiDomain) === $domain ? $asciiDomain : $domain;
+    }
+
+    private function unicodeDomain(string $asciiDomain): string
+    {
+        return $asciiDomain === '' ? $asciiDomain : (idn_to_utf8($asciiDomain, IDNA_NONTRANSITIONAL_TO_UNICODE) ?: $asciiDomain);
     }
 
     /**
@@ -318,6 +344,7 @@ final readonly class UserLinkingService
      * Case-insensitive lookup with a literal LIKE pattern. An explicit escape
      * character keeps backslashes literal on all engines. The final PHP
      * comparison protects the match from collations that also ignore accents.
+     * A local address may spell an internationalised domain either way.
      */
     private function findUserByEmail(string $email): (Model&Authenticatable)|null
     {
@@ -330,14 +357,21 @@ final readonly class UserLinkingService
 
         $query = $users->getQuery();
         $operator = $query->getGrammar() instanceof PostgresGrammar ? 'ilike' : 'like';
-        $pattern = strtr($email, ['!' => '!!', '%' => '!%', '_' => '!_']);
-        $users->where($this->emailColumn, $operator, new Expression("? escape '!'"));
-        $query->addBinding($pattern, 'where');
+        $unicodeSpelling = Str::beforeLast($email, '@').'@'.$this->unicodeDomain(Str::afterLast($email, '@'));
+        // Keyed by itself, so an ASCII domain is looked up once.
+        $spellings = [$email => $email, $unicodeSpelling => $unicodeSpelling];
+        $users->where(function (Builder $anySpelling) use ($spellings, $operator): void {
+            foreach ($spellings as $spelling) {
+                $pattern = strtr($spelling, ['!' => '!!', '%' => '!%', '_' => '!_']);
+                $anySpelling->orWhere($this->emailColumn, $operator, new Expression("? escape '!'"));
+                $anySpelling->getQuery()->addBinding($pattern, 'where');
+            }
+        });
 
         $matchingUsers = $users
             ->get()
             ->filter(fn (Model $candidate): bool => is_string($candidateEmail = $candidate->getAttribute($this->emailColumn))
-                && mb_strtolower($candidateEmail) === $email);
+                && in_array(mb_strtolower($candidateEmail), $spellings, true));
 
         if ($matchingUsers->count() > 1) {
             throw new LoginRefusedException(LoginRefusalReasonEnum::AmbiguousLocalEmail);

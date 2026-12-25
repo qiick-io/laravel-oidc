@@ -2,6 +2,19 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## 1.0.0-rc.8 (from 1.0.0-rc.7)
+
+Before you update, delete `remember` from `config/oidc.php` and from any code that sets `oidc.remember`. If your app has its own `SecondFactorChallengeContract`, change its signature as described below. Clear the configuration cache with `php artisan config:clear` too, because a cache built with rc.7 holds the key even if your app never set it. Then run `composer update qiick/laravel-oidc` and `php artisan oidc:check`, and rebuild the configuration cache. No database migration is required.
+
+- **`oidc.remember` is removed.** An SSO login never sets the remember-me cookie. The IdP cannot end a session that this cookie restored, and a logout token without `sub` leaves the cookie valid. A config that still has the key stops the boot, whatever its value: `oidc.remember was removed`. If only an old configuration cache causes this, delete `bootstrap/cache/config.php`. "Remember me" on local logins stays.
+- **If `oidc.remember` was on,** the cookies already set stay valid until they expire (400 days by default). End them once by setting `remember_token` to `null` for every user that has a row in `user_identities`. This also ends the "remember me" of their local logins. Open sessions that such a cookie restored last until they expire.
+- **`SecondFactorChallengeContract::challenge()` has no `$shouldRemember` parameter any more.** An app class that still requires it stops with a PHP fatal error (`must be compatible with`) when it is loaded. Remove the parameter from your class and from calls to `FortifySecondFactorChallengeService::challenge()`. To change your class before the update, write `bool $shouldRemember = false`: that signature works with rc.7 and rc.8, and you can remove it later. Never set a remember-me cookie in your own challenge.
+- **Role mapping logs a missing claim.** When the login has no readable `oidc.roles.claim`, the assigned roles stay as before, and one warning now names the configured claim. If you see it at every login, check the scopes and the claim name. If your IdP leaves the claim out for a user who has no roles, remove the last role in the app.
+- **Turning SSO off.** Every user who signed in through SSO is now signed out on their next request once SSO is off, including the administrator who turned it off. Say so next to the switch in your settings page. A test that puts an SSO identity in the session must also turn SSO on. The hourly `oidc:prune-logout-revocations` now also runs while SSO is off.
+- **Post-logout redirect URI.** `oidc.post_logout_redirect_uri` must be an absolute http or https URL, the one registered at the IdP. For any other value `oidc:check` fails, and the logout request leaves it out, so the user stays on the IdP's page. Leave it `null` to use the package route.
+- **Other middleware groups with a session.** `oidc:check` and `oidc:configure` warn when a group such as `api` with Sanctum's `statefulApi()` lacks `EnsureOidcSessionIsActiveMiddleware`. A user the IdP signed out stays signed in there. Add the middleware directly after `StartSession`, or for `statefulApi()` as the README describes under "Back-channel logout".
+- **Internationalised email domains.** Auto-link and provisioning now accept an address such as `anna@müller.example`, which they refused before. A new user is stored with the ASCII form of the domain, `anna@xn--mller-kva.example`. If your app compares or displays such addresses, expect that form. Existing local accounts and `oidc.allowed_domains` match in either spelling.
+
 ## 1.0.0-rc.7 (from 1.0.0-rc.6)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No database migration is required.

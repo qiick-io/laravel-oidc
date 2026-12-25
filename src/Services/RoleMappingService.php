@@ -6,6 +6,7 @@ namespace Qiick\Oidc\Services;
 
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Log;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 
@@ -18,7 +19,7 @@ use Qiick\Oidc\Data\AuthenticatedIdentityData;
  *   revoked (the allowlist); local roles outside it are never touched;
  * - `super-admin` and the configured forbidden roles are never granted, even
  *   when mapped, and never revoked, so the break-glass admin stays local;
- * - without the claim in the login, nothing changes.
+ * - without a readable claim in the login, nothing changes and a warning is logged.
  *
  * The claim is either a flat list of role names, or (with `organisation`)
  * Signaculum's `orgs` list, matched against the configured immutable organisation ID.
@@ -55,6 +56,10 @@ final readonly class RoleMappingService
         $identityProviderRoles = $this->identityProviderRoles($identity->claims);
 
         if ($identityProviderRoles === null) {
+            Log::warning('OIDC role mapping found no readable role claim in the login. The assigned roles stay as they are.', [
+                'claim' => $this->claimPath,
+            ]);
+
             return null;
         }
 

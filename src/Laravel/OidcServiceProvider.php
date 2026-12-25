@@ -24,6 +24,7 @@ use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use InvalidArgumentException;
 use Qiick\Oidc\Console\Commands\CheckOidcCommand;
@@ -47,6 +48,7 @@ use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
 use Qiick\Oidc\Repositories\ConfigSsoSettingsRepository;
+use Qiick\Oidc\Services\AuthorizationCodeExchangeService;
 use Qiick\Oidc\Services\AuthorizationCodeFlowService;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
@@ -168,13 +170,18 @@ final class OidcServiceProvider extends ServiceProvider
             trustedAudiences: $this->stringList($app, 'oidc.id_token.trusted_audiences'),
         ));
 
-        $this->app->bind(AuthorizationCodeFlowService::class, fn (Application $app): AuthorizationCodeFlowService => new AuthorizationCodeFlowService(
-            configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
+        $this->app->bind(AuthorizationCodeExchangeService::class, fn (Application $app): AuthorizationCodeExchangeService => new AuthorizationCodeExchangeService(
             discovery: $app->make(DiscoveryService::class),
             identityProviderHttp: $app->make(IdentityProviderHttpService::class),
             idTokenValidator: $app->make(IdTokenValidatorService::class),
             userinfo: $app->make(UserinfoService::class),
             shouldFetchUserinfo: $this->config($app)->boolean('oidc.userinfo', true),
+        ));
+
+        $this->app->bind(AuthorizationCodeFlowService::class, fn (Application $app): AuthorizationCodeFlowService => new AuthorizationCodeFlowService(
+            configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
+            discovery: $app->make(DiscoveryService::class),
+            codeExchange: $app->make(AuthorizationCodeExchangeService::class),
             leewaySeconds: $this->leewaySeconds($app),
             isRequestedAcrRequired: $this->config($app)->boolean('oidc.mfa.require_requested_acr', false),
             cache: $this->cacheStore($app),
@@ -234,7 +241,6 @@ final class OidcServiceProvider extends ServiceProvider
             authorizations: $app->make(SsoLoginAuthorizationService::class),
             auth: $app->make(AuthFactory::class),
             events: $app->make(Dispatcher::class),
-            shouldRemember: $this->config($app)->boolean('oidc.remember'),
             guardName: $this->optionalString($app, 'auth.defaults.guard') ?? 'web',
         ));
 
@@ -345,7 +351,7 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
-     * Config keys renamed during the betas are no longer read in 1.0. A config
+     * Config keys renamed or removed before 1.0 are no longer read. A config
      * that still sets one stops the boot, because ignoring it could silently
      * turn a security setting off (`only => true` would leave SSO-only mode off).
      *
@@ -360,6 +366,10 @@ final class OidcServiceProvider extends ServiceProvider
      */
     public static function refuseRemovedKeys(array $configured): void
     {
+        if (Arr::has($configured, 'remember')) {
+            throw new InvalidArgumentException('oidc.remember was removed: an SSO login never sets the remember-me cookie. Delete the key from config/oidc.php (see UPGRADING.md).');
+        }
+
         // Renamed during the betas and removed in 1.0, previous name => current
         // name under `oidc.`; UPGRADING.md lists them.
         $removedKeys = [
@@ -511,14 +521,16 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
-     * The first host setting the package cannot work with. The boot throws it when the config turns
-     * SSO on; `oidc:check` reports it in every state, before someone turns SSO on.
+     * The first removed key or host setting the package cannot work with. The boot throws it when
+     * the config turns SSO on; `oidc:check` reports it in every state, before someone turns SSO on.
      *
      * @internal
      */
     public static function hostConfigurationProblem(): ?string
     {
         try {
+            // The boot cannot see a removed key that the app sets later.
+            self::refuseRemovedKeys(Config::array('oidc'));
             OidcLogoutRevocation::sessionLifetimeMinutes();
         } catch (InvalidArgumentException $exception) {
             return $exception->getMessage();
@@ -553,8 +565,9 @@ final class OidcServiceProvider extends ServiceProvider
         if ($shouldSchedulePruning) {
             $this->callAfterResolving(Schedule::class, function (Schedule $schedule): void {
                 $schedule->command('oidc:prune-logout-revocations')
-                    // Read when the schedule runs: an administrator may have turned SSO on since boot.
-                    ->when(fn (): bool => $this->app->make(SsoSettingsContract::class)->isEnabled())
+                    // Also while SSO is off: the rows hold personal data and must not outlive their expiry.
+                    // An app that never migrated the table has nothing to prune.
+                    ->when(static fn (): bool => Schema::hasTable((new OidcLogoutRevocation)->getTable()))
                     ->hourly()
                     ->onOneServer()
                     ->withoutOverlapping();

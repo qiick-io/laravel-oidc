@@ -112,16 +112,17 @@ it('challenges a self-enrolled user after verified auto-link even when userinfo 
     expect(session('login.id'))->toBe($user->getKey());
 });
 
-it('starts the challenge for a user with a confirmed second factor', function (bool $shouldRemember): void {
+it('starts the challenge for a user with a confirmed second factor, without the remember choice of an abandoned password login', function (): void {
     $user = userWithTwoFactor(['two_factor_secret' => 'secret', 'two_factor_confirmed_at' => Date::now()]);
     $request = browserRequest('http://localhost/auth/oidc/callback', browserSession());
+    $request->session()->put('login.remember', true);
 
-    $response = fortifyChallengeService()->challenge($request, $user, $shouldRemember);
+    $response = fortifyChallengeService()->challenge($request, $user);
 
     expect($response?->getTargetUrl())->toBe('http://localhost/two-factor-challenge')
         ->and($request->session()->get('login.id'))->toBe($user->getKey())
-        ->and($request->session()->get('login.remember'))->toBe($shouldRemember);
-})->with(['remember' => true, 'no remember' => false]);
+        ->and($request->session()->get('login.remember'))->toBeFalse();
+});
 
 it('challenges a secret the app casts to an object, failing closed', function (): void {
     // An app may cast the secret (encrypted, AsStringable, a value object):

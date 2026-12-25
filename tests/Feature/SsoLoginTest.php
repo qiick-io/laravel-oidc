@@ -102,7 +102,7 @@ it('refuses invalid account identifiers before the linking service queries the d
     'email verification' => ['email_verified', "tr\u{0085}ue"],
 ]);
 
-it('regenerates the session and sets no remember cookie by default', function (): void {
+it('regenerates the session and sets no remember cookie', function (): void {
     $identityProvider = fakeProvider();
     linkIdentity(localUser());
     $authorizationUrl = (string) $this->get('/auth/oidc/redirect')->headers->get('Location');
@@ -114,15 +114,6 @@ it('regenerates the session and sets no remember cookie by default', function ()
     expect(collect($response->headers->getCookies())->map->getName()->filter(fn (string $name): bool => str_starts_with($name, 'remember_')))->toBeEmpty();
 });
 
-it('sets a remember cookie when oidc.remember is on', function (): void {
-    $identityProvider = fakeProvider(['remember' => true]);
-    linkIdentity(localUser());
-
-    $response = ssoLogin($this, $identityProvider);
-
-    expect(collect($response->headers->getCookies())->map->getName()->filter(fn (string $name): bool => str_starts_with($name, 'remember_')))->not->toBeEmpty();
-});
-
 it('regenerates the session even when the host guard does not change it', function (): void {
     $provider = fakeProvider();
     $user = localUser();
@@ -131,7 +122,7 @@ it('regenerates the session even when the host guard does not change it', functi
     $session = browserSession();
     $originalSessionId = $session->getId();
     $guard = Mockery::mock(StatefulGuard::class);
-    $guard->shouldReceive('login')->once()->withArgs(fn (User $signedInUser, bool $isRemembered): bool => $signedInUser->is($user) && ! $isRemembered);
+    $guard->shouldReceive('login')->once()->withArgs(fn (User $signedInUser, bool $isRemembered = false): bool => $signedInUser->is($user) && ! $isRemembered);
     $auth = Mockery::mock(AuthFactory::class);
     $auth->shouldReceive('guard')->with('web')->andReturn($guard);
     app()->instance(AuthFactory::class, $auth);
@@ -315,6 +306,8 @@ it('refuses a login without a usable email when linking is needed', function (mi
     'empty' => ['', LoginRefusalReasonEnum::EmailNotReleased],
     'blank' => ['   ', LoginRefusalReasonEnum::EmailNotReleased],
     'not an email' => ['not-an-email', LoginRefusalReasonEnum::EmailMissing],
+    'no domain' => ['anna@', LoginRefusalReasonEnum::EmailMissing],
+    'domain that cannot be converted' => ['anna@müller..example', LoginRefusalReasonEnum::EmailMissing],
 ]);
 
 it('does not auto-link a user already linked to another identity of the same issuer', function (): void {
@@ -629,4 +622,48 @@ it('logs in through the routes and logs out at the IdP afterwards', function ():
     $endSessionUrl = app(RpInitiatedLogoutService::class)->endSessionUrl(session()->driver());
 
     expect($endSessionUrl)->toStartWith($identityProvider->issuer.'/protocol/openid-connect/logout?id_token_hint=');
+});
+
+it('provisions a verified address with an internationalised domain in its ASCII form', function (array $allowedDomains): void {
+    ssoLogin($this, fakeProvider(['provision_users' => true, 'allowed_domains' => $allowedDomains]), ['email' => 'Anna@MÜLLER.example'])
+        ->assertRedirect('/');
+
+    expect(User::query()->sole()->email)->toBe('anna@xn--mller-kva.example');
+})->with([
+    'every domain' => [[]],
+    'allowed in Unicode' => [['Müller.example']],
+    'allowed in ASCII' => [['xn--mller-kva.example']],
+]);
+
+it('links a local account in either spelling of an internationalised domain, never an unaccented one', function (string $localEmail, string $claimedEmail): void {
+    localUser('anna@muller.example');
+    $user = localUser($localEmail);
+
+    ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => $claimedEmail])->assertRedirect('/');
+
+    expect(auth()->id())->toBe($user->id);
+})->with([
+    'local ASCII, claim Unicode' => ['anna@xn--mller-kva.example', 'anna@müller.example'],
+    'local ASCII, claim ASCII' => ['anna@xn--mller-kva.example', 'anna@xn--mller-kva.example'],
+]);
+
+it('links a local account stored with the Unicode domain', function (string $claimedEmail): void {
+    $user = localUser('anna@müller.example');
+
+    ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => $claimedEmail])->assertRedirect('/');
+
+    expect(auth()->id())->toBe($user->id);
+})->with(['anna@müller.example', 'anna@xn--mller-kva.example']);
+
+it('does not map one domain to another', function (): void {
+    $user = localUser('anna@strasse.example');
+    localUser('bob@example.com');
+    $identityProvider = fakeProvider(['auto_link' => true, 'provision_users' => true]);
+
+    ssoLogin($this, $identityProvider, ['email' => 'anna@straße.example'])->assertRedirect('/');
+    expect(auth()->id())->not->toBe($user->id);
+    auth()->logout();
+
+    // Full-width letters map to example.com, whose mailbox belongs to someone else.
+    assertRefused(ssoLogin($this, $identityProvider, ['sub' => 'other', 'email' => 'bob@ｅｘａｍｐｌｅ.com']), LoginRefusalReasonEnum::EmailMissing);
 });

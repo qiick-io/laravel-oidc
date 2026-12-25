@@ -8,6 +8,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
@@ -114,3 +115,16 @@ it('still ends the SSO session at the IdP while the settings store is unreadable
     expect((string) app(RpInitiatedLogoutService::class)->endSessionUrl($session))
         ->toStartWith($identityProvider->issuer.'/protocol/openid-connect/logout?');
 });
+
+it('leaves out a post-logout redirect uri that is not a web address', function (string $postLogoutRedirectUri): void {
+    $identityProvider = FakeIdentityProvider::fake(configOverrides: ['post_logout_redirect_uri' => $postLogoutRedirectUri]);
+    $session = sessionAfterSsoLogin($identityProvider);
+    Log::spy();
+
+    $parameters = queryParameters((string) app(RpInitiatedLogoutService::class)->endSessionUrl($session));
+
+    expect($parameters)->toHaveKeys(['id_token_hint', 'client_id'])
+        ->not->toHaveKey('post_logout_redirect_uri')
+        ->not->toHaveKey('state');
+    Log::shouldHaveReceived('warning')->once();
+})->with(['javascript:alert(1)', '/bye', '//evil.example.com', 'https:///bye', 'https://', 'x-https://app.example.com', "https://app.example.com/\nbye", 'https://app.example.com\\@evil.example.com']);

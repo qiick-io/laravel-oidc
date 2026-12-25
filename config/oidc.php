@@ -110,13 +110,6 @@ return [
     'require_verified_email' => true,
 
     /*
-     * Use Laravel's "remember me" cookie for SSO logins. Off by default: the
-     * IdP session is the long-lived one, and a remember cookie would outlive
-     * a back-channel logout.
-     */
-    'remember' => false,
-
-    /*
      * Where the user lands after an SSO login (`redirect()->intended()`), and
      * where a failed SSO login sends the user, with the message in the
      * `email` error bag key. Both must be a path on this app (one leading
@@ -179,7 +172,8 @@ return [
      * for example Keycloak `realm_access.roles` or Entra ID `roles`: set
      * `claim` to that path and leave `organisation` null.
      *
-     * Without the claim in the login, local roles stay as they are.
+     * Without the claim in the login, local roles stay as they are and a
+     * warning is logged.
      */
     'roles' => [
 
@@ -307,7 +301,7 @@ return [
 
     'backchannel_logout' => [
 
-        /* Register hourly revocation pruning when OIDC is enabled. */
+        /* Schedule hourly revocation pruning, also while OIDC is off. */
         'schedule' => true,
 
         /* Rejected requests per minute per sender IP. Null disables the limit. */

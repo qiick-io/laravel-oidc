@@ -236,6 +236,11 @@ it('raises a negative timeout to one second', function (): void {
     expect(IdentityProviderHttpService::resolveTimeoutSeconds(-5))->toBe(1);
 });
 
+it('lowers a very large timeout to the 24-hour ceiling', function (): void {
+    expect(IdentityProviderHttpService::resolveTimeoutSeconds(PHP_INT_MAX))->toBe(86_400)
+        ->and(IdentityProviderHttpService::resolveTimeoutSeconds(90))->toBe(90);
+});
+
 it('reads metadata for five seconds at most, or for a lower configured timeout', function (int $configuredSeconds, int $expectedSeconds): void {
     $seenTimeout = null;
     $http = outboundIdpHttp(
