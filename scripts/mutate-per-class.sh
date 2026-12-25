@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Per-class mutation gate: every listed class must reach pest --mutate --min
 # (default 95) on its own. One pest --mutate invocation per class (pcov).
+# scripts/pest-mutate.sh refuses a score from mutants that ran no test, or from tests that always fail.
 # Never --covered-only, never || true, and no @pest-mutate-ignore in src/.
 #
 # CI reserves the final shard for OidcServiceProvider and distributes the
@@ -81,11 +82,13 @@ classes=(
   'Qiick\Oidc\Services\FrontChannelLogoutService'
   'Qiick\Oidc\Services\IdTokenValidatorService'
   'Qiick\Oidc\Services\IdentityIdentifierService'
+  'Qiick\Oidc\Services\IdentityProviderBackoffService'
   'Qiick\Oidc\Services\IdentityProviderHttpService'
   'Qiick\Oidc\Services\IdentitySessionService'
   'Qiick\Oidc\Services\JwksService'
   'Qiick\Oidc\Services\JwtValidatorService'
   'Qiick\Oidc\Services\LandingPathService'
+  'Qiick\Oidc\Services\LocalLoginUserProviderService'
   'Qiick\Oidc\Services\MultiFactorClaimService'
   'Qiick\Oidc\Services\OidcLoginService'
   'Qiick\Oidc\Services\OidcSchemaService'
@@ -95,6 +98,7 @@ classes=(
   'Qiick\Oidc\Services\SessionRevocationService'
   'Qiick\Oidc\Services\SpatieRoleSynchronizationService'
   'Qiick\Oidc\Services\SsoLoginAuthorizationService'
+  'Qiick\Oidc\Services\SsoOnlyEloquentUserProviderService'
   'Qiick\Oidc\Services\SsoOnlyModeService'
   'Qiick\Oidc\Services\UserLinkingService'
   'Qiick\Oidc\Services\UserinfoService'
@@ -107,6 +111,9 @@ classes=(
 )
 
 status=0
+
+# shellcheck disable=SC2086
+bash scripts/pest-mutate.sh --baseline ${paths}
 
 for index in "${!classes[@]}"; do
   class="${classes[$index]}"
@@ -137,9 +144,7 @@ for index in "${!classes[@]}"; do
     class_paths="${paths} tests/Concurrency/LogoutTransactionTest.php"
   fi
   if [[ -z "${MUTATE_PATHS:-}" && "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
-    # Every feature test boots the provider. Pest names each covering test in one --filter regex, and
-    # above about 34 KB (360 tests) PCRE refuses it: no test runs, and Pest counts the mutant as killed.
-    # So only the tests of the provider's own wiring run here, the ones that fail first in front.
+    # Every feature test boots the provider: only the tests of its own wiring, the ones that fail first in front.
     provider_tests=(
       tests/Feature/ServiceProviderTest.php
       tests/Feature/PublishedConfigDefaultsTest.php
@@ -173,7 +178,7 @@ for index in "${!classes[@]}"; do
   fi
   echo "==> mutate ${class} (min=${min}, shard ${shard}/${shards})"
   # shellcheck disable=SC2086
-  if ! vendor/bin/pest "${class_options[@]}" ${class_paths} "$@"; then
+  if ! bash scripts/pest-mutate.sh "${class_options[@]}" ${class_paths} "$@"; then
     status=1
   fi
 done

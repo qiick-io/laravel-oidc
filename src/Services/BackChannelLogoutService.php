@@ -28,8 +28,10 @@ use stdClass;
  * - `jti` is present and seen only once while the token is valid.
  *
  * The endpoint is public and unauthenticated by design; the signature is the
- * authentication. The JWKS refetch cooldown keeps forged `kid` values from
- * turning it into an amplifier against the IdP.
+ * authentication. A token whose header is unreadable or names another type is
+ * refused before any call to the IdP. The JWKS refetch cooldown and the pause
+ * after a failed fetch (IdentityProviderBackoffService) keep forged tokens from
+ * turning it into an amplifier against the IdP or from holding PHP workers.
  *
  * @internal Not part of the public API (docs/public-api.md); it can change in any release.
  */
@@ -48,21 +50,24 @@ final readonly class BackChannelLogoutService
     ) {}
 
     /**
+     * @param  bool  $canRequestProvider  false for a sender over the rejection limit: the token is then
+     *                                    checked against cached discovery and keys only
+     *
      * @throws InvalidTokenException when the logout_token is not acceptable
      * @throws IdentityProviderRequestException when discovery or the JWKS fails
      * @throws OidcNotConfiguredException
      */
-    public function handle(#[\SensitiveParameter] string $logoutToken): LogoutTokenData
+    public function handle(#[\SensitiveParameter] string $logoutToken, bool $canRequestProvider = true): LogoutTokenData
     {
-        $configuration = $this->configurationRepository->configuration();
-        $discovery = $this->discovery->discover($configuration);
-        $claims = $this->jwtValidator->validate($logoutToken, $discovery, $configuration);
-
         $type = $this->jwtValidator->headerType($logoutToken);
 
         if ($type !== null && $type !== self::LOGOUT_TOKEN_TYPE) {
             throw new InvalidTokenException('logout_token header [typ] is not logout+jwt.');
         }
+
+        $configuration = $this->configurationRepository->configuration();
+        $discovery = $this->discovery->discover($configuration, $canRequestProvider);
+        $claims = $this->jwtValidator->validate($logoutToken, $discovery, $configuration, $canRequestProvider);
 
         $events = $claims['events'] ?? null;
 

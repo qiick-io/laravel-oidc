@@ -164,6 +164,7 @@ it('refuses an expired token, with the configured leeway', function (): void {
 
 it('refuses a long-expired token even when the configured leeway is one day', function (): void {
     Config::set('oidc.id_token.leeway_seconds', 86_400);
+    Date::setTestNow(Date::now()->startOfSecond());
     $now = Date::now()->getTimestamp();
 
     expect(validateIdToken(signedIdToken($this->identityProvider, ['iat' => $now - 600, 'exp' => $now - 299]))['sub'])->toBe('fake-subject-1')
