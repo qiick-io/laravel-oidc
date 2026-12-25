@@ -15,7 +15,6 @@ use InvalidArgumentException;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
-use Qiick\Oidc\Enums\TokenEndpointAuthMethodEnum;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Oidc\Exceptions\InvalidCallbackException;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
@@ -57,10 +56,7 @@ final readonly class AuthorizationCodeFlowService
     public function __construct(
         private ProviderConfigurationRepositoryContract $configurationRepository,
         private DiscoveryService $discovery,
-        private IdentityProviderHttpService $identityProviderHttp,
-        private IdTokenValidatorService $idTokenValidator,
-        private UserinfoService $userinfo,
-        private bool $shouldFetchUserinfo,
+        private AuthorizationCodeExchangeService $codeExchange,
         private int $leewaySeconds,
         private bool $isRequestedAcrRequired,
         private CacheRepository $cache,
@@ -101,24 +97,26 @@ final readonly class AuthorizationCodeFlowService
 
         // Later keys win: the package's own parameters override any
         // additional parameter of the same name.
-        $parameters = [
+        return new RedirectResponse($this->codeExchange->authorizationUrl($configuration, $discovery, [
             ...$additionalParameters,
             ...($maxAge === null ? [] : ['max_age' => $maxAge]),
-            'response_type' => 'code',
-            'client_id' => $configuration->clientId,
-            'redirect_uri' => $configuration->redirectUri,
-            'scope' => implode(' ', $configuration->scopes),
             'state' => $state,
             'nonce' => $nonce,
             'code_challenge' => JWT::urlsafeB64Encode(hash('sha256', $codeVerifier, true)),
             'code_challenge_method' => 'S256',
-        ];
+        ]));
+    }
 
-        $separator = str_contains($discovery->authorizationEndpoint, '?') ? '&' : '?';
-
-        return new RedirectResponse(
-            $discovery->authorizationEndpoint.$separator.http_build_query($parameters, arg_separator: '&', encoding_type: PHP_QUERY_RFC3986)
-        );
+    /**
+     * Fetches the discovery document of an issuer anew, for a settings page that must not store an
+     * IdP the package cannot use. A later login reads the fresh document from the cache.
+     *
+     * @throws IdentityProviderRequestException when the IdP does not answer or its document cannot be trusted
+     */
+    public function assertProviderIsUsable(ProviderConfigurationData $configuration): void
+    {
+        $this->discovery->forget($configuration);
+        $this->discovery->discover($configuration);
     }
 
     /**
@@ -155,91 +153,19 @@ final readonly class AuthorizationCodeFlowService
             throw new InvalidCallbackException("The IdP refused the login ({$safeErrorCode}).");
         }
 
-        $discovery = $this->discovery->discover($configuration);
-        $this->assertResponseIssuer($request->query('iss'), $configuration->issuer, $discovery->isAuthorizationResponseIssuerSupported);
-
-        $code = $request->query('code');
-
-        if (! is_string($code) || $code === '') {
-            throw new InvalidCallbackException('The authorization response has no code.');
-        }
-
-        $tokenResponse = $this->identityProviderHttp->postForm(
-            $discovery->tokenEndpoint,
-            [
-                'grant_type' => 'authorization_code',
-                'code' => $code,
-                'redirect_uri' => $pendingLogin['redirect_uri'],
-                'code_verifier' => $pendingLogin['code_verifier'],
-                ...$this->clientAuthenticationForm($configuration),
-            ],
-            $this->clientAuthenticationHeaders($configuration),
-        );
-
-        $idToken = $tokenResponse['id_token'] ?? null;
-        $accessToken = $tokenResponse['access_token'] ?? null;
-
-        if (! is_string($idToken) || ! is_string($accessToken)) {
-            throw new IdentityProviderRequestException('The token response has no id_token or access_token.');
-        }
-
-        // OIDC Core 3.1.3.3 requires the Bearer token type (case-insensitive).
-        $tokenType = $tokenResponse['token_type'] ?? null;
-
-        if (! is_string($tokenType) || strcasecmp($tokenType, 'Bearer') !== 0) {
-            throw new IdentityProviderRequestException('The token response [token_type] must be Bearer.');
-        }
-
-        $claims = $this->idTokenValidator->validate($idToken, $discovery, $configuration, $pendingLogin['nonce'], $accessToken);
-        $this->assertAuthenticationIsRecent($claims, $pendingLogin['max_age'] ?? null);
-        $isRequestedAuthenticationContextMet = $this->isRequestedAuthenticationContextMet($claims, $pendingLogin['requested_acr_values'] ?? null);
-        $subject = $claims['sub'];
-        $sessionId = $claims['sid'] ?? null;
-
-        if ($this->shouldFetchUserinfo) {
-            $userinfoClaims = array_diff_key($this->userinfo->fetch($discovery, $accessToken, $subject), array_flip($this->idTokenOnlyClaims()));
-            // OIDC Core 5.1: email_verified describes the address from the
-            // same source. Only identical addresses can share that evidence.
-            $idTokenEmail = $claims['email'] ?? null;
-            $userinfoEmail = $userinfoClaims['email'] ?? null;
-
-            if (! array_key_exists('email', $claims)) {
-                unset($claims['email_verified']);
-            } elseif (! is_string($idTokenEmail) || $idTokenEmail !== $userinfoEmail) {
-                unset($userinfoClaims['email_verified']);
-            }
-
-            $claims = [...$userinfoClaims, ...$claims];
-        }
-
-        $identity = new AuthenticatedIdentityData(
-            issuer: $discovery->issuer,
-            subject: $subject,
-            claims: $claims,
-            idToken: $idToken,
-            accessToken: $accessToken,
-            sessionId: is_string($sessionId) && $sessionId !== '' ? $sessionId : null,
-            isRequestedAuthenticationContextMet: $isRequestedAuthenticationContextMet,
+        return $this->codeExchange->exchange(
+            configuration: $configuration,
+            code: $request->query('code'),
+            responseIssuer: $request->query('iss'),
+            codeVerifier: $pendingLogin['code_verifier'],
+            nonce: $pendingLogin['nonce'],
             callbackStartedAt: $callbackStartedAt,
+            acceptClaims: function (array $claims) use ($pendingLogin): bool {
+                $this->assertAuthenticationIsRecent($claims, $pendingLogin['max_age'] ?? null);
+
+                return $this->isRequestedAuthenticationContextMet($claims, $pendingLogin['requested_acr_values'] ?? null);
+            },
         );
-
-        IdentityIdentifierService::assertSafeLinkingClaims($identity);
-
-        return $identity;
-    }
-
-    /**
-     * Claims that only count when they come from the signed id_token. The
-     * userinfo response is not signed, so these are dropped from it (an `amr`
-     * there could otherwise fake MFA). `iss`, `aud`, `exp`, `iat` and `nonce`
-     * are not listed: the validated id_token always has them, and its claims
-     * win every conflict.
-     *
-     * @return list<string>
-     */
-    private function idTokenOnlyClaims(): array
-    {
-        return ['azp', 'nbf', 'sid', 'auth_time', 'amr', 'acr'];
     }
 
     /**
@@ -468,57 +394,6 @@ final readonly class AuthorizationCodeFlowService
 
         /** @var array<string, PendingLogin> */
         return is_array($pendingLogins) ? $pendingLogins : [];
-    }
-
-    /**
-     * RFC 9207: when the IdP sends `iss` in the authorization response it must
-     * be our issuer, and an IdP that advertises the parameter must send it.
-     * This stops mix-up attacks between several IdPs.
-     *
-     * @throws InvalidCallbackException
-     */
-    private function assertResponseIssuer(mixed $responseIssuer, string $issuer, bool $isIssuerParameterRequired): void
-    {
-        if ($responseIssuer === null && ! $isIssuerParameterRequired) {
-            return;
-        }
-
-        if ($responseIssuer !== $issuer) {
-            throw new InvalidCallbackException('The authorization response [iss] does not match the issuer.');
-        }
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function clientAuthenticationForm(ProviderConfigurationData $configuration): array
-    {
-        if ($configuration->isPublicClient()) {
-            return ['client_id' => $configuration->clientId];
-        }
-
-        if ($configuration->tokenEndpointAuthMethod === TokenEndpointAuthMethodEnum::ClientSecretPost) {
-            return ['client_id' => $configuration->clientId, 'client_secret' => (string) $configuration->clientSecret];
-        }
-
-        return [];
-    }
-
-    /**
-     * `client_secret_basic` form-encodes id and secret before Base64 (RFC 6749
-     * 2.3.1), which plain HTTP basic auth does not do.
-     *
-     * @return array<string, string>
-     */
-    private function clientAuthenticationHeaders(ProviderConfigurationData $configuration): array
-    {
-        if ($configuration->isPublicClient() || $configuration->tokenEndpointAuthMethod !== TokenEndpointAuthMethodEnum::ClientSecretBasic) {
-            return [];
-        }
-
-        $credentials = urlencode($configuration->clientId).':'.urlencode((string) $configuration->clientSecret);
-
-        return ['Authorization' => 'Basic '.base64_encode($credentials)];
     }
 
     /**

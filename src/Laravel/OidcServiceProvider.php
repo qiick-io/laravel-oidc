@@ -48,6 +48,7 @@ use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
 use Qiick\Oidc\Repositories\ConfigSsoSettingsRepository;
+use Qiick\Oidc\Services\AuthorizationCodeExchangeService;
 use Qiick\Oidc\Services\AuthorizationCodeFlowService;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
@@ -169,13 +170,18 @@ final class OidcServiceProvider extends ServiceProvider
             trustedAudiences: $this->stringList($app, 'oidc.id_token.trusted_audiences'),
         ));
 
-        $this->app->bind(AuthorizationCodeFlowService::class, fn (Application $app): AuthorizationCodeFlowService => new AuthorizationCodeFlowService(
-            configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
+        $this->app->bind(AuthorizationCodeExchangeService::class, fn (Application $app): AuthorizationCodeExchangeService => new AuthorizationCodeExchangeService(
             discovery: $app->make(DiscoveryService::class),
             identityProviderHttp: $app->make(IdentityProviderHttpService::class),
             idTokenValidator: $app->make(IdTokenValidatorService::class),
             userinfo: $app->make(UserinfoService::class),
             shouldFetchUserinfo: $this->config($app)->boolean('oidc.userinfo', true),
+        ));
+
+        $this->app->bind(AuthorizationCodeFlowService::class, fn (Application $app): AuthorizationCodeFlowService => new AuthorizationCodeFlowService(
+            configurationRepository: $app->make(ProviderConfigurationRepositoryContract::class),
+            discovery: $app->make(DiscoveryService::class),
+            codeExchange: $app->make(AuthorizationCodeExchangeService::class),
             leewaySeconds: $this->leewaySeconds($app),
             isRequestedAcrRequired: $this->config($app)->boolean('oidc.mfa.require_requested_acr', false),
             cache: $this->cacheStore($app),
