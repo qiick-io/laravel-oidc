@@ -442,11 +442,7 @@ final class ConfigureOidcCommand extends Command
 
     private function checkPostLogoutRedirectUri(?string $postLogoutRedirectUri): void
     {
-        if ($postLogoutRedirectUri === null) {
-            return;
-        }
-
-        if (! in_array(parse_url($postLogoutRedirectUri, PHP_URL_SCHEME), ['http', 'https'], true) || ! is_string(parse_url($postLogoutRedirectUri, PHP_URL_HOST))) {
+        if ($postLogoutRedirectUri !== null && ! LandingPathService::isWebAddress($postLogoutRedirectUri)) {
             $this->record('post-logout uri', 'failure', "[{$postLogoutRedirectUri}] is not an absolute http or https URL. Correct oidc.post_logout_redirect_uri, or leave it empty for the package route.");
         }
     }
