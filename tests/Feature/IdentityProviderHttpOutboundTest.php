@@ -235,3 +235,21 @@ it('defaults to a ten-second connection and a one-megabyte response', function (
 it('raises a negative timeout to one second', function (): void {
     expect(IdentityProviderHttpService::resolveTimeoutSeconds(-5))->toBe(1);
 });
+
+it('reads metadata for five seconds at most, or for a lower configured timeout', function (int $configuredSeconds, int $expectedSeconds): void {
+    $seenTimeout = null;
+    $http = outboundIdpHttp(
+        new FakeHostResolver(answers: ['idp.example.com' => ['93.184.216.34']]),
+        fakeResponse: function (Request $request, array $options) use (&$seenTimeout) {
+            $seenTimeout = $options['timeout'] ?? null;
+
+            return PromiseCreate::promiseFor(new Psr7Response(200, ['Content-Type' => 'application/json'], '{"ok":true}'));
+        },
+        timeoutSeconds: $configuredSeconds,
+    );
+
+    // The remaining time of the request's deadline, so slightly less than the limit.
+    expect($http->getMetadata('https://idp.example.com/keys'))->toBe(['ok' => true])
+        ->and($seenTimeout)->toBeGreaterThan($expectedSeconds - 0.5)
+        ->and($seenTimeout)->toBeLessThanOrEqual($expectedSeconds);
+})->with(['higher' => [10, 5], 'lower' => [2, 2]]);
