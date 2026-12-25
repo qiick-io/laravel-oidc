@@ -51,7 +51,7 @@ Versions 1 and 2 are rewritten as version 3 the first time they are read. Any ot
 | --- | --- | --- |
 | `oidc:v1:state:<hex>` | SHA-256 of issuer, LF, `state` | Pinned. The atomic add makes a `state` single-use, so a new digest must claim the v1 key too until every pending login of the old release is past `PENDING_LOGIN_SECONDS` (600 s). |
 | `oidc:v1:revoked-sid:<hex>`, `oidc:v1:revoked-sub:<hex>` | SHA-256 of issuer, `|`, value | A new version only misses the cache; the table answers. |
-| `oidc:v1:discovery:<hex>`, `oidc:v1:jwks:<hex>` | SHA-256 of the cache identity or JWKS URL | A new version fetches again. |
+| `oidc:v1:discovery:<hex>`, `oidc:v1:jwks:<hex>` | SHA-256 of the cache identity or JWKS URL | A new version fetches again. The suffixes `:failure` and `:pause` hold the pause after a failed read. |
 | `oidc:v1:backchannel-logout:<hex>` | SHA-256 of the client IP (rejection rate limit) | A new version starts a new one-minute counter. |
 
 None of these uses a key or pepper, so there is no secret to rotate.
