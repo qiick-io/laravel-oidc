@@ -2,6 +2,14 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## 1.0.0-rc.7 (from 1.0.0-rc.6)
+
+Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No database migration is required.
+
+- **SSO-only mode (GHSA-hwx7-v8mf-mw76).** `Auth::attempt()` now returns `false` for a user who must use SSO, where it threw a `ValidationException`. Every refused local login shows Laravel's `auth.failed` message instead of "Password sign-in is disabled. Use single sign-on.". Update tests and translations that expect the old message, and say on the login page itself that SSO is required. If your app checks passwords in its own code, such as `Fortify::authenticateUsing()`, return `null` when `SsoOnlyModeService::canUseLocalLogin($user)` is false. Never answer with a message of its own there.
+- **Identity provider outages (GHSA-pfhw-348h-hx4w).** After a failed read of discovery or the signing keys, logins and logouts that need them fail at once for 5 to 30 seconds before the package asks again. Keep `oidc.cache.jwks_refetch_cooldown_seconds` above 0, because 0 switches this pause off. Discovery and keys now time out after 5 seconds even if `oidc.http.timeout_seconds` is higher.
+- **Back-channel logout.** A sender over `oidc.backchannel_logout.rejected_requests_per_minute` gets 429 also for a valid token while discovery or the keys are not cached. Behind a reverse proxy, configure `TrustProxies`, or all senders share one limit. The `error_description` for a failed IdP request is now `The logout_token could not be checked.`; the cause is in the log.
+
 ## 1.0.0-rc.6 (from 1.0.0-rc.5)
 
 Correct these settings before you update. A wrong value in the first two stops the boot, also with SSO off:

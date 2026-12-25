@@ -25,6 +25,12 @@ use Qiick\Outbound\Ssrf\UrlGuardOptions;
  */
 final readonly class IdentityProviderHttpService
 {
+    /**
+     * Discovery and the JWKS are read inside public, unauthenticated requests, so an IdP that
+     * hangs may hold a PHP worker only briefly. A lower configured timeout still wins.
+     */
+    public const int METADATA_TIMEOUT_SECONDS = 5;
+
     public function __construct(
         private PinnedHttpClient $pinnedHttp,
         private UrlGuardOptions $urlGuardOptions,
@@ -35,11 +41,12 @@ final readonly class IdentityProviderHttpService
 
     /**
      * @param  array<string, string>  $headers
+     * @param  int|null  $maximumSeconds  upper bound on the configured timeouts
      * @return array<array-key, mixed>
      *
      * @throws IdentityProviderRequestException
      */
-    public function getJson(string $url, #[\SensitiveParameter] array $headers = []): array
+    public function getJson(string $url, #[\SensitiveParameter] array $headers = [], ?int $maximumSeconds = null): array
     {
         return $this->send(
             'GET',
@@ -47,6 +54,7 @@ final readonly class IdentityProviderHttpService
             static function (OutboundRequest $request) use ($headers): void {
                 $request->accept('application/json')->withHeaders($headers);
             },
+            $maximumSeconds,
         );
     }
 
@@ -111,10 +119,11 @@ final readonly class IdentityProviderHttpService
      *
      * @throws IdentityProviderRequestException
      */
-    private function send(string $method, string $url, #[\SensitiveParameter] callable $configure): array
+    private function send(string $method, string $url, #[\SensitiveParameter] callable $configure, ?int $maximumSeconds = null): array
     {
         $host = (string) parse_url($url, PHP_URL_HOST);
-        $timeoutSeconds = self::resolveTimeoutSeconds($this->timeoutSeconds);
+        $configuredSeconds = self::resolveTimeoutSeconds($this->timeoutSeconds);
+        $timeoutSeconds = min($configuredSeconds, $maximumSeconds ?? $configuredSeconds);
         $connectTimeoutSeconds = min(
             self::resolveTimeoutSeconds($this->connectTimeoutSeconds),
             $timeoutSeconds,

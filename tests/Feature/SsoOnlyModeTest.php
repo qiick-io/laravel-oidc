@@ -2,7 +2,11 @@
 
 declare(strict_types=1);
 
+use Illuminate\Auth\EloquentUserProvider;
+use Illuminate\Auth\Events\Attempting;
+use Illuminate\Auth\Events\Failed;
 use Illuminate\Auth\Events\Login;
+use Illuminate\Auth\Events\Validated;
 use Illuminate\Auth\GuardHelpers;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Auth\StatefulGuard;
@@ -12,12 +16,15 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
 use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
 use Qiick\Oidc\Data\LogoutTokenData;
+use Qiick\Oidc\Listeners\EnforceSsoOnlyListener;
 use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\SessionRevocationService;
@@ -94,8 +101,7 @@ it('refuses password logins through Auth::attempt() for everyone but break-glass
     userWithRoles('ada@example.com', ['admin'], true);
     userWithRoles('owner@example.com', ['super-admin'], true);
 
-    expect(fn () => Auth::attempt(['email' => 'ada@example.com', 'password' => 'correct-password']))
-        ->toThrow(ValidationException::class, 'Password sign-in is disabled. Use single sign-on.')
+    expect(Auth::attempt(['email' => 'ada@example.com', 'password' => 'correct-password']))->toBeFalse()
         ->and(Auth::check())->toBeFalse()
         ->and(Auth::attempt(['email' => 'owner@example.com', 'password' => 'correct-password']))->toBeTrue();
 });
@@ -106,7 +112,7 @@ it('refuses logins that bypass Auth::attempt(), as Fortify callbacks and passkey
     $guard = Auth::guard();
 
     expect(fn () => Auth::login($user, remember: true))
-        ->toThrow(ValidationException::class, 'Password sign-in is disabled. Use single sign-on.')
+        ->toThrow(ValidationException::class, 'These credentials do not match our records.')
         ->and(Auth::check())->toBeFalse()
         ->and(session()->has($guard->getName()))->toBeFalse()
         ->and(Cookie::queued($guard->getRecallerName())?->getExpiresTime())->toBeLessThan(time())
@@ -381,4 +387,67 @@ it('gives the login page what it needs', function (): void {
         'isSsoAvailable' => false,
         'redirectUrl' => null,
     ]);
+});
+
+it('gives a correct password the same outcome as a wrong one', function (): void {
+    userWithRoles('ada@example.com', ['admin'], true);
+    $observe = function (string $password): array {
+        $failedEvents = 0;
+        Event::listen(Failed::class, function () use (&$failedEvents): void {
+            $failedEvents++;
+        });
+        Sleep::fake();
+        $isSignedIn = Auth::attempt(['email' => 'ada@example.com', 'password' => $password]);
+        Event::forget(Failed::class);
+
+        // The guard pads a failure to its full time box; a success returns early.
+        return [$isSignedIn, $failedEvents, count((new ReflectionProperty(Sleep::class, 'sequence'))->getValue())];
+    };
+
+    expect($observe('correct-password'))->toBe($observe('wrong-password'))
+        ->and($observe('correct-password'))->toBe([false, 1, 1]);
+});
+
+it('gives the guard its own provider back after the password check', function (): void {
+    userWithRoles('ada@example.com', ['admin'], true);
+    $userProvider = Auth::guard()->getProvider();
+    Auth::attempt(['email' => 'ada@example.com', 'password' => 'correct-password']);
+    expect(Auth::guard()->getProvider())->toBe($userProvider);
+
+    // Unknown address: no password check runs, and the next attempt must not wrap the wrapper.
+    Auth::attempt(['email' => 'nobody@example.com', 'password' => 'correct-password']);
+    Auth::attempt(['email' => 'nobody@example.com', 'password' => 'correct-password']);
+    Auth::attempt(['email' => 'ada@example.com', 'password' => 'correct-password']);
+    expect(Auth::guard()->getProvider())->toBe($userProvider);
+
+    Config::set('oidc.sso_only', false);
+    Event::dispatch(new Attempting('web', [], false));
+    expect(Auth::guard()->getProvider())->toBe($userProvider);
+});
+
+it('covers the password check Fortify runs before a two-factor challenge', function (): void {
+    userWithRoles('ada@example.com', ['admin'], true);
+    userWithRoles('owner@example.com', ['super-admin'], true);
+    // Fortify is not a dependency: the class name, bound here, is what the package reacts to.
+    app()->bind(EnforceSsoOnlyListener::FORTIFY_PASSWORD_CHECK, fn (): object => new stdClass);
+    $check = function (string $email, string $password): bool {
+        app(EnforceSsoOnlyListener::FORTIFY_PASSWORD_CHECK);
+        $userProvider = Auth::guard()->getProvider();
+        expect($userProvider->getModel())->toBe(UserWithRoles::class);
+        $user = $userProvider->retrieveByCredentials(['email' => $email]);
+
+        return $userProvider->validateCredentials($user, ['password' => $password]);
+    };
+
+    expect($check('ada@example.com', 'correct-password'))->toBeFalse()
+        ->and($check('owner@example.com', 'wrong-password'))->toBeFalse()
+        ->and($check('owner@example.com', 'correct-password'))->toBeTrue()
+        ->and(Auth::guard()->getProvider())->toBeInstanceOf(EloquentUserProvider::class);
+});
+
+it('answers like a wrong password when a guard fires only the Validated event', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+
+    expect(fn () => Event::dispatch(new Validated('web', $user)))
+        ->toThrow(ValidationException::class, 'These credentials do not match our records.');
 });

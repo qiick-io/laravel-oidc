@@ -40,15 +40,18 @@ final readonly class DiscoveryService
         private RemoteUrlGuard $remoteUrlGuard,
         private UrlGuardOptions $urlGuardOptions,
         private CacheRepository $cache,
+        private IdentityProviderBackoffService $backoff,
         private int $cacheSeconds,
         private ?string $discoveryBase,
         private ?string $serverOrigin,
     ) {}
 
     /**
+     * @param  bool  $canRequestProvider  false reads the cache only, for a sender over its rate limit
+     *
      * @throws IdentityProviderRequestException when the document cannot be fetched or trusted
      */
-    public function discover(ProviderConfigurationData $configuration): DiscoveryDocumentData
+    public function discover(ProviderConfigurationData $configuration, bool $canRequestProvider = true): DiscoveryDocumentData
     {
         $cacheKey = $this->cacheKey($configuration);
         $cachedAttributes = $this->cache->get($cacheKey);
@@ -58,7 +61,11 @@ final readonly class DiscoveryService
             return DiscoveryDocumentData::fromArray($cachedAttributes);
         }
 
-        $discoveryDocument = $this->fetch($configuration);
+        if (! $canRequestProvider) {
+            throw new IdentityProviderRequestException('The discovery document is not cached and this sender may not trigger a request to the identity provider.');
+        }
+
+        $discoveryDocument = $this->backoff->attempt($cacheKey, fn (): DiscoveryDocumentData => $this->fetch($configuration));
         $this->cache->put($cacheKey, $discoveryDocument->toArray(), $this->cacheSeconds);
 
         return $discoveryDocument;
@@ -70,7 +77,9 @@ final readonly class DiscoveryService
      */
     public function forget(ProviderConfigurationData $configuration): void
     {
-        $this->cache->forget($this->cacheKey($configuration));
+        $cacheKey = $this->cacheKey($configuration);
+        $this->cache->forget($cacheKey);
+        $this->backoff->reset($cacheKey);
     }
 
     public function discoveryUrl(ProviderConfigurationData $configuration): string
@@ -83,7 +92,7 @@ final readonly class DiscoveryService
      */
     private function fetch(ProviderConfigurationData $configuration): DiscoveryDocumentData
     {
-        $metadata = $this->identityProviderHttp->getJson($this->discoveryUrl($configuration));
+        $metadata = $this->identityProviderHttp->getJson($this->discoveryUrl($configuration), maximumSeconds: IdentityProviderHttpService::METADATA_TIMEOUT_SECONDS);
 
         $issuer = $this->requiredUrl($metadata, 'issuer');
 

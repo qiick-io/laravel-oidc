@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Laravel;
 
+use Illuminate\Auth\Events\Attempting;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Validated;
 use Illuminate\Cache\CacheManager;
@@ -49,6 +50,7 @@ use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\EloquentUserProvisioningService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
+use Qiick\Oidc\Services\IdentityProviderBackoffService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\IdTokenValidatorService;
@@ -127,6 +129,11 @@ final class OidcServiceProvider extends ServiceProvider
             );
         });
 
+        $this->app->bind(IdentityProviderBackoffService::class, fn (Application $app): IdentityProviderBackoffService => new IdentityProviderBackoffService(
+            cache: $this->cacheStore($app),
+            maximumPauseSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown_seconds'),
+        ));
+
         $this->app->bind(DiscoveryService::class, function (Application $app): DiscoveryService {
             $stack = $app->make(OidcOutboundStackFactory::class)->make();
 
@@ -135,6 +142,7 @@ final class OidcServiceProvider extends ServiceProvider
                 remoteUrlGuard: $stack->remoteUrlGuard,
                 urlGuardOptions: $stack->urlGuardOptions,
                 cache: $this->cacheStore($app),
+                backoff: $app->make(IdentityProviderBackoffService::class),
                 cacheSeconds: $this->config($app)->integer('oidc.cache.discovery_ttl_seconds'),
                 discoveryBase: $this->optionalString($app, 'oidc.http.discovery_base'),
                 serverOrigin: $this->optionalString($app, 'oidc.http.server_origin'),
@@ -146,6 +154,7 @@ final class OidcServiceProvider extends ServiceProvider
             cache: $this->cacheStore($app),
             cacheSeconds: $this->config($app)->integer('oidc.cache.jwks_ttl_seconds'),
             refetchCooldownSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown_seconds'),
+            backoff: $app->make(IdentityProviderBackoffService::class),
         ));
 
         $this->app->bind(JwtValidatorService::class, fn (Application $app): JwtValidatorService => new JwtValidatorService(
@@ -408,7 +417,13 @@ final class OidcServiceProvider extends ServiceProvider
             /** @var object{user: Authenticatable} $event */
             app(RecordFortifySecondFactorListener::class)->handle($event);
         });
+        $events->listen(Attempting::class, static fn (Attempting $event) => app(EnforceSsoOnlyListener::class)->guardPasswordCheck($event->guard));
         $events->listen(Validated::class, static fn (Validated $event) => app(EnforceSsoOnlyListener::class)->handle($event));
+
+        // Fortify checks the password here before it starts a two-factor challenge, without Auth::attempt().
+        $this->app->beforeResolving(EnforceSsoOnlyListener::FORTIFY_PASSWORD_CHECK, static function (): void {
+            app(EnforceSsoOnlyListener::class)->guardPasswordCheck(Config::get('fortify.guard'));
+        });
 
         if ($config->boolean('oidc.migrations.load')) {
             $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');
