@@ -151,6 +151,8 @@ The identity key is (`issuer`, `sub`), stored in `user_identities`. On each logi
 3. Otherwise, with provisioning on, a new user is created if the email domain is in `oidc.allowed_domains` (empty allows all). An existing account with that email is never duplicated.
 4. Otherwise the login is refused.
 
+An address with an internationalised domain is stored with the domain in its ASCII form: `anna@müller.example` becomes `anna@xn--mller-kva.example`. An existing local account matches in either spelling, and so does `oidc.allowed_domains`. The part before the `@` must be ASCII.
+
 Users with `false` in `oidc.users.active_column` (for example `is_active`) are always refused. The default JIT provisioning fills `name` (the `name` claim, else `given_name` + `family_name`), `email`, an unusable random password and `email_verified_at`. Apps with `first_name` / `last_name` columns use `$identity->personName()`: it returns `given_name` / `family_name`, or `name` split with the last word as the family name. Apps with other columns or a default role bind their own provisioning:
 
 ```php
