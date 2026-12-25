@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.7] - 2026-12-25
+
+### Fixed
+
+- A rejected back-channel logout answers 400 instead of 500 when the rejection counter cannot be written, for example with the database cache on a busy SQLite file.
+
 ### Security
 
 - **An outage of the identity provider can no longer exhaust the PHP workers (GHSA-pfhw-348h-hx4w).** While the IdP did not answer, every request to the public back-channel logout endpoint waited for the full HTTP timeout (10 seconds by default), also when it carried no valid token and when its sender was already over the rejection limit. A few parallel requests could make the app unreachable. Now:
@@ -15,11 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - After a failed read of discovery or of the keys the package waits 5 seconds, then 10, then 20, up to `oidc.cache.jwks_refetch_cooldown_seconds`, and lets one request try when a pause ends. This also covers the login redirect.
   - Discovery and the keys are read with a timeout of 5 seconds, or the configured one if it is lower.
   - The endpoint no longer names the host it could not reach, which could be an internal one (`oidc.http.server_origin`). The log still does.
-- **SSO-only mode no longer reveals that a password is right (GHSA-hwx7-v8mf-mw76).** A correct password of a user who must use SSO got its own error message and a faster answer, so someone could test leaked passwords without signing in. With Fortify's default password check, a user with two-factor authentication even reached the challenge. A correct password now fails exactly like a wrong one: same message, `Failed` event, rate limit and time.
+- **SSO-only mode no longer reveals that a password is right (GHSA-hwx7-v8mf-mw76).** A correct password of a user who must use SSO got its own error message and a faster answer, so someone could test leaked passwords without signing in. With Fortify's default password check, a user with two-factor authentication even reached the challenge. A correct password now fails exactly like a wrong one: same message, `Failed` event, rate limit and time. `Auth::validate()` also returns `false` in both cases.
 
-### Fixed
+### Upgrade notes
 
-- A rejected back-channel logout answers 400 instead of 500 when the rejection counter cannot be written, for example with the database cache on a busy SQLite file.
+- If your app checks passwords in its own code, such as `Fortify::authenticateUsing()`, return `null` when `SsoOnlyModeService::canUseLocalLogin($user)` is false.
+- Tests and translations must no longer expect "Password sign-in is disabled. Use single sign-on.". Every refused local login now shows `auth.failed`.
+- Keep `oidc.cache.jwks_refetch_cooldown_seconds` above 0, and configure `TrustProxies` behind a reverse proxy.
+- Run `php artisan oidc:check` after the update. See [UPGRADING](UPGRADING.md#100-rc7-from-100-rc6).
 
 ## [1.0.0-rc.6] - 2026-12-24
 
@@ -425,7 +434,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.6...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.7...HEAD
+[1.0.0-rc.7]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [1.0.0-rc.4]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.3...v1.0.0-rc.4

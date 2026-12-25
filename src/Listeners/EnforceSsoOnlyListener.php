@@ -17,6 +17,8 @@ use Qiick\Oidc\Services\SsoOnlyModeService;
  *
  * The answer must be the one a wrong password gets. Otherwise someone could try
  * leaked passwords here and learn which ones are right, without signing in.
+ * SsoOnlyEloquentUserProviderService ensures that for the `eloquent` user
+ * provider; this listener does it for every other one.
  *
  * @internal Not part of the public API (docs/public-api.md); it can change in any release.
  */
@@ -54,7 +56,8 @@ final readonly class EnforceSsoOnlyListener
     }
 
     /**
-     * For a guard that guardPasswordCheck() cannot cover, such as an app's own class.
+     * The last resort: an app's own guard class, or Auth::validate() with an app's own user
+     * provider, which fires no event before the check. The message is that of a wrong password.
      *
      * @throws ValidationException
      */

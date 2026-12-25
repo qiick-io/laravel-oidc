@@ -98,6 +98,7 @@ classes=(
   'Qiick\Oidc\Services\SessionRevocationService'
   'Qiick\Oidc\Services\SpatieRoleSynchronizationService'
   'Qiick\Oidc\Services\SsoLoginAuthorizationService'
+  'Qiick\Oidc\Services\SsoOnlyEloquentUserProviderService'
   'Qiick\Oidc\Services\SsoOnlyModeService'
   'Qiick\Oidc\Services\UserLinkingService'
   'Qiick\Oidc\Services\UserinfoService'

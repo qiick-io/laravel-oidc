@@ -23,6 +23,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Illuminate\Validation\ValidationException;
 use Qiick\Oidc\Contracts\BreakGlassPolicyContract;
+use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Listeners\EnforceSsoOnlyListener;
 use Qiick\Oidc\Listeners\RecordFortifySecondFactorListener;
@@ -449,5 +450,52 @@ it('answers like a wrong password when a guard fires only the Validated event', 
     $user = userWithRoles('ada@example.com', ['admin'], true);
 
     expect(fn () => Event::dispatch(new Validated('web', $user)))
+        ->toThrow(ValidationException::class, 'These credentials do not match our records.');
+});
+
+it('answers Auth::validate() and Auth::once() alike for a correct and a wrong password', function (string $method): void {
+    userWithRoles('ada@example.com', ['admin'], true);
+    userWithRoles('owner@example.com', ['super-admin'], true);
+    $observe = function (string $email, string $password) use ($method): array {
+        Auth::forgetGuards();
+        Sleep::fake();
+        $isAccepted = Auth::guard()->{$method}(['email' => $email, 'password' => $password]);
+
+        return [$isAccepted, count((new ReflectionProperty(Sleep::class, 'sequence'))->getValue())];
+    };
+
+    expect($observe('ada@example.com', 'correct-password'))->toBe([false, 1])
+        ->and($observe('ada@example.com', 'wrong-password'))->toBe([false, 1])
+        ->and($observe('nobody@example.com', 'correct-password'))->toBe([false, 1])
+        ->and($observe('owner@example.com', 'correct-password')[0])->toBeTrue();
+})->with(['validate', 'once']);
+
+it('still lets a signed-in SSO user confirm the current password', function (): void {
+    $user = userWithRoles('ada@example.com', ['admin'], true);
+    $userProvider = Auth::guard()->getProvider();
+
+    expect($userProvider->validateCredentials($user, ['password' => 'correct-password']))->toBeTrue()
+        ->and($userProvider->validateCredentials($user, ['password' => 'wrong-password']))->toBeFalse();
+});
+
+it('reads no SSO settings to build a guard, and leaves passwords alone while the mode is off', function (): void {
+    userWithRoles('ada@example.com');
+    $this->mock(SsoSettingsContract::class)->shouldNotReceive('isSsoOnlyEnabled');
+    Auth::forgetGuards();
+    expect(Auth::guard()->getProvider())->toBeInstanceOf(EloquentUserProvider::class);
+
+    app()->forgetInstance(SsoSettingsContract::class);
+    Config::set('oidc.sso_only', false);
+    expect(Auth::validate(['email' => 'ada@example.com', 'password' => 'correct-password']))->toBeTrue();
+});
+
+it('covers a user provider that is not Eloquent through the guard events', function (): void {
+    userWithRoles('ada@example.com', ['admin'], true);
+    Auth::provider('own-eloquent', fn () => new EloquentUserProvider(app('hash'), UserWithRoles::class));
+    Config::set('auth.providers.users.driver', 'own-eloquent');
+    Auth::forgetGuards();
+
+    expect(Auth::attempt(['email' => 'ada@example.com', 'password' => 'correct-password']))->toBeFalse()
+        ->and(fn () => Auth::validate(['email' => 'ada@example.com', 'password' => 'correct-password']))
         ->toThrow(ValidationException::class, 'These credentials do not match our records.');
 });
