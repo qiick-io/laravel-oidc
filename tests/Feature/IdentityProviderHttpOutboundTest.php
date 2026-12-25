@@ -240,3 +240,21 @@ it('lowers a very large timeout to the 24-hour ceiling', function (): void {
     expect(IdentityProviderHttpService::resolveTimeoutSeconds(PHP_INT_MAX))->toBe(86_400)
         ->and(IdentityProviderHttpService::resolveTimeoutSeconds(90))->toBe(90);
 });
+
+it('reads metadata for five seconds at most, or for a lower configured timeout', function (int $configuredSeconds, int $expectedSeconds): void {
+    $seenTimeout = null;
+    $http = outboundIdpHttp(
+        new FakeHostResolver(answers: ['idp.example.com' => ['93.184.216.34']]),
+        fakeResponse: function (Request $request, array $options) use (&$seenTimeout) {
+            $seenTimeout = $options['timeout'] ?? null;
+
+            return PromiseCreate::promiseFor(new Psr7Response(200, ['Content-Type' => 'application/json'], '{"ok":true}'));
+        },
+        timeoutSeconds: $configuredSeconds,
+    );
+
+    // The remaining time of the request's deadline, so slightly less than the limit.
+    expect($http->getMetadata('https://idp.example.com/keys'))->toBe(['ok' => true])
+        ->and($seenTimeout)->toBeGreaterThan($expectedSeconds - 0.5)
+        ->and($seenTimeout)->toBeLessThanOrEqual($expectedSeconds);
+})->with(['higher' => [10, 5], 'lower' => [2, 2]]);

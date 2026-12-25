@@ -111,9 +111,8 @@ return [
 
     /*
      * Use Laravel's "remember me" cookie for SSO logins. Off by default: the
-     * IdP session is the long-lived one, and the IdP cannot end a session that
-     * the remember cookie restored: it holds no SSO identity. A logout token
-     * without `sub` does not void the cookie either.
+     * IdP session is the long-lived one, and a remember cookie would outlive
+     * a back-channel logout.
      */
     'remember' => false,
 
@@ -388,7 +387,9 @@ return [
 
         /*
          * Minimum seconds between two JWKS refetches triggered by an unknown
-         * `kid`, so forged tokens cannot make the app hammer the IdP.
+         * `kid`, so forged tokens cannot make the app hammer the IdP. Also the
+         * longest pause after discovery or the JWKS could not be read, so an
+         * outage does not hold every PHP worker. 0 switches both off.
          */
         'jwks_refetch_cooldown_seconds' => 30,
 

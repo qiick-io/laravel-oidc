@@ -769,15 +769,6 @@ it('warns about a middleware group that reads the session without the logout che
     'stateless' => [['throttle:api'], false],
 ]);
 
-it('warns when the remember-me cookie is on', function (): void {
-    FakeIdentityProvider::fake(configOverrides: ['remember' => true]);
-
-    [$exitCode, $report] = configureOidc();
-
-    expect($exitCode)->toBe(0)
-        ->and(statusesByCheck($report)['remember me'])->toBe('warning');
-});
-
 it('fails for a post-logout URI that is not a web address', function (string $postLogoutRedirectUri, bool $isFailureExpected): void {
     FakeIdentityProvider::fake(configOverrides: ['post_logout_redirect_uri' => $postLogoutRedirectUri]);
 

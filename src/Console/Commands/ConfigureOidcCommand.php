@@ -44,7 +44,7 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  * signing algorithms, the redirect and logout URIs, the login page, the app time zone,
  * whether the cache store can make each login state single-use, the
  * session lifetime and driver, the logout check of every middleware group with a session,
- * the remember-me cookie, the front-channel logout setup when it is on, MFA and, in SSO-only mode,
+ * the front-channel logout setup when it is on, MFA and, in SSO-only mode,
  * that a break-glass account exists. It
  * prints the URIs to register at the IdP. With `--write-env` it writes the
  * settings to `.env`, only when no check failed. `--json` prints a machine
@@ -134,7 +134,6 @@ final class ConfigureOidcCommand extends Command
             $this->checkBreakGlass($breakGlassPolicy, $settings);
             $this->checkSessionDriver();
             $this->checkSessionMiddleware();
-            $this->checkRememberCookie();
         }
 
         if (! $this->hasFailure() && $this->option('write-env')) {
@@ -463,14 +462,6 @@ final class ConfigureOidcCommand extends Command
             if (array_intersect(self::SESSION_MIDDLEWARE, $middlewareNames) !== [] && ! in_array(EnsureOidcSessionIsActiveMiddleware::class, $middlewareNames, true)) {
                 $this->record('session middleware', 'warning', "The middleware group [{$groupName}] uses the Laravel session without EnsureOidcSessionIsActiveMiddleware: a user the IdP signed out stays signed in there. Add it as the README describes under Back-channel logout.");
             }
-        }
-    }
-
-    /** A session restored from the cookie has no SSO identity, so no logout token can match it. */
-    private function checkRememberCookie(): void
-    {
-        if (Config::boolean('oidc.remember')) {
-            $this->record('remember me', 'warning', 'oidc.remember is on: the IdP cannot end a session that the remember-me cookie restored, and a logout without sub leaves the cookie valid. Turn it off if an IdP logout must always sign the user out.');
         }
     }
 

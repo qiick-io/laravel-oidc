@@ -100,7 +100,7 @@ An administrator turns these on in the app, so each change can be permission-che
 | --- | --- | --- |
 | Auto-link (`oidc.auto_link`) | **off** | Opt in per provider. Existing Externa/Excubia installs that always auto-linked must turn auto-link on in their settings UI after migration if they still need email linking. |
 | Verified email (`oidc.require_verified_email`) | **on** | Auto-link and JIT need `email_verified: true`. Per-provider opt-out for IdPs that never send the claim (Entra ID). |
-| Remember-me for SSO (`oidc.remember`) | **off** | A remember cookie would outlive the IdP session and a back-channel logout. The IdP cannot end a session that the cookie restored, and a logout token without `sub` leaves the cookie valid. |
+| Remember-me for SSO (`oidc.remember`) | **off** | A remember cookie would outlive the IdP session and a back-channel logout. |
 | 2FA after SSO | The app's challenge runs when required. Trust in IdP MFA is off by default. | Opt in with `oidc.mfa.trust_provider` and configure the accepted claims for the chosen IdP. |
 
 ### Timestamps are UTC
@@ -211,11 +211,12 @@ With SSO-only mode on (`isSsoOnlyEnabled()`) the login page shows only the SSO b
   - it completes a parked SSO login on the same guard for the same user, with request-local proof that the app's second factor passed;
   - the user is a break-glass account.
 
-  Anything else is rolled back for the refused user only (session key, remember cookie and remember token) and refused with a validation error on `email`. An error while deciding, such as a failing break-glass policy, is rolled back the same way and then rethrown.
+  Anything else is rolled back for the refused user only (session key, remember cookie and remember token) and refused with a validation error on `email` that has the message of a wrong password (`auth.failed`). An error while deciding, such as a failing break-glass policy, is rolled back the same way and then rethrown.
 - Proof of the second factor: Fortify's two-factor challenge provides it through its `ValidTwoFactorAuthenticationCodeProvided` event, on the `fortify.guard` guard. An app with its own `SecondFactorChallengeContract` calls `app(SsoLoginAuthorizationService::class)->recordSecondFactor($guard, $user)` right before the `Auth::login()` that ends its challenge; without it, that challenge's logins are refused in SSO-only mode. A parked identity alone authorizes nothing.
 - Not covered, because these paths fire no `Login` event: `Auth::onceUsingId()`, `Auth::setUser()` / `actingAs()`, and stateless token or request guards. They are the app's to restrict. Sessions established before the mode was switched on stay signed in until they end. The listeners are global, so console commands and jobs that call `Auth::login()` are refused too.
-- Password logins through `Auth::attempt()` are refused earlier, right after the password check (`Validated` event), so a refused user never reaches the two-factor challenge.
-- Optional, for the same early refusal in callbacks that bypass `attempt()`: return null (or false) when `app(SsoOnlyModeService::class)->canUseLocalLogin($user)` is false.
+- Password checks through `Auth::attempt()`, `Auth::validate()` and Fortify's default password check are refused earlier: a correct password fails like a wrong one, with the same message, `Failed` event, rate limit and time. A refused user never reaches the two-factor challenge, and nobody learns that a password is right. Say on the login page that SSO is required, not in the error.
+- In a callback that checks the password itself, such as `Fortify::authenticateUsing()`, return null when `app(SsoOnlyModeService::class)->canUseLocalLogin($user)` is false, inside the same time box as a wrong password. Without it the login is still refused, but later, and an attacker can tell the two cases apart.
+- The package registers its own `eloquent` user provider for this, a subclass of Laravel's. With an app's own user provider, `Auth::validate()` throws a `ValidationException` for a correct password of a refused user; answer it as you answer `false`. A signed-in user can still confirm the current password.
 - A remember-me cookie of a user who is not a break-glass account no longer restores a session in SSO-only mode; the user signs in through SSO again.
 
 An app with another notion of owner binds `BreakGlassPolicyContract`.
@@ -264,9 +265,11 @@ Send the token as the form parameter `logout_token` in the request body. A token
 
 The endpoint answers `400` when the request is invalid or the logout failed (§2.8). That includes a logout it cannot check because the IdP's discovery or keys cannot be read, and one it cannot store because the database is unreachable. The package first tries a locked database again for about three seconds. A failed logout stores nothing, so the IdP can send the same token again; whether it does is up to the IdP. The log names the cause.
 
+While the IdP does not answer, the package does not ask it for every request: after a failed read of discovery or the keys it waits 5 seconds, then 10, then 20, up to `oidc.cache.jwks_refetch_cooldown_seconds`. Logins and logouts that need the missing document fail at once during that time.
+
 On SQLite, parallel logouts compete for one write lock. Set `'transaction_mode' => 'IMMEDIATE'`, `'busy_timeout' => 5000` and `'journal_mode' => 'WAL'` on the connection in `config/database.php`; Laravel's defaults make a transaction fail at once when another one writes.
 
-Rejected requests count toward `oidc.backchannel_logout.rejected_requests_per_minute` (600 per minute per sender IP by default, `null` disables it). Further rejections from that IP return `429` with `Retry-After`, `RateLimit-Policy` and `RateLimit` (draft-ietf-httpapi-ratelimit-headers-12, policy `"oidc-backchannel-logout"`) and omit the diagnostic log message. Every valid logout still runs during a burst. Behind a reverse proxy, configure Laravel's `TrustProxies` with the actual proxy addresses so rejected requests are counted against the sender's IP.
+Rejected requests count toward `oidc.backchannel_logout.rejected_requests_per_minute` (600 per minute per sender IP by default, `null` disables it). Further rejections from that IP return `429` with `Retry-After`, `RateLimit-Policy` and `RateLimit` (draft-ietf-httpapi-ratelimit-headers-12, policy `"oidc-backchannel-logout"`) and omit the diagnostic log message. Every valid logout still runs during a burst. A sender over the limit triggers no request to the IdP, so its valid logouts pass only while discovery and the signing keys are cached. Behind a reverse proxy, configure Laravel's `TrustProxies` with the actual proxy addresses so rejected requests are counted against the sender's IP.
 
 **The table is the source of truth; the cache is only an accelerator.** A cache hit ends the session at once, but a cache miss is never read as "not revoked": only the table answers that, so `cache:clear`, eviction or a cache per server never loses a logout. If the table cannot be read, the session is treated as revoked (fail closed) and the error is logged.
 
@@ -377,11 +380,11 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.id_token.trusted_audiences` | `[]` | Extra `aud` values to accept; `azp` must then be the client id. |
 | `oidc.cache.store` | `null` | Cache store for discovery, JWKS and the single-use login `state`; `null` is the app's default store. With several app servers it must be a store they share (database, redis). The array driver is refused unless `APP_ENV` is `testing` (`oidc:configure` warns even then, and warns about the per-server file driver). |
 | `oidc.cache.discovery_ttl_seconds` / `jwks_ttl_seconds` | `21600` / `3600` | Cache lifetimes in seconds. |
-| `oidc.cache.jwks_refetch_cooldown_seconds` | `30` | Minimum seconds between JWKS refetches on an unknown `kid`. |
+| `oidc.cache.jwks_refetch_cooldown_seconds` | `30` | Minimum seconds between JWKS refetches on an unknown `kid`, and the longest pause after discovery or the JWKS could not be read. `0` switches both off; keep it above 0 in production. |
 | `oidc.http.discovery_base` (`OIDC_DISCOVERY_BASE`) | `null` | Docker: fetch discovery from this base instead of the issuer. |
 | `oidc.http.server_origin` (`OIDC_SERVER_ORIGIN`) | `null` | Docker: scheme and host for the token, userinfo and JWKS calls. |
 | `oidc.http.allow_private_hosts` | `false` | Local development config only. Allows private IdP hosts and plain HTTP. Cloud metadata stays blocked. |
-| `oidc.http.timeout_seconds` (`OIDC_HTTP_TIMEOUT`) | `10` | Per-hop IdP timeout in seconds; `0` means no practical limit. |
+| `oidc.http.timeout_seconds` (`OIDC_HTTP_TIMEOUT`) | `10` | Per-hop IdP timeout in seconds; `0` means no practical limit. Discovery and the JWKS never wait longer than 5 seconds. |
 | `oidc.http.connect_timeout_seconds` (`OIDC_HTTP_CONNECT_TIMEOUT`) | `10` | TCP connect timeout in seconds; `0` means no practical limit. |
 | `oidc.http.max_response_bytes` (`OIDC_MAX_RESPONSE_BYTES`) | `1048576` | Cap on IdP response bodies (discovery, JWKS, token, userinfo). |
 
