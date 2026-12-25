@@ -53,9 +53,9 @@ final readonly class AuthorizationCodeExchangeService
     /**
      * @param  mixed  $code  the `code` of the authorization response, as received
      * @param  mixed  $responseIssuer  the `iss` of the authorization response, as received
-     * @param  (Closure(array<array-key, mixed>): bool)|null  $acceptClaims  sees the id_token claims before userinfo is
-     *                                                                       read; throws to refuse them, and answers
-     *                                                                       whether the requested `acr` was met
+     * @param  Closure(array<array-key, mixed>): bool  $acceptClaims  sees the id_token claims before userinfo is
+     *                                                                read; throws to refuse them, and answers
+     *                                                                whether the requested `acr` was met
      *
      * @throws InvalidCallbackException when the authorization response cannot be accepted
      * @throws IdentityProviderRequestException when a request to the IdP fails
@@ -68,7 +68,7 @@ final readonly class AuthorizationCodeExchangeService
         #[\SensitiveParameter] string $codeVerifier,
         #[\SensitiveParameter] string $nonce,
         int $callbackStartedAt,
-        ?Closure $acceptClaims = null,
+        Closure $acceptClaims,
     ): AuthenticatedIdentityData {
         $discovery = $this->discovery->discover($configuration);
         $this->assertResponseIssuer($responseIssuer, $configuration->issuer, $discovery->isAuthorizationResponseIssuerSupported);
@@ -104,7 +104,7 @@ final readonly class AuthorizationCodeExchangeService
         }
 
         $claims = $this->idTokenValidator->validate($idToken, $discovery, $configuration, $nonce, $accessToken);
-        $isRequestedAuthenticationContextMet = $acceptClaims === null || $acceptClaims($claims);
+        $isRequestedAuthenticationContextMet = $acceptClaims($claims);
         $subject = $claims['sub'];
         $sessionId = $claims['sid'] ?? null;
 

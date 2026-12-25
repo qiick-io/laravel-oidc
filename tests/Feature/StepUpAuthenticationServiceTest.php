@@ -42,13 +42,13 @@ function stepUpParameters(array $overrides = []): array
  * @param  array<string, mixed>  $claims
  * @param  array<string, string>  $query  overrides of the authorization response
  */
-function stepUp(FakeIdentityProvider $identityProvider, array $claims = [], array $query = [], string $verifier = STEP_UP_VERIFIER, string $nonce = 'step-up-nonce', string $issuer = STEP_UP_ISSUER): AuthenticatedIdentityData
+function stepUp(FakeIdentityProvider $identityProvider, array $claims = [], array $query = [], string $verifier = STEP_UP_VERIFIER, string $nonce = 'step-up-nonce', string $issuer = STEP_UP_ISSUER, string $expectedSubject = 'fake-subject-1'): AuthenticatedIdentityData
 {
     $service = app(StepUpAuthenticationService::class);
     $response = [...queryParameters($identityProvider->authorize($service->authorizationUrl(STEP_UP_ISSUER, stepUpParameters()), $claims)), ...$query];
     $request = browserRequest('http://localhost/auth/oidc/callback?'.http_build_query($response), browserSession());
 
-    return $service->authenticate($request, $issuer, $response['code'], $verifier, $nonce);
+    return $service->authenticate($request, $issuer, $expectedSubject, $response['code'], $verifier, $nonce);
 }
 
 it('sends the browser to the IdP with the caller\'s values and the client\'s own', function (): void {
@@ -111,6 +111,9 @@ it('refuses an answer that does not belong to this step-up', function (Closure $
     'another response issuer' => [fn (FakeIdentityProvider $identityProvider) => stepUp($identityProvider, query: ['iss' => 'https://evil.example.com']), InvalidCallbackException::class],
     'another audience' => [fn (FakeIdentityProvider $identityProvider) => stepUp($identityProvider, ['aud' => 'another-client']), InvalidTokenException::class],
     'started for another issuer' => [fn (FakeIdentityProvider $identityProvider) => stepUp($identityProvider, issuer: 'https://old.example.com'), InvalidCallbackException::class],
+    'another account' => [fn (FakeIdentityProvider $identityProvider) => stepUp($identityProvider, ['sub' => 'an-attacker-subject']), InvalidTokenException::class],
+    'an account that differs in case only' => [fn (FakeIdentityProvider $identityProvider) => stepUp($identityProvider, expectedSubject: 'Fake-Subject-1'), InvalidTokenException::class],
+    'no expected account' => [fn (FakeIdentityProvider $identityProvider) => stepUp($identityProvider, expectedSubject: ''), InvalidTokenException::class],
     'no code' => [fn (FakeIdentityProvider $identityProvider) => stepUp($identityProvider, query: ['code' => '']), InvalidCallbackException::class],
 ]);
 
@@ -147,4 +150,24 @@ it('checks an issuer against a fresh discovery document', function (): void {
     Config::set('oidc.http.discovery_base', 'http://169.254.169.254');
     expect(fn () => app(AuthorizationCodeFlowService::class)->assertProviderIsUsable($configuration))
         ->toThrow(IdentityProviderRequestException::class);
+});
+
+it('reports the acr the IdP returned, not the requested one', function (?string $returnedAcr): void {
+    $identityProvider = fakeProvider();
+    $service = app(StepUpAuthenticationService::class);
+    $url = $service->authorizationUrl(STEP_UP_ISSUER, stepUpParameters(['acr_values' => 'gold']));
+    expect(queryParameters($url)['acr_values'])->toBe('gold');
+    $request = browserRequest($identityProvider->authorize($url, ['acr' => $returnedAcr]), browserSession());
+
+    $identity = $service->authenticate($request, STEP_UP_ISSUER, 'fake-subject-1', (string) $request->query('code'), STEP_UP_VERIFIER, 'step-up-nonce');
+
+    expect($identity->acr())->toBe($returnedAcr)
+        ->and($identity->isRequestedAuthenticationContextMet)->toBeFalse();
+})->with(['bronze', null]);
+
+it('does not ask userinfo about another account', function (): void {
+    $identityProvider = fakeProvider();
+
+    expect(fn () => stepUp($identityProvider, ['sub' => 'an-attacker-subject']))->toThrow(InvalidTokenException::class, 'started for');
+    Http::assertNotSent(fn ($request): bool => str_contains($request->url(), 'userinfo'));
 });

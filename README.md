@@ -250,14 +250,14 @@ $url = $stepUp->authorizationUrl($issuer, [
 ]);
 
 // On the redirect URI, after you matched `state` with this browser and used it up:
-$identity = $stepUp->authenticate($request, $issuer, $code, $codeVerifier, $nonce); // throws an OidcException subclass
+// $expectedSubject is `user_identities.subject` of the signed-in user at this issuer, never a value from the request.
+$identity = $stepUp->authenticate($request, $issuer, $expectedSubject, $code, $codeVerifier, $nonce); // throws an OidcException subclass
 ```
 
-The IdP returns to `oidc.redirect_uri`, the same URI as for a login. The package checks the response `iss`, exchanges the code with the configured client authentication, validates the `id_token` and adds the userinfo claims (`oidc.userinfo`). It signs nobody in and writes nothing. **Your app must check the rest before it accepts the action:**
+The IdP returns to `oidc.redirect_uri`, the same URI as for a login. The package checks the response `iss`, exchanges the code with the configured client authentication, validates the `id_token`, refuses another `sub` than the expected one and adds the userinfo claims (`oidc.userinfo`). It signs nobody in and writes nothing. **Your app must check the rest before it accepts the action:**
 
-- `issuer` and `subject` are linked to the user who is signed in;
 - `authTime()` is not null and recent. `max_age` only asks the IdP for a fresh login, and `authenticate()` does not know what you asked for;
-- `amr()` or `acr()` proves the strength you need. The three values come from the signed `id_token` only.
+- `amr()` or `acr()` proves the strength you need. They hold what the IdP returned, not what you asked for: an IdP may ignore `acr_values`. The three values come from the signed `id_token` only.
 
 `isSsoSession($request->session())` tells whether the current session came from an SSO login.
 

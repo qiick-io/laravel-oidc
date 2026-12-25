@@ -23,10 +23,10 @@ use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
  * AuthorizationCodeFlowService, which owns those values itself.
  *
  * The package checks the protocol: response issuer, code exchange, signature,
- * `iss`, `aud`, times and nonce. It signs nobody in and writes nothing. The
- * caller must check the rest, before it accepts the action:
+ * `iss`, `aud`, times and nonce, and that the same IdP account answered. It
+ * signs nobody in and writes nothing. The caller must check the rest, before
+ * it accepts the action:
  * - `state` belongs to this browser and is used once;
- * - `issuer` and `subject` are linked to the signed-in user;
  * - `authTime()` is recent, and `amr()` or `acr()` is strong enough.
  */
 final readonly class StepUpAuthenticationService
@@ -69,20 +69,28 @@ final readonly class StepUpAuthenticationService
     }
 
     /**
-     * Exchanges the code of the IdP's answer and returns who authenticated.
+     * Exchanges the code of the IdP's answer and returns the authentication.
+     *
+     * Whoever holds the session could answer with an own account at the same IdP, so another
+     * subject than the expected one is refused here and not left to the caller.
+     *
+     * `acr()` and `amr()` are what the IdP returned, never what was asked for.
      *
      * @param  Request  $request  the request on the redirect URI; its `iss` is checked (RFC 9207)
      * @param  string  $issuer  the issuer the step-up was started for
+     * @param  string  $expectedSubject  the `sub` linked to the signed-in user at this issuer (`user_identities.subject`),
+     *                                   never a value from the request
      * @param  string  $nonce  the nonce sent for this `state`
      *
      * @throws InvalidCallbackException when the authorization response cannot be accepted
      * @throws IdentityProviderRequestException when a request to the IdP fails
-     * @throws InvalidTokenException when the id_token fails validation
+     * @throws InvalidTokenException when the id_token fails validation or names another subject
      * @throws OidcNotConfiguredException when SSO is off
      */
     public function authenticate(
         #[\SensitiveParameter] Request $request,
         string $issuer,
+        string $expectedSubject,
         #[\SensitiveParameter] string $code,
         #[\SensitiveParameter] string $codeVerifier,
         #[\SensitiveParameter] string $nonce,
@@ -96,6 +104,14 @@ final readonly class StepUpAuthenticationService
             codeVerifier: $codeVerifier,
             nonce: $nonce,
             callbackStartedAt: $callbackStartedAt,
+            acceptClaims: static function (array $claims) use ($expectedSubject): bool {
+                if (($claims['sub'] ?? null) !== $expectedSubject) {
+                    throw new InvalidTokenException('id_token [sub] is not the account this step-up was started for.');
+                }
+
+                // The requested `acr` is unknown here, so it never counts as met.
+                return false;
+            },
         );
     }
 
