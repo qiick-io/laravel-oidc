@@ -106,6 +106,7 @@ it('ends a session whose stored id_token cannot be decrypted', function (mixed $
 ]);
 
 it('still reads a version 1 session written by beta.6 with the raw id_token', function (): void {
+    fakeProvider();
     $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
         ->withSession([IdentitySessionService::SESSION_KEY => [
             'issuer' => 'https://idp.example.com/realms/test',

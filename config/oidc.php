@@ -307,7 +307,7 @@ return [
 
     'backchannel_logout' => [
 
-        /* Register hourly revocation pruning when OIDC is enabled. */
+        /* Schedule hourly revocation pruning, also while OIDC is off. */
         'schedule' => true,
 
         /* Rejected requests per minute per sender IP. Null disables the limit. */

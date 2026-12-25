@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
+use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
@@ -538,3 +539,24 @@ it('cycles the remember token of the linked user, and only a set one, without to
 
     expect($user->updated_at?->equalTo($updatedAt))->toBeTrue();
 })->with(['set' => 'old-remember-token', 'null' => null, 'empty' => '']);
+
+it('ends an SSO session on its next request once SSO is off, but not a local login', function (array $sessionData, string $expected): void {
+    Config::set('oidc.enabled', false);
+
+    $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
+        ->withSession($sessionData)
+        ->get('/probe')
+        ->assertSeeText($expected);
+})->with([
+    'SSO session' => [fn () => ssoSession(), 'guest'],
+    'local login' => [[], 'signed-in'],
+]);
+
+it('keeps an SSO session while the SSO settings cannot be read', function (): void {
+    $this->mock(ProviderConfigurationRepositoryContract::class)->shouldReceive('isEnabled')->andThrow(new RuntimeException('settings store down'));
+
+    $this->actingAs(new GenericUser(['id' => 1, 'remember_token' => null]))
+        ->withSession(ssoSession())
+        ->get('/probe')
+        ->assertSeeText('signed-in');
+});

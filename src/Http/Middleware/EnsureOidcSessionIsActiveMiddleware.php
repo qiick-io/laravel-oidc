@@ -9,12 +9,16 @@ use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Contracts\Container\Container;
 use Illuminate\Http\Request;
+use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\SessionRevocationService;
 use Symfony\Component\HttpFoundation\Response;
+use Throwable;
 
 /**
- * Ends a local session whose IdP session was closed by an OIDC logout.
+ * Ends a local session whose IdP session was closed by an OIDC logout, and
+ * every SSO session once SSO is off: the logout endpoint then answers 404, so
+ * the IdP could no longer end it.
  *
  * The package pushes it onto the `web` group. It does nothing for local
  * logins (no SSO identity in the session). When the session was revoked it
@@ -54,7 +58,7 @@ final readonly class EnsureOidcSessionIsActiveMiddleware
         // Fail closed: a stored payload that cannot be read (unknown
         // format_version, corrupt shape) ends the session the same way a
         // revocation does, so the login never silently loses BCL coverage.
-        if ($hasStoredIdentity && ($identity === null || $this->container->make(SessionRevocationService::class)->isRevoked($identity))) {
+        if ($hasStoredIdentity && ($identity === null || ! $this->isSsoEnabledOrUnreadable() || $this->container->make(SessionRevocationService::class)->isRevoked($identity))) {
             $guard = $this->auth->guard();
 
             if ($guard instanceof StatefulGuard) {
@@ -66,5 +70,15 @@ final readonly class EnsureOidcSessionIsActiveMiddleware
         }
 
         return $next($request);
+    }
+
+    /** A settings outage is not a decision to turn SSO off (see SsoSettingsContract), so it signs nobody out. */
+    private function isSsoEnabledOrUnreadable(): bool
+    {
+        try {
+            return $this->container->make(ProviderConfigurationRepositoryContract::class)->isEnabled();
+        } catch (Throwable) {
+            return true;
+        }
     }
 }
