@@ -59,6 +59,7 @@ php artisan oidc:configure --issuer=https://idp.example.com/realms/acme --client
 - the configured app time zone (the OIDC tables use UTC);
 - that `session.lifetime` is a whole number and `oidc.cache.store` names a defined store (`host settings`; without a store the discovery checks are skipped);
 - that the session driver keeps sessions on the server (see [Requirements](#requirements));
+- that every middleware group with a Laravel session, such as `api` with Sanctum's `statefulApi()`, also has the logout check (see [Back-channel logout](#back-channel-logout));
 - that the cache store can make each login `state` single-use (a failure for the array driver outside tests);
 - that IdP MFA allowlists have an explicit trust setting, and that required MFA has trusted claims or usable local Fortify enrollment when using the default challenge;
 - when front-channel logout is on, that its route is registered;
@@ -398,7 +399,7 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | `oidc.roles.*` | disabled | Role mapping, see above. |
 | `oidc.mfa.required` / `trust_provider` / `amr_values` / `acr_values` / `request_acr_values` | `false` / `false` / `[]` / `[]` / `null` | Second factor, see above. |
 | `oidc.mfa.max_age` / `require_requested_acr` | `null` / `false` | Recent login and strict `acr`, see "Second factor (MFA)". |
-| `oidc.post_logout_redirect_uri` | `null` | `null` means the package return route `{APP_URL}/auth/oidc/logged-out`, which checks the logout `state`. Sent on RP-initiated logout. |
+| `oidc.post_logout_redirect_uri` | `null` | `null` means the package return route `{APP_URL}/auth/oidc/logged-out`, which checks the logout `state`. Sent on RP-initiated logout. Must be an absolute http or https URL; another value is left out with a warning, and the user then stays on the IdP's page. |
 | `oidc.logout.redirect_to` | `/` | Where the post-logout return route sends the browser: a path on this app (one leading slash, no host). |
 | `oidc.userinfo` | `true` | Merge the userinfo claims into the identity. |
 | `oidc.routes.enabled` / `prefix` / `middleware` | `true` / `auth/oidc` / `['web', 'guest']` | The package routes; `middleware` applies to redirect and callback. |

@@ -9,6 +9,7 @@ use Illuminate\Contracts\Cookie\QueueingFactory;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
@@ -84,12 +85,21 @@ final readonly class RpInitiatedLogoutService
             return null;
         }
 
+        $postLogoutRedirectUri = $configuration->postLogoutRedirectUri;
+
+        // An app repository can pass any string, and `oidc:check` cannot see a value set later. The IdP
+        // then ends its session without a way back, which is better than a target the app never meant.
+        if ($postLogoutRedirectUri !== null && ! LandingPathService::isWebAddress($postLogoutRedirectUri)) {
+            Log::warning('The OIDC post-logout redirect URI is not an absolute http or https URL; the logout request leaves it out.');
+            $postLogoutRedirectUri = null;
+        }
+
         // http_build_query() leaves out null values, such as a state the app's own URI does not get.
         $parameters = [
             'id_token_hint' => $identity->idToken,
             'client_id' => $configuration->clientId,
-            'post_logout_redirect_uri' => $configuration->postLogoutRedirectUri,
-            'state' => $this->stateFor($configuration->postLogoutRedirectUri),
+            'post_logout_redirect_uri' => $postLogoutRedirectUri,
+            'state' => $this->stateFor($postLogoutRedirectUri),
         ];
 
         $separator = str_contains($endSessionEndpoint, '?') ? '&' : '?';

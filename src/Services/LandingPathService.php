@@ -25,6 +25,12 @@ final class LandingPathService
         return is_string($value) && preg_match('~^/(?!/)[^\\\\\x00-\x20\x7F]*$~D', $value) === 1;
     }
 
+    /** An absolute http or https URL with a host, without the characters browsers drop or rewrite. */
+    public static function isWebAddress(string $value): bool
+    {
+        return preg_match('~^https?://[^/\\\\\x00-\x20\x7F][^\\\\\x00-\x20\x7F]*$~Di', $value) === 1;
+    }
+
     /**
      * The boot check cannot see a value the app sets later, so the redirect
      * checks again and falls back to the shipped default.
