@@ -102,7 +102,7 @@ it('refuses invalid account identifiers before the linking service queries the d
     'email verification' => ['email_verified', "tr\u{0085}ue"],
 ]);
 
-it('regenerates the session and sets no remember cookie by default', function (): void {
+it('regenerates the session and sets no remember cookie', function (): void {
     $identityProvider = fakeProvider();
     linkIdentity(localUser());
     $authorizationUrl = (string) $this->get('/auth/oidc/redirect')->headers->get('Location');
@@ -114,15 +114,6 @@ it('regenerates the session and sets no remember cookie by default', function ()
     expect(collect($response->headers->getCookies())->map->getName()->filter(fn (string $name): bool => str_starts_with($name, 'remember_')))->toBeEmpty();
 });
 
-it('sets a remember cookie when oidc.remember is on', function (): void {
-    $identityProvider = fakeProvider(['remember' => true]);
-    linkIdentity(localUser());
-
-    $response = ssoLogin($this, $identityProvider);
-
-    expect(collect($response->headers->getCookies())->map->getName()->filter(fn (string $name): bool => str_starts_with($name, 'remember_')))->not->toBeEmpty();
-});
-
 it('regenerates the session even when the host guard does not change it', function (): void {
     $provider = fakeProvider();
     $user = localUser();
@@ -131,7 +122,7 @@ it('regenerates the session even when the host guard does not change it', functi
     $session = browserSession();
     $originalSessionId = $session->getId();
     $guard = Mockery::mock(StatefulGuard::class);
-    $guard->shouldReceive('login')->once()->withArgs(fn (User $signedInUser, bool $isRemembered): bool => $signedInUser->is($user) && ! $isRemembered);
+    $guard->shouldReceive('login')->once()->withArgs(fn (User $signedInUser, bool $isRemembered = false): bool => $signedInUser->is($user) && ! $isRemembered);
     $auth = Mockery::mock(AuthFactory::class);
     $auth->shouldReceive('guard')->with('web')->andReturn($guard);
     app()->instance(AuthFactory::class, $auth);

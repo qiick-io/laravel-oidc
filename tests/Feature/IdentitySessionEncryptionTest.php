@@ -69,7 +69,7 @@ it('keeps the pending identity encrypted through the app challenge', function ()
             return true;
         }
 
-        public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response
+        public function challenge(Request $request, Model&Authenticatable $user): ?Response
         {
             return new RedirectResponse('/two-factor-challenge');
         }

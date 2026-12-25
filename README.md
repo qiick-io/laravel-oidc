@@ -100,7 +100,7 @@ An administrator turns these on in the app, so each change can be permission-che
 | --- | --- | --- |
 | Auto-link (`oidc.auto_link`) | **off** | Opt in per provider. Existing Externa/Excubia installs that always auto-linked must turn auto-link on in their settings UI after migration if they still need email linking. |
 | Verified email (`oidc.require_verified_email`) | **on** | Auto-link and JIT need `email_verified: true`. Per-provider opt-out for IdPs that never send the claim (Entra ID). |
-| Remember-me for SSO (`oidc.remember`) | **off** | A remember cookie would outlive the IdP session and a back-channel logout. |
+| Remember-me for SSO | **never** | The IdP cannot end a session that a remember cookie restored, and a logout token without `sub` leaves the cookie valid. |
 | 2FA after SSO | The app's challenge runs when required. Trust in IdP MFA is off by default. | Opt in with `oidc.mfa.trust_provider` and configure the accepted claims for the chosen IdP. |
 
 ### Timestamps are UTC
@@ -178,7 +178,7 @@ Off by default (`oidc.roles.enabled`). At every SSO login, before the user is si
 
 - Only the app roles that appear as values of `map` are ever granted or revoked. Every other local role is left alone.
 - `super-admin`, the `forbidden` roles and the `oidc.break_glass.roles` are never granted, even when mapped, and never revoked, so the break-glass admin stays local and the IdP cannot open SSO-only mode.
-- The organisation ID must exactly match a membership's `id` after converting integer claim IDs to strings. A user missing from the configured organisation loses the mapped roles. Without the claim in the login, local roles stay as they are.
+- The organisation ID must exactly match a membership's `id` after converting integer claim IDs to strings. A user missing from the configured organisation loses the mapped roles. Without a readable claim in the login, the assigned roles stay as they are and one warning is logged. If your IdP leaves the claim out for a user who has no roles, it cannot take away the last role: remove that role in the app.
 - For an IdP with a flat role or group list, set `claim` to its path (Keycloak `realm_access.roles`, Entra ID `roles`) and leave `organisation` null. Zitadel's `urn:zitadel:iam:org:project:roles` map (role name → org ids) is also accepted: the map keys are the role names. When Zitadel asserts project roles it also puts the project id in the id_token `aud`; add that project id to `oidc.id_token.trusted_audiences`.
 
 The default `RoleSynchronizationContract` calls spatie/laravel-permission's `hasRole` / `assignRole` / `removeRole`. A mapped role missing in the app is skipped with a warning. Apps using Spatie teams must establish the correct team context before role synchronization or bind their own `RoleSynchronizationContract` to scope role changes.
@@ -391,7 +391,6 @@ rejection limit when set on `oidc.backchannel_logout.rejected_requests_per_minut
 | --- | --- | --- |
 | `oidc.allowed_domains` | `[]` | JIT only for these email domains; empty allows all. |
 | `oidc.require_verified_email` | `true` | Auto-link and JIT need `email_verified: true` (**on by default**, Decision Luca, 2026-11-13). Turn off only for an IdP whose emails the organisation controls (Entra ID sends no `email_verified`). |
-| `oidc.remember` | `false` | Use the remember-me cookie for SSO logins (**off by default**; a remember cookie would outlive IdP logout). |
 | `oidc.home` / `oidc.login_url` | `/` / `/login` | Where a successful and a failed SSO login land. Each must be a path on this app (one leading slash, no host). A new Laravel app has no `/login` route: set `oidc.login_url` to the login page your app has (`oidc:check` warns when no route matches). |
 | `oidc.users.model` | `null` | The user model; `null` uses `auth.providers.users.model`. |
 | `oidc.users.table` / `email_column` / `active_column` | `users` / `email` / `null` | The users table, its email column and an optional boolean "active" column. |
@@ -451,7 +450,6 @@ The package ships no UI. An app that edits SSO in an admin page (Externa and Exc
 | Trusted audiences | `oidc.id_token.trusted_audiences` | list of strings |
 | Clock leeway | `oidc.id_token.leeway_seconds` | seconds, 0 to 300 |
 | Fetch userinfo | `oidc.userinfo` | boolean |
-| Remember-me for SSO | `oidc.remember` | boolean; warn that the cookie outlives a logout |
 | Front-channel logout | `oidc.frontchannel_logout.enabled` | boolean; show the front-channel URI to copy when on |
 
 Next to a field, the UI can say "not supported by this IdP" from the capabilities `oidc:configure --json` reports under `identity_provider_capabilities` (for example `acr_values_supported` for the `acr` fields, `frontchannel_logout_session_supported` for front-channel logout). These hints never block saving.

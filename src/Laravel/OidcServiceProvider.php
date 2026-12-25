@@ -241,7 +241,6 @@ final class OidcServiceProvider extends ServiceProvider
             authorizations: $app->make(SsoLoginAuthorizationService::class),
             auth: $app->make(AuthFactory::class),
             events: $app->make(Dispatcher::class),
-            shouldRemember: $this->config($app)->boolean('oidc.remember'),
             guardName: $this->optionalString($app, 'auth.defaults.guard') ?? 'web',
         ));
 
@@ -352,7 +351,7 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
-     * Config keys renamed during the betas are no longer read in 1.0. A config
+     * Config keys renamed or removed before 1.0 are no longer read. A config
      * that still sets one stops the boot, because ignoring it could silently
      * turn a security setting off (`only => true` would leave SSO-only mode off).
      *
@@ -367,6 +366,10 @@ final class OidcServiceProvider extends ServiceProvider
      */
     public static function refuseRemovedKeys(array $configured): void
     {
+        if (Arr::has($configured, 'remember')) {
+            throw new InvalidArgumentException('oidc.remember was removed: an SSO login never sets the remember-me cookie. Delete the key from config/oidc.php (see UPGRADING.md).');
+        }
+
         // Renamed during the betas and removed in 1.0, previous name => current
         // name under `oidc.`; UPGRADING.md lists them.
         $removedKeys = [
@@ -518,14 +521,16 @@ final class OidcServiceProvider extends ServiceProvider
     }
 
     /**
-     * The first host setting the package cannot work with. The boot throws it when the config turns
-     * SSO on; `oidc:check` reports it in every state, before someone turns SSO on.
+     * The first removed key or host setting the package cannot work with. The boot throws it when
+     * the config turns SSO on; `oidc:check` reports it in every state, before someone turns SSO on.
      *
      * @internal
      */
     public static function hostConfigurationProblem(): ?string
     {
         try {
+            // The boot cannot see a removed key that the app sets later.
+            self::refuseRemovedKeys(Config::array('oidc'));
             OidcLogoutRevocation::sessionLifetimeMinutes();
         } catch (InvalidArgumentException $exception) {
             return $exception->getMessage();

@@ -339,6 +339,7 @@ it('applies its config overrides, flat and nested', function (): void {
 it('refuses an override that uses a config name removed in 1.0, flat or nested', function (array $configOverrides, string $message): void {
     expect(fn () => FakeIdentityProvider::fake(configOverrides: $configOverrides))->toThrow(InvalidArgumentException::class, $message);
 })->with([
+    'removed' => [['remember' => true], 'oidc.remember was removed'],
     'flat' => [['only' => true], 'oidc.only was renamed to oidc.sso_only'],
     'dotted' => [['id_token.leeway' => 0], 'oidc.id_token.leeway was renamed to oidc.id_token.leeway_seconds'],
     'nested' => [['roles' => ['organization' => 'acme']], 'oidc.roles.organization was renamed to oidc.roles.organisation'],

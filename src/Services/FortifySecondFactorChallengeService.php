@@ -41,7 +41,7 @@ final readonly class FortifySecondFactorChallengeService implements SecondFactor
         return $this->isRequiredByDefault || $this->hasConfirmedFortifySecondFactor($user);
     }
 
-    public function challenge(Request $request, Model&Authenticatable $user, bool $shouldRemember): ?Response
+    public function challenge(Request $request, Model&Authenticatable $user): ?Response
     {
         if (! $this->hasConfirmedFortifySecondFactor($user) || ! Route::has('two-factor.login')) {
             return null;
@@ -49,7 +49,8 @@ final readonly class FortifySecondFactorChallengeService implements SecondFactor
 
         $request->session()->put([
             'login.id' => $user->getKey(),
-            'login.remember' => $shouldRemember,
+            // Written, not left out: an abandoned password login can have left `true` in this session.
+            'login.remember' => false,
         ]);
 
         return new RedirectResponse(route('two-factor.login'));
