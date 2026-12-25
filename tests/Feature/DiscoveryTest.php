@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
@@ -385,3 +386,21 @@ it('ignores a field that a newer release added to the cached document', function
     expect(DiscoveryDocumentData::fromArray([...$discoveryDocument->toArray(), 'isSomethingNewSupported' => true]))
         ->toEqual($discoveryDocument);
 });
+
+it('reads the document again when a cached field is missing or has another type', function (Closure $change): void {
+    fakeProvider();
+    $discoveryDocument = discover();
+    $configuration = app(ProviderConfigurationRepositoryContract::class)->configuration();
+    $cacheKey = 'oidc:v1:discovery:'.hash('sha256', implode("\0", [$configuration->issuer, '', '']));
+    expect(Cache::get($cacheKey))->toBe($discoveryDocument->toArray());
+    Cache::put($cacheKey, $change($discoveryDocument->toArray()), 600);
+
+    expect(discover())->toEqual($discoveryDocument)
+        ->and(Cache::get($cacheKey))->toBe($discoveryDocument->toArray());
+    Http::assertSentCount(2);
+})->with([
+    'removed' => [fn (array $cached): array => array_diff_key($cached, ['jwksUri' => true])],
+    'renamed' => [fn (array $cached): array => ['jwksUrl' => $cached['jwksUri'], ...array_diff_key($cached, ['jwksUri' => true])]],
+    'retyped' => [fn (array $cached): array => [...$cached, 'tokenEndpoint' => ['url' => $cached['tokenEndpoint']]]],
+    'a list' => [fn (array $cached): array => array_values($cached)],
+]);

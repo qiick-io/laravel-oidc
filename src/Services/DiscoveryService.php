@@ -53,9 +53,11 @@ final readonly class DiscoveryService
         $cacheKey = $this->cacheKey($configuration);
         $cachedAttributes = $this->cache->get($cacheKey);
 
-        if (is_array($cachedAttributes)) {
-            /** @var array<string, mixed> $cachedAttributes */
-            return DiscoveryDocumentData::fromArray($cachedAttributes);
+        /** @var array<string, mixed>|null $cachedAttributes */
+        $cachedDocument = is_array($cachedAttributes) ? DiscoveryDocumentData::fromArray($cachedAttributes) : null;
+
+        if ($cachedDocument !== null) {
+            return $cachedDocument;
         }
 
         $discoveryDocument = $this->fetch($configuration);
