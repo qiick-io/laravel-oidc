@@ -81,6 +81,7 @@ final readonly class JwtValidatorService
         #[\SensitiveParameter] string $token,
         DiscoveryDocumentData $discovery,
         ProviderConfigurationData $configuration,
+        bool $canRequestProvider = true,
     ): array {
         $header = $this->decodeHeader($token);
         $algorithm = $header['alg'] ?? null;
@@ -102,7 +103,7 @@ final readonly class JwtValidatorService
             throw new InvalidTokenException('Token header [kid] is not a string.');
         }
 
-        $claims = $this->verifySignatureAndTimes($token, $this->jwks->key($discovery, $keyId, $algorithm));
+        $claims = $this->verifySignatureAndTimes($token, $this->jwks->key($discovery, $keyId, $algorithm, $canRequestProvider));
 
         if (($claims['iss'] ?? null) !== $discovery->issuer) {
             throw new InvalidTokenException('Token [iss] does not match the issuer.');

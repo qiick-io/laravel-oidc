@@ -69,9 +69,8 @@ final readonly class PromotePendingIdentityListener
             return;
         }
 
-        throw ValidationException::withMessages([
-            'email' => __('Password sign-in is disabled. Use single sign-on.'),
-        ]);
+        // The message of a wrong password: an app callback may have checked the password before this login.
+        throw ValidationException::withMessages(['email' => __('auth.failed')]);
     }
 
     /**

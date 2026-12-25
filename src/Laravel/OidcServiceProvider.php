@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Laravel;
 
+use Illuminate\Auth\AuthManager;
+use Illuminate\Auth\Events\Attempting;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Validated;
 use Illuminate\Cache\CacheManager;
@@ -16,6 +18,7 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Contracts\Http\Kernel as HttpKernelContract;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Support\Arr;
@@ -50,6 +53,7 @@ use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\EloquentUserProvisioningService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
+use Qiick\Oidc\Services\IdentityProviderBackoffService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\IdTokenValidatorService;
@@ -64,6 +68,7 @@ use Qiick\Oidc\Services\RoleMappingService;
 use Qiick\Oidc\Services\SessionRevocationService;
 use Qiick\Oidc\Services\SpatieRoleSynchronizationService;
 use Qiick\Oidc\Services\SsoLoginAuthorizationService;
+use Qiick\Oidc\Services\SsoOnlyEloquentUserProviderService;
 use Qiick\Oidc\Services\SsoOnlyModeService;
 use Qiick\Oidc\Services\UserinfoService;
 use Qiick\Oidc\Services\UserLinkingService;
@@ -99,6 +104,7 @@ final class OidcServiceProvider extends ServiceProvider
         $this->registerIdentityProviderClients();
         $this->registerLogin();
         $this->registerSsoOnlyMode();
+        $this->registerUserProvider();
         $this->registerLogout();
         $this->registerErasure();
     }
@@ -128,6 +134,11 @@ final class OidcServiceProvider extends ServiceProvider
             );
         });
 
+        $this->app->bind(IdentityProviderBackoffService::class, fn (Application $app): IdentityProviderBackoffService => new IdentityProviderBackoffService(
+            cache: $this->cacheStore($app),
+            maximumPauseSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown_seconds'),
+        ));
+
         $this->app->bind(DiscoveryService::class, function (Application $app): DiscoveryService {
             $stack = $app->make(OidcOutboundStackFactory::class)->make();
 
@@ -136,6 +147,7 @@ final class OidcServiceProvider extends ServiceProvider
                 remoteUrlGuard: $stack->remoteUrlGuard,
                 urlGuardOptions: $stack->urlGuardOptions,
                 cache: $this->cacheStore($app),
+                backoff: $app->make(IdentityProviderBackoffService::class),
                 cacheSeconds: $this->config($app)->integer('oidc.cache.discovery_ttl_seconds'),
                 discoveryBase: $this->optionalString($app, 'oidc.http.discovery_base'),
                 serverOrigin: $this->optionalString($app, 'oidc.http.server_origin'),
@@ -147,6 +159,7 @@ final class OidcServiceProvider extends ServiceProvider
             cache: $this->cacheStore($app),
             cacheSeconds: $this->config($app)->integer('oidc.cache.jwks_ttl_seconds'),
             refetchCooldownSeconds: $this->config($app)->integer('oidc.cache.jwks_refetch_cooldown_seconds'),
+            backoff: $app->make(IdentityProviderBackoffService::class),
         ));
 
         $this->app->bind(JwtValidatorService::class, fn (Application $app): JwtValidatorService => new JwtValidatorService(
@@ -252,6 +265,23 @@ final class OidcServiceProvider extends ServiceProvider
             buttonLabel: $this->optionalString($app, 'oidc.button_label'),
             breakGlassQueryParameter: $this->optionalString($app, 'oidc.break_glass.query_parameter') ?? 'local',
         ));
+    }
+
+    /**
+     * Before any app code can ask for a guard, so an app that registers its own `eloquent` provider replaces this one.
+     */
+    private function registerUserProvider(): void
+    {
+        $this->callAfterResolving('auth', static function (AuthManager $auth): void {
+            $auth->provider('eloquent', static function (Application $app, array $config): SsoOnlyEloquentUserProviderService {
+                /** @var array{model: class-string<Authenticatable&Model>} $config */
+                return new SsoOnlyEloquentUserProviderService(
+                    $app->make('hash'),
+                    $config['model'],
+                    static fn (): SsoOnlyModeService => app(SsoOnlyModeService::class),
+                );
+            });
+        });
     }
 
     /** A settings outage keeps SSO-only mode on: see {@see SsoSettingsContract}. */
@@ -409,7 +439,13 @@ final class OidcServiceProvider extends ServiceProvider
             /** @var object{user: Authenticatable} $event */
             app(RecordFortifySecondFactorListener::class)->handle($event);
         });
+        $events->listen(Attempting::class, static fn (Attempting $event) => app(EnforceSsoOnlyListener::class)->guardPasswordCheck($event->guard));
         $events->listen(Validated::class, static fn (Validated $event) => app(EnforceSsoOnlyListener::class)->handle($event));
+
+        // Fortify checks the password here before it starts a two-factor challenge, without Auth::attempt().
+        $this->app->beforeResolving(EnforceSsoOnlyListener::FORTIFY_PASSWORD_CHECK, static function (): void {
+            app(EnforceSsoOnlyListener::class)->guardPasswordCheck(Config::get('fortify.guard'));
+        });
 
         if ($config->boolean('oidc.migrations.load')) {
             $this->loadMigrationsFrom(__DIR__.'/../../database/migrations');

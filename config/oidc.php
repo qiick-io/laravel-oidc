@@ -387,7 +387,9 @@ return [
 
         /*
          * Minimum seconds between two JWKS refetches triggered by an unknown
-         * `kid`, so forged tokens cannot make the app hammer the IdP.
+         * `kid`, so forged tokens cannot make the app hammer the IdP. Also the
+         * longest pause after discovery or the JWKS could not be read, so an
+         * outage does not hold every PHP worker. 0 switches both off.
          */
         'jwks_refetch_cooldown_seconds' => 30,
 

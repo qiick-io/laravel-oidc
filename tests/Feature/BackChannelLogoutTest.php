@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
@@ -82,6 +83,12 @@ it('rate limits only rejected back-channel requests and allows a valid token on 
     expect(OidcLogoutRevocation::query()->count())->toBe(0);
     Log::shouldHaveReceived('warning')->once();
 
+    // Over the limit a valid token still passes, but only with what is cached: no request to the IdP.
+    postLogoutToken($this, $this->identityProvider)->assertTooManyRequests();
+    Http::assertNothingSent();
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.30']);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'warms-the-cache'])->assertOk();
+    $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
     postLogoutToken($this, $this->identityProvider)->assertOk();
 
     $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.20']);
@@ -559,4 +566,100 @@ it('keeps an SSO session while the SSO settings cannot be read', function (): vo
         ->withSession(ssoSession())
         ->get('/probe')
         ->assertSeeText('signed-in');
+});
+
+it('refuses a token it can judge by its header without any request to the IdP', function (string $logoutToken): void {
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => $logoutToken])->assertStatus(400);
+
+    Http::assertNothingSent();
+})->with([
+    'not a JWT' => 'not-a-jwt',
+    'unreadable header' => 'e30x.e30.c2ln',
+    'another type' => fn () => JWT::urlsafeB64Encode('{"alg":"RS256","typ":"at+jwt"}').'.e30.c2ln',
+]);
+
+it('asks an unreachable IdP once, not once for every logout request', function (): void {
+    Http::swap(new HttpFactory);
+    Http::fake(['*' => Http::response('down', 502)]);
+
+    foreach (range(1, 5) as $ignored) {
+        postLogoutToken($this, $this->identityProvider)->assertStatus(400);
+    }
+
+    Http::assertSentCount(1);
+});
+
+it('asks for unreachable keys once while discovery is cached', function (): void {
+    Http::swap(new HttpFactory);
+    Http::fake([
+        '*/.well-known/openid-configuration' => Http::response($this->identityProvider->discoveryDocument()),
+        '*' => Http::response('down', 502),
+    ]);
+
+    foreach (range(1, 5) as $ignored) {
+        postLogoutToken($this, $this->identityProvider)->assertStatus(400);
+    }
+
+    Http::assertSentCount(2);
+});
+
+it('does not refetch keys for an unknown kid from a sender over the rejection limit', function (): void {
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
+    postLogoutToken($this, $this->identityProvider)->assertOk();
+    $this->post('/auth/oidc/backchannel-logout')->assertStatus(400);
+    $header = JWT::urlsafeB64Encode('{"alg":"RS256","typ":"logout+jwt","kid":"unknown"}');
+
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => "{$header}.e30.c2ln"])->assertTooManyRequests();
+    Http::assertSentCount(2);
+
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.20']);
+    $this->post('/auth/oidc/backchannel-logout', ['logout_token' => "{$header}.e30.c2ln"])->assertStatus(400);
+    Http::assertSentCount(3);
+});
+
+it('lets the first request read the keys when the rejection limit is 0', function (): void {
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 0);
+
+    postLogoutToken($this, $this->identityProvider)->assertOk();
+    $this->post('/auth/oidc/backchannel-logout')->assertTooManyRequests();
+});
+
+it('does not tell the caller which host it could not reach', function (): void {
+    Config::set('oidc.http.server_origin', 'https://idp.internal.example');
+    Http::swap(new HttpFactory);
+    Http::fake([
+        '*/.well-known/openid-configuration' => Http::response($this->identityProvider->discoveryDocument()),
+        '*' => Http::response('down', 503),
+    ]);
+    Log::spy();
+
+    postLogoutToken($this, $this->identityProvider)
+        ->assertStatus(400)
+        ->assertExactJson(['error' => 'invalid_request', 'error_description' => 'The logout_token could not be checked.']);
+    Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message): bool => str_contains($message, 'idp.internal.example'));
+});
+
+it('still answers when the rejection counter fails', function (): void {
+    RateLimiter::shouldReceive('tooManyAttempts')->andThrow(new RuntimeException('database is locked'));
+    RateLimiter::shouldReceive('increment')->andThrow(new RuntimeException('database is locked'));
+    Log::spy();
+
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'same'])->assertOk();
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'same'])
+        ->assertStatus(400)
+        ->assertJson(['error_description' => 'logout_token [jti] was already used.']);
+    Log::shouldHaveReceived('warning')->withArgs(fn (string $message, array $context = []): bool => str_contains($message, 'could not be counted') && $context === ['exception' => RuntimeException::class])->once();
+});
+
+it('still reads the keys for a sender below the rejection limit', function (): void {
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 2);
+    $this->post('/auth/oidc/backchannel-logout')->assertStatus(400);
+
+    postLogoutToken($this, $this->identityProvider)->assertOk();
+});
+
+it('may request the IdP by default when the service is called directly', function (): void {
+    $logoutToken = $this->identityProvider->sign($this->identityProvider->logoutTokenClaims(['sid' => 'direct']), ['typ' => 'logout+jwt']);
+
+    expect(app(BackChannelLogoutService::class)->handle($logoutToken)->sessionId)->toBe('direct');
 });
