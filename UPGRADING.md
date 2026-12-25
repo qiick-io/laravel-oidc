@@ -9,7 +9,7 @@ Before you update, delete `remember` from `config/oidc.php` and from any code th
 - **`oidc.remember` is removed.** An SSO login never sets the remember-me cookie. The IdP cannot end a session that this cookie restored, and a logout token without `sub` leaves the cookie valid. A config that still has the key stops the boot, whatever its value: `oidc.remember was removed`. If only an old configuration cache causes this, delete `bootstrap/cache/config.php`. "Remember me" on local logins stays.
 - **If `oidc.remember` was on,** the cookies already set stay valid until they expire (400 days by default). End them once by setting `remember_token` to `null` for every user that has a row in `user_identities`. This also ends the "remember me" of their local logins. Open sessions that such a cookie restored last until they expire.
 - **`SecondFactorChallengeContract::challenge()`** keeps its signature. `$shouldRemember` is now always `false`.
-- **Role mapping logs a missing claim.** When the login has no readable `oidc.roles.claim`, the assigned roles stay as before, and one warning now names the configured claim. If you see it at every login, check the scopes and the claim name. Some IdPs leave the claim out for a user who has no roles: remove the last role in the app.
+- **Role mapping logs a missing claim.** When the login has no readable `oidc.roles.claim`, the assigned roles stay as before, and one warning now names the configured claim. If you see it at every login, check the scopes and the claim name. If your IdP leaves the claim out for a user who has no roles, remove the last role in the app.
 
 ## 1.0.0-rc.7 (from 1.0.0-rc.6)
 
