@@ -315,6 +315,8 @@ it('refuses a login without a usable email when linking is needed', function (mi
     'empty' => ['', LoginRefusalReasonEnum::EmailNotReleased],
     'blank' => ['   ', LoginRefusalReasonEnum::EmailNotReleased],
     'not an email' => ['not-an-email', LoginRefusalReasonEnum::EmailMissing],
+    'no domain' => ['anna@', LoginRefusalReasonEnum::EmailMissing],
+    'domain that cannot be converted' => ['anna@müller..example', LoginRefusalReasonEnum::EmailMissing],
 ]);
 
 it('does not auto-link a user already linked to another identity of the same issuer', function (): void {

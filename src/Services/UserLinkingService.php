@@ -303,18 +303,15 @@ final readonly class UserLinkingService
      */
     private function asciiDomain(string $domain): string
     {
-        if ($domain === '' || mb_check_encoding($domain, 'ASCII')) {
-            return $domain;
-        }
+        // idn_to_ascii() throws on an empty domain and answers false for one it cannot convert.
+        $asciiDomain = $domain === '' ? $domain : (idn_to_ascii($domain, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $domain);
 
-        $asciiDomain = idn_to_ascii($domain, IDNA_NONTRANSITIONAL_TO_ASCII);
-
-        return $asciiDomain !== false && $this->unicodeDomain($asciiDomain) === $domain ? $asciiDomain : $domain;
+        return $this->unicodeDomain($asciiDomain) === $domain ? $asciiDomain : $domain;
     }
 
     private function unicodeDomain(string $asciiDomain): string
     {
-        return idn_to_utf8($asciiDomain, IDNA_NONTRANSITIONAL_TO_UNICODE) ?: $asciiDomain;
+        return $asciiDomain === '' ? $asciiDomain : (idn_to_utf8($asciiDomain, IDNA_NONTRANSITIONAL_TO_UNICODE) ?: $asciiDomain);
     }
 
     /**
@@ -360,7 +357,9 @@ final readonly class UserLinkingService
 
         $query = $users->getQuery();
         $operator = $query->getGrammar() instanceof PostgresGrammar ? 'ilike' : 'like';
-        $spellings = array_values(array_unique([$email, Str::beforeLast($email, '@').'@'.$this->unicodeDomain(Str::afterLast($email, '@'))]));
+        $unicodeSpelling = Str::beforeLast($email, '@').'@'.$this->unicodeDomain(Str::afterLast($email, '@'));
+        // Keyed by itself, so an ASCII domain is looked up once.
+        $spellings = [$email => $email, $unicodeSpelling => $unicodeSpelling];
         $users->where(function (Builder $anySpelling) use ($spellings, $operator): void {
             foreach ($spellings as $spelling) {
                 $pattern = strtr($spelling, ['!' => '!!', '%' => '!%', '_' => '!_']);
