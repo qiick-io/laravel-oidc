@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.9] - 2026-12-26
+
+### Changed
+
+- **Threat model and setup notes.** The README now says that the redirect URIs follow the request host unless `oidc.redirect_uri` is set or `TrustHosts` limits the hosts, how much the front-channel logout endpoint can store, that `--client-secret` shows in the shell history and the process list, and when default provisioning marks the email as verified.
+
+- **Support policy.** `SECURITY.md` says how long a major version is supported. The current major version gets every fix. The previous one gets security fixes for 6 months after the next one ships, and never past the end of security support of the newest Laravel version it supports. New Laravel versions are added in minor releases.
+
+### Fixed
+
+- **Password confirmation in SSO-only mode.** The README said that a signed-in user can always confirm the current password. It now says that Fortify's password confirmation refuses users without local sign-in, and names the ways that work (#267).
+
+### Security
+
+- **Outbound minimum.** The package requires `qiick/laravel-outbound:^1.0.0-rc.5`. Releases up to rc.4 are affected by [GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf) and [GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946), and Composer refuses to install them. CI tests rc.5 as the minimum.
+
+### Upgrade notes
+
+- Run `composer update qiick/laravel-oidc qiick/laravel-outbound --with-all-dependencies`. The package's PHP code, config keys and tables are unchanged. See [UPGRADING](UPGRADING.md#100-rc9-from-100-rc8).
+
 ## [1.0.0-rc.8] - 2026-12-25
 
 ### Added
@@ -476,7 +496,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.8...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.9...HEAD
+[1.0.0-rc.9]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.5...v1.0.0-rc.6
