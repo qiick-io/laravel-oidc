@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- **Outbound minimum.** The package requires `qiick/laravel-outbound:^1.0.0-rc.5`. Releases up to rc.4 are affected by [GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf) and [GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946), and Composer refuses to install them. CI tests rc.5 as the minimum.
+- **Outbound minimum.** The package requires `qiick/laravel-outbound:^1.0.0-rc.6`. Outbound rc.6 fixes [GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h) and includes the earlier fixes for [GHSA-47xv-f877-7fwf](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-47xv-f877-7fwf) and [GHSA-r3pv-xv7j-p946](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-r3pv-xv7j-p946). CI tests rc.6 as the minimum.
 
 ### Upgrade notes
 
