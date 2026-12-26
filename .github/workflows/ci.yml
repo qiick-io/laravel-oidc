@@ -146,7 +146,7 @@ jobs:
       - name: Install dependencies
         if: needs.package-matrix.outputs.docs-only != 'true'
         run: |
-          composer require --no-interaction --no-update "qiick/laravel-outbound:1.0.0-rc.5"
+          composer require --no-interaction --no-update "qiick/laravel-outbound:1.0.0-rc.6"
           composer update --no-interaction --prefer-dist --with-all-dependencies
           composer show qiick/laravel-outbound | grep -E '^versions'
 
