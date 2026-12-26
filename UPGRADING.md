@@ -2,6 +2,12 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## 1.0.0-rc.9 (from 1.0.0-rc.8)
+
+- **Outbound 1.0.0-rc.6 or later.** The package now requires `qiick/laravel-outbound:^1.0.0-rc.6`, which includes the fix for [GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h). Raise any root constraint that pins Outbound below rc.6, run `composer update qiick/laravel-oidc qiick/laravel-outbound --with-all-dependencies` and follow Outbound's upgrade notes.
+- **Nothing else changes in the code.** This release has no change to the package's PHP code, its config keys or its tables. The other entries correct the README.
+- **Check the hosts your app answers on.** If `oidc.redirect_uri` is unset, the redirect URI follows the host of the request. In production, limit the accepted hosts with Laravel's `TrustHosts` middleware or the web server, or set `oidc.redirect_uri` (see the [threat model](./README.md#threat-model)).
+
 ## 1.0.0-rc.8 (from 1.0.0-rc.7)
 
 Before you update, delete `remember` from `config/oidc.php` and from any code that sets `oidc.remember`. If your app has its own `SecondFactorChallengeContract`, change its signature as described below. Clear the configuration cache with `php artisan config:clear` too, because a cache built with rc.7 holds the key even if your app never set it. Then run `composer update qiick/laravel-oidc` and `php artisan oidc:check`, and rebuild the configuration cache. No database migration is required.
