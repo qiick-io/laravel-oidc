@@ -22,6 +22,7 @@ use Qiick\Oidc\Events\OidcLoginSucceededEvent;
 use Qiick\Oidc\Events\OidcLogoutReceivedEvent;
 use Qiick\Oidc\Events\OidcUserProvisionedEvent;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
+use Qiick\Oidc\Exceptions\LoginRefusedException;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\IdentitySessionService;
@@ -101,6 +102,23 @@ it('refuses invalid account identifiers before the linking service queries the d
     'email' => ['email', "\x00ada@example.com"],
     'email verification' => ['email_verified', "tr\u{0085}ue"],
 ]);
+
+it('requires an ASCII local part for first-time email linking and provisioning', function (string $setting): void {
+    fakeProvider([$setting => true]);
+    $identity = new AuthenticatedIdentityData(
+        'https://idp.example.com/realms/test',
+        'new-user',
+        ['email' => "\u{212A}ai@example.com", 'email_verified' => true],
+        '',
+        '',
+        null,
+    );
+
+    expect(fn () => app(UserLinkingService::class)->resolve($identity))
+        ->toThrow(LoginRefusedException::class, LoginRefusalReasonEnum::EmailMissing->message());
+    expect(User::query()->count())->toBe(0)
+        ->and(UserIdentity::query()->count())->toBe(0);
+})->with(['auto_link', 'provision_users']);
 
 it('regenerates the session and sets no remember cookie', function (): void {
     $identityProvider = fakeProvider();

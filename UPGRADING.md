@@ -2,6 +2,10 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## After 1.0.0-rc.9
+
+- **Email-based linking and provisioning.** First-time email matching requires an ASCII mailbox name (the part before `@`). This keeps Unicode case mapping from changing which mailbox the provider verified. Use an ASCII mailbox name for email-based linking or provisioning. Internationalised domains and existing issuer and subject links keep working.
+
 ## 1.0.0-rc.9 (from 1.0.0-rc.8)
 
 - **Outbound 1.0.0-rc.6 or later.** The package now requires `qiick/laravel-outbound:^1.0.0-rc.6`, which includes the fix for [GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h). Raise any root constraint that pins Outbound below rc.6, run `composer update qiick/laravel-oidc qiick/laravel-outbound --with-all-dependencies` and follow Outbound's upgrade notes.
