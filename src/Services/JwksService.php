@@ -36,7 +36,7 @@ final readonly class JwksService
     ) {}
 
     /**
-     * @param  bool  $canRequestProvider  false reads the cache only, for a sender over its rate limit
+     * @param  bool  $canRequestProvider  false allows JWKS requests only through a positive cooldown
      *
      * @throws InvalidTokenException when no usable key matches
      * @throws IdentityProviderRequestException when the JWKS cannot be fetched
@@ -46,7 +46,7 @@ final readonly class JwksService
         $cacheKey = sprintf('oidc:v1:jwks:%s', hash('sha256', $discovery->jwksUri));
         $cachedKeys = $this->cache->get($cacheKey);
 
-        if (! is_array($cachedKeys) && ! $canRequestProvider) {
+        if (! is_array($cachedKeys) && ! $canRequestProvider && ! $this->mayRefetch($cacheKey, canRefetchWithoutCooldown: false)) {
             throw new IdentityProviderRequestException('The JWKS is not cached and this sender may not trigger a request to the identity provider.');
         }
 
@@ -59,14 +59,14 @@ final readonly class JwksService
         } catch (InvalidTokenException $ambiguousKeyId) {
             // A cached set with the kid twice must not block logins until the
             // cache expires once the IdP fixes it: refetch, within the cooldown.
-            if (! is_array($cachedKeys) || ! $canRequestProvider || ! $this->mayRefetch($cacheKey)) {
+            if (! is_array($cachedKeys) || ! $this->mayRefetch($cacheKey, $canRequestProvider)) {
                 throw $ambiguousKeyId;
             }
 
             $matchingKey = $this->findKey($this->fetchAndCache($discovery, $cacheKey), $keyId, $algorithm);
         }
 
-        if ($matchingKey === null && is_array($cachedKeys) && $canRequestProvider && $this->mayRefetch($cacheKey)) {
+        if ($matchingKey === null && is_array($cachedKeys) && $this->mayRefetch($cacheKey, $canRequestProvider)) {
             $matchingKey = $this->findKey($this->fetchAndCache($discovery, $cacheKey), $keyId, $algorithm);
         }
 
@@ -193,12 +193,11 @@ final readonly class JwksService
         return $expectedCurve === null || ($publishedKey['crv'] ?? null) === $expectedCurve;
     }
 
-    /**
-     * True at most once per cooldown window for a given JWKS; zero disables the cooldown.
-     */
-    private function mayRefetch(string $cacheKey): bool
+    /** A rejection budget may be shared by valid senders. Bound their refreshes by the JWKS cooldown. */
+    private function mayRefetch(string $cacheKey, bool $canRefetchWithoutCooldown): bool
     {
         return $this->refetchCooldownSeconds === 0
-            || $this->cache->add("{$cacheKey}:refetch", Date::now()->getTimestamp(), $this->refetchCooldownSeconds);
+            ? $canRefetchWithoutCooldown
+            : $this->cache->add("{$cacheKey}:refetch", Date::now()->getTimestamp(), $this->refetchCooldownSeconds);
     }
 }

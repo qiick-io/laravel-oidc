@@ -50,8 +50,7 @@ final readonly class BackChannelLogoutService
     ) {}
 
     /**
-     * @param  bool  $canRequestProvider  false for a sender over the rejection limit: the token is then
-     *                                    checked against cached discovery and keys only
+     * @param  bool  $canRequestProvider  false requires cached discovery and allows JWKS requests only through the cooldown
      *
      * @throws InvalidTokenException when the logout_token is not acceptable
      * @throws IdentityProviderRequestException when discovery or the JWKS fails

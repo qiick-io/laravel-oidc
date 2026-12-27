@@ -52,8 +52,8 @@ final class BackChannelLogoutController
                 return $this->error($request, $config, 'Missing logout_token.');
             }
 
-            // Checked before the work: a sender over the limit gets no request to the IdP. A valid
-            // logout from the same address still passes while discovery and the keys are cached.
+            // Over-budget requests use cached discovery. The JWKS cooldown still permits a refresh
+            // so that a signed logout from the same address can pass after the provider rotates keys.
             $backChannelLogout->handle($logoutToken, canRequestProvider: ! $this->hasReachedRejectionLimit($request, $config));
         } catch (PDOException $exception) {
             // The message can hold the subject and SID bindings. Not counted as a rejection: the token

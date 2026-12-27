@@ -95,6 +95,16 @@ it('rate limits only rejected back-channel requests and allows a valid token on 
     $this->post('/auth/oidc/backchannel-logout')->assertBadRequest();
 });
 
+it('keeps separate rejection budgets for clients behind a trusted proxy', function (): void {
+    Config::set('trustedproxy.proxies', ['192.0.2.10']);
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.10']);
+
+    $this->post('/auth/oidc/backchannel-logout', headers: ['X-Forwarded-For' => '198.51.100.10'])->assertBadRequest();
+    $this->post('/auth/oidc/backchannel-logout', headers: ['X-Forwarded-For' => '198.51.100.11'])->assertBadRequest();
+    $this->post('/auth/oidc/backchannel-logout', headers: ['X-Forwarded-For' => '198.51.100.10'])->assertTooManyRequests();
+});
+
 it('accepts an IdP burst of 100 valid back-channel tokens within one minute', function (): void {
     $this->freezeTime();
 
@@ -603,8 +613,51 @@ it('asks for unreachable keys once while discovery is cached', function (): void
     Http::assertSentCount(2);
 });
 
-it('does not refetch keys for an unknown kid from a sender over the rejection limit', function (): void {
+it('accepts a rotated logout key over the rejection limit using the shared JWKS cooldown', function (): void {
+    $this->freezeSecond();
     Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
+    Config::set('oidc.cache.jwks_refetch_cooldown_seconds', 10);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'original'])->assertOk();
+    $this->post('/auth/oidc/backchannel-logout')->assertBadRequest();
+
+    $this->identityProvider->rotateSigningKey(isPreviousKeyRetired: true);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'first-rotation'])->assertOk();
+    expect($this->identityProvider->jwksRequestCount)->toBe(2);
+
+    $this->identityProvider->rotateSigningKey(isPreviousKeyRetired: true);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'second-rotation'])->assertTooManyRequests();
+    $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.20']);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'second-rotation'])->assertBadRequest();
+    expect($this->identityProvider->jwksRequestCount)->toBe(2);
+
+    $this->travel(11)->seconds();
+    $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1']);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'second-rotation'])->assertOk();
+    expect($this->identityProvider->jwksRequestCount)->toBe(3)
+        ->and(OidcLogoutRevocation::query()->count())->toBe(3);
+});
+
+it('can refresh an expired JWKS over the rejection limit while discovery is cached', function (): void {
+    $this->freezeSecond();
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
+    Config::set('oidc.cache.jwks_ttl_seconds', 5);
+    Config::set('oidc.cache.jwks_refetch_cooldown_seconds', 10);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'original'])->assertOk();
+    $this->post('/auth/oidc/backchannel-logout')->assertBadRequest();
+
+    $this->travel(6)->seconds();
+    $this->identityProvider->rotateSigningKey(isPreviousKeyRetired: true);
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'rotation'])->assertOk();
+    expect($this->identityProvider->jwksRequestCount)->toBe(2);
+
+    $this->travel(6)->seconds();
+    postLogoutToken($this, $this->identityProvider, ['jti' => 'within-cooldown'])->assertTooManyRequests();
+    expect($this->identityProvider->jwksRequestCount)->toBe(2);
+});
+
+it('does not refetch keys for an over-limit sender when the JWKS cooldown is disabled', function (): void {
+    Config::set('oidc.backchannel_logout.rejected_requests_per_minute', 1);
+    Config::set('oidc.cache.jwks_refetch_cooldown_seconds', 0);
     postLogoutToken($this, $this->identityProvider)->assertOk();
     $this->post('/auth/oidc/backchannel-logout')->assertStatus(400);
     $header = JWT::urlsafeB64Encode('{"alg":"RS256","typ":"logout+jwt","kid":"unknown"}');
