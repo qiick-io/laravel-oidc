@@ -3,8 +3,13 @@
 declare(strict_types=1);
 
 use Firebase\JWT\JWT;
+use Monolog\Formatter\JsonFormatter;
+use Monolog\Level;
+use Monolog\LogRecord;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
+use Symfony\Component\VarDumper\Cloner\VarCloner;
+use Symfony\Component\VarDumper\Dumper\CliDumper;
 
 /**
  * Builds an identity from claims and an id_token whose header is `$header`
@@ -22,6 +27,35 @@ function identityWithIdTokenHeader(array $claims = [], array|string $header = ['
 
 it('treats the requested authentication context as met unless told otherwise', function (): void {
     expect(identityWithIdTokenHeader()->isRequestedAuthenticationContextMet)->toBeTrue();
+});
+
+it('keeps identity tokens out of automatic exports, dumps and log context', function (): void {
+    $identity = identityWithIdTokenHeader(['name' => 'Private Profile']);
+    $log = (new JsonFormatter)->format(new LogRecord(new DateTimeImmutable, 'test', Level::Warning, 'Identity context', ['identity' => $identity]));
+    $dump = (new CliDumper)->dump((new VarCloner)->cloneVar($identity), true);
+    $json = json_encode($identity, JSON_THROW_ON_ERROR);
+    $nativeDump = print_r($identity, true);
+
+    foreach ([$json, $log, $dump, $nativeDump, print_r((array) $identity, true), var_export($identity, true), json_encode((array) $identity, JSON_THROW_ON_ERROR)] as $output) {
+        expect($output)->not->toContain($identity->idToken(), $identity->accessToken());
+    }
+
+    expect(json_decode($json, true, flags: JSON_THROW_ON_ERROR))->toBe([
+        'issuer' => 'https://idp.example.com',
+        'subject' => 'subject',
+        'isRequestedAuthenticationContextMet' => true,
+        'callbackStartedAt' => null,
+    ])->and($nativeDump)->toContain('[subject] => subject')->not->toContain('Private Profile')
+        ->and($log)->not->toContain('Private Profile');
+});
+
+it('refuses to serialize or restore authenticated request identities', function (): void {
+    $identity = identityWithIdTokenHeader();
+    $class = AuthenticatedIdentityData::class;
+    $payload = sprintf('O:%d:"%s":0:{}', strlen($class), $class);
+
+    expect(fn () => serialize($identity))->toThrow(LogicException::class, 'cannot be serialized')
+        ->and(fn () => unserialize($payload, ['allowed_classes' => [$class]]))->toThrow(LogicException::class, 'cannot be unserialized');
 });
 
 it('reads acr only as a non-empty string', function (mixed $acr, ?string $expected): void {
