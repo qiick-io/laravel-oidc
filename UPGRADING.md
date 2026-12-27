@@ -1,6 +1,6 @@
 # Upgrading
 
-What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
+What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md). See [authenticated identity handling](#authenticated-identity-handling-after-100-rc9) for changes after rc.9.
 
 ## After 1.0.0-rc.9
 
@@ -399,3 +399,7 @@ No action. IdP URLs that spell an IP address in decimal, octal, hex or short for
 ## 1.0.0-beta.1
 
 First install: `composer require qiick/laravel-oidc:^1.0@beta`, `php artisan vendor:publish --tag=oidc-config`, `php artisan migrate`, `php artisan oidc:configure`. Moving from the Socialite client copied in Externa and Excubia App: [`docs/MIGRATION.md`](./docs/MIGRATION.md). The defaults to announce (auto-link off, verified email required, no remember-me for SSO, SSO does not skip the app's 2FA) are in the README, "Security-relevant defaults".
+
+## Authenticated identity handling after 1.0.0-rc.9
+
+Call `AuthenticatedIdentityData::idToken()` or `accessToken()` where your app needs the raw token during the request. These methods replace the former token properties so casts, JSON and log formatting cannot accidentally export the credentials. JSON and debug output contain selected metadata. PHP serialization and restoration throw `LogicException`. For a queue or cache, copy just the fields the consumer needs, such as a local user ID, and keep the raw credentials in the request that received them.

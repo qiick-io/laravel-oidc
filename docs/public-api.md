@@ -30,7 +30,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\RoleBreakGlassPolicyService` | default `BreakGlassPolicyContract` |
 | `Services\SpatieRoleSynchronizationService` | default `RoleSynchronizationContract` |
 | `Services\NullUserClaimSynchronizationService` | default `UserClaimSynchronizationContract` |
-| `Data\AuthenticatedIdentityData` | read by apps (claims, `authTime()`, `acr()`, `amr()`, `personName()`) |
+| `Data\AuthenticatedIdentityData` | read by apps (claims, `authTime()`, `acr()`, `amr()`, `personName()`, `idToken()`, `accessToken()`). Tokens are for in-request use. JSON and debug output contain selected metadata. PHP serialization is refused. |
 | `Data\ProviderConfigurationData` | apps construct it in their own repository |
 | `Data\PersonNameData` | returned by `AuthenticatedIdentityData::personName()` |
 | `Data\LoginOptionsData` | returned by `SsoOnlyModeService::loginOptions()` |
