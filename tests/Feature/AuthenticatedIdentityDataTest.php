@@ -34,12 +34,18 @@ it('keeps identity tokens out of automatic exports, dumps and log context', func
     $log = (new JsonFormatter)->format(new LogRecord(new DateTimeImmutable, 'test', Level::Warning, 'Identity context', ['identity' => $identity]));
     $dump = (new CliDumper)->dump((new VarCloner)->cloneVar($identity), true);
     $json = json_encode($identity, JSON_THROW_ON_ERROR);
+    $nativeDump = print_r($identity, true);
 
-    foreach ([$json, $log, $dump, print_r($identity, true), print_r((array) $identity, true), var_export($identity, true), json_encode((array) $identity, JSON_THROW_ON_ERROR)] as $output) {
+    foreach ([$json, $log, $dump, $nativeDump, print_r((array) $identity, true), var_export($identity, true), json_encode((array) $identity, JSON_THROW_ON_ERROR)] as $output) {
         expect($output)->not->toContain($identity->idToken(), $identity->accessToken());
     }
 
-    expect($json)->toContain('"subject":"subject"')->not->toContain('Private Profile')
+    expect(json_decode($json, true, flags: JSON_THROW_ON_ERROR))->toBe([
+        'issuer' => 'https://idp.example.com',
+        'subject' => 'subject',
+        'isRequestedAuthenticationContextMet' => true,
+        'callbackStartedAt' => null,
+    ])->and($nativeDump)->toContain('[subject] => subject')->not->toContain('Private Profile')
         ->and($log)->not->toContain('Private Profile');
 });
 
