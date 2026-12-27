@@ -4,7 +4,12 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Data;
 
+use Closure;
 use Firebase\JWT\JWT;
+use JsonSerializable;
+use LogicException;
+use SensitiveParameter;
+use SensitiveParameterValue;
 use Throwable;
 
 /**
@@ -18,8 +23,14 @@ use Throwable;
  * Trust-sensitive claims (`auth_time`, `amr`, `acr`) are read from this
  * validated id_token payload only (OIDC Core 2).
  */
-final readonly class AuthenticatedIdentityData
+final readonly class AuthenticatedIdentityData implements JsonSerializable
 {
+    /** @var Closure(): string */
+    private Closure $readIdToken;
+
+    /** @var Closure(): string */
+    private Closure $readAccessToken;
+
     /**
      * PHP decodes numeric JSON claim names as integer array keys.
      *
@@ -33,14 +44,64 @@ final readonly class AuthenticatedIdentityData
         public string $issuer,
         public string $subject,
         public array $claims,
-        #[\SensitiveParameter]
-        public string $idToken,
-        #[\SensitiveParameter]
-        public string $accessToken,
+        #[SensitiveParameter] string $idToken,
+        #[SensitiveParameter] string $accessToken,
         public ?string $sessionId,
         public bool $isRequestedAuthenticationContextMet = true,
         public ?int $callbackStartedAt = null,
-    ) {}
+    ) {
+        $this->readIdToken = self::protectToken($idToken);
+        $this->readAccessToken = self::protectToken($accessToken);
+    }
+
+    /** The raw ID token, needed for RP-initiated logout. */
+    public function idToken(): string
+    {
+        return ($this->readIdToken)();
+    }
+
+    /** The raw access token, available for in-request use. */
+    public function accessToken(): string
+    {
+        return ($this->readAccessToken)();
+    }
+
+    /**
+     * Export identity metadata without credentials or profile claims. Log formatters may use JSON.
+     *
+     * @return array{issuer: string, subject: string, isRequestedAuthenticationContextMet: bool, callbackStartedAt: int|null}
+     */
+    public function jsonSerialize(): array
+    {
+        return [
+            'issuer' => $this->issuer,
+            'subject' => $this->subject,
+            'isRequestedAuthenticationContextMet' => $this->isRequestedAuthenticationContextMet,
+            'callbackStartedAt' => $this->callbackStartedAt,
+        ];
+    }
+
+    /** @return array{issuer: string, subject: string, isRequestedAuthenticationContextMet: bool, callbackStartedAt: int|null} */
+    public function __debugInfo(): array
+    {
+        return $this->jsonSerialize();
+    }
+
+    /** A validated identity is request data and must not go into a cache or queue payload. */
+    public function __serialize(): never
+    {
+        throw new LogicException('An authenticated OIDC identity cannot be serialized.');
+    }
+
+    /**
+     * Reject previously serialized identities as well. A trusted identity cannot be restored from a payload.
+     *
+     * @param  array<array-key, mixed>  $properties
+     */
+    public function __unserialize(#[SensitiveParameter] array $properties): never
+    {
+        throw new LogicException('An authenticated OIDC identity cannot be unserialized.');
+    }
 
     public function claim(string $name): mixed
     {
@@ -98,7 +159,7 @@ final readonly class AuthenticatedIdentityData
      */
     public function idTokenAlgorithm(): ?string
     {
-        $segments = explode('.', $this->idToken);
+        $segments = explode('.', $this->idToken());
 
         if (count($segments) !== 3) {
             return null;
@@ -122,5 +183,23 @@ final readonly class AuthenticatedIdentityData
     public function personName(): ?PersonNameData
     {
         return PersonNameData::fromClaims($this->claims);
+    }
+
+    /**
+     * Casting a DTO to an array bypasses PHP visibility and __debugInfo(). A closure keeps
+     * the token out of that cast, and the wrapped capture stays hidden in native dumps.
+     *
+     * @return Closure(): string
+     */
+    private static function protectToken(#[SensitiveParameter] string $token): Closure
+    {
+        $sensitiveToken = new SensitiveParameterValue($token);
+
+        return static function () use ($sensitiveToken): string {
+            /** @var string $value */
+            $value = $sensitiveToken->getValue();
+
+            return $value;
+        };
     }
 }

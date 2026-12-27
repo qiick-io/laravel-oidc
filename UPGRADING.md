@@ -5,6 +5,7 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 ## After 1.0.0-rc.9
 
 - **Email-based linking and provisioning.** First-time email matching requires an ASCII mailbox name (the part before `@`). This keeps Unicode case mapping from changing which mailbox the provider verified. Use an ASCII mailbox name for email-based linking or provisioning. Internationalised domains and existing issuer and subject links keep working.
+- **Authenticated identity tokens.** Replace reads of `AuthenticatedIdentityData::$idToken` and `$accessToken` with `idToken()` and `accessToken()` where your app needs a raw token during the request. This keeps credentials out of casts, JSON and log formatting. JSON and native PHP debug output contain selected metadata. PHP serialization and restoration throw `LogicException`. For a queue or cache, copy just the fields the consumer needs, such as a local user ID.
 
 ## 1.0.0-rc.9 (from 1.0.0-rc.8)
 

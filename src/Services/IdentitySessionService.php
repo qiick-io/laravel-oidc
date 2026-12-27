@@ -104,7 +104,7 @@ final readonly class IdentitySessionService
             issuer: $identity->issuer,
             subject: $identity->subject,
             sessionId: $identity->sessionId,
-            idToken: $identity->idToken,
+            idToken: $identity->idToken(),
             authenticatedAt: $identity->callbackStartedAt ?? Date::now()->getTimestamp(),
             formatVersion: IdentitySessionData::FORMAT_VERSION,
             acr: $identity->acr(),
