@@ -4,6 +4,7 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## After 1.0.0-rc.9
 
+- **Back-channel logout after key rotation.** Above the rejection limit, a logout can still fetch signing keys with cached discovery and a positive `oidc.cache.jwks_refetch_cooldown_seconds`. This keeps a shared rejection budget from preventing verification after the provider rotates its keys. Keep the cooldown enabled and check [trusted proxy setup](./README.md#back-channel-logout) if you deploy behind a load balancer.
 - **Email-based linking and provisioning.** First-time email matching requires an ASCII mailbox name (the part before `@`). This keeps Unicode case mapping from changing which mailbox the provider verified. Use an ASCII mailbox name for email-based linking or provisioning. Internationalised domains and existing issuer and subject links keep working.
 - **Authenticated identity tokens.** Replace reads of `AuthenticatedIdentityData::$idToken` and `$accessToken` with `idToken()` and `accessToken()` where your app needs a raw token during the request. This keeps credentials out of casts, JSON and log formatting. JSON and native PHP debug output contain selected metadata. PHP serialization and restoration throw `LogicException`. For a queue or cache, copy just the fields the consumer needs, such as a local user ID.
 
