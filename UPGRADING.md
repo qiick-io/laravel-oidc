@@ -4,7 +4,9 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## 1.0.0-rc.10 (from 1.0.0-rc.9)
 
-Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No database migration is required, and no config key or route changes.
+Run `composer update qiick/laravel-oidc qiick/laravel-outbound --with-all-dependencies`, then `php artisan oidc:check`.
+
+- **Outbound 1.0.0-rc.7 or later.** Raise any root constraint that pins Outbound below rc.7. This version fixes [GHSA-m74w-v24f-9vjr](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-m74w-v24f-9vjr). Follow the [Outbound upgrade notes](https://github.com/qiick-io/laravel-outbound/releases/tag/v1.0.0-rc.7) and run its new migration.
 
 - **Back-channel logout after key rotation.** Above the rejection limit, a logout can still fetch signing keys with cached discovery and a positive `oidc.cache.jwks_refetch_cooldown_seconds`. This keeps a shared rejection budget from preventing verification after the provider rotates its keys. Keep the cooldown enabled and check [trusted proxy setup](./README.md#back-channel-logout) if you deploy behind a load balancer.
 - **Email-based linking and provisioning.** First-time email matching requires an ASCII mailbox name (the part before `@`). This keeps Unicode case mapping from changing which mailbox the provider verified. Use an ASCII mailbox name for email-based linking or provisioning. Internationalised domains and existing issuer and subject links keep working.
