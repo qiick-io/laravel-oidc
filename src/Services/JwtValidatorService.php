@@ -72,6 +72,7 @@ final readonly class JwtValidatorService
     }
 
     /**
+     * @param  bool  $canRequestProvider  false allows JWKS requests only through the cooldown
      * @return array<array-key, mixed> the verified claims
      *
      * @throws InvalidTokenException when the token fails any check

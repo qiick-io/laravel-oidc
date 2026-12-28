@@ -2,6 +2,16 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## 1.0.0-rc.10 (from 1.0.0-rc.9)
+
+Run `composer update qiick/laravel-oidc qiick/laravel-outbound --with-all-dependencies`, then `php artisan oidc:check`.
+
+- **Outbound 1.0.0-rc.7 or later.** Raise any root constraint that pins Outbound below rc.7. This version fixes [GHSA-m74w-v24f-9vjr](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-m74w-v24f-9vjr). Follow the [Outbound upgrade notes](https://github.com/qiick-io/laravel-outbound/releases/tag/v1.0.0-rc.7) and run its new migration.
+
+- **Back-channel logout after key rotation.** Above the rejection limit, a logout can still fetch signing keys with cached discovery and a positive `oidc.cache.jwks_refetch_cooldown_seconds`. This keeps a shared rejection budget from preventing verification after the provider rotates its keys. Keep the cooldown enabled and check [trusted proxy setup](./README.md#back-channel-logout) if you deploy behind a load balancer.
+- **Email-based linking and provisioning.** First-time email matching requires an ASCII mailbox name (the part before `@`). This keeps Unicode case mapping from changing which mailbox the provider verified. Use an ASCII mailbox name for email-based linking or provisioning. Internationalised domains and existing issuer and subject links keep working.
+- **Authenticated identity tokens.** Replace reads of `AuthenticatedIdentityData::$idToken` and `$accessToken` with `idToken()` and `accessToken()` where your app needs a raw token during the request. This keeps credentials out of casts, JSON and log formatting. JSON and native PHP debug output contain selected metadata. PHP serialization and restoration throw `LogicException`. For a queue or cache, copy just the fields the consumer needs, such as a local user ID.
+
 ## 1.0.0-rc.9 (from 1.0.0-rc.8)
 
 - **Outbound 1.0.0-rc.6 or later.** The package now requires `qiick/laravel-outbound:^1.0.0-rc.6`, which includes the fix for [GHSA-rhg7-5ff2-679h](https://github.com/qiick-io/laravel-outbound/security/advisories/GHSA-rhg7-5ff2-679h). Raise any root constraint that pins Outbound below rc.6, run `composer update qiick/laravel-oidc qiick/laravel-outbound --with-all-dependencies` and follow Outbound's upgrade notes.

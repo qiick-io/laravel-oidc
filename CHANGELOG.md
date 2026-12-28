@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.10] - 2026-12-28
+
+### Security
+
+- **Back-channel logout after key rotation.** Let back-channel logout refresh signing keys through the shared cooldown even above the sender's rejection limit. Document trusted proxy setup for per-sender accounting (#276).
+- **Email mailbox names.** Validate the email mailbox name before ASCII case normalisation in auto-linking and just-in-time provisioning (#274).
+- **Breaking: authenticated identity tokens.** Keep tokens out of authenticated identity casts, JSON and log output. Expose raw tokens through explicit accessors and refuse PHP serialization of these request-scoped identities. The public properties `AuthenticatedIdentityData::$idToken` and `$accessToken` are replaced by `idToken()` and `accessToken()` (#275).
+
+### Upgrade notes
+
+- Replace reads of `AuthenticatedIdentityData::$idToken` and `$accessToken` with `idToken()` and `accessToken()`, and stop serializing the object into a cache or queue payload.
+- First-time email linking and provisioning need an ASCII mailbox name. Existing issuer and subject links keep working.
+- Keep `oidc.cache.jwks_refetch_cooldown_seconds` above 0 and configure `TrustProxies` behind a load balancer.
+- Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No database migration is required. See [UPGRADING](UPGRADING.md#100-rc10-from-100-rc9).
+
 ## [1.0.0-rc.9] - 2026-12-26
 
 ### Changed
@@ -496,7 +511,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.9...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.10...HEAD
+[1.0.0-rc.10]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.8...v1.0.0-rc.9
 [1.0.0-rc.8]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.7...v1.0.0-rc.8
 [1.0.0-rc.7]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.6...v1.0.0-rc.7

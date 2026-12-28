@@ -280,10 +280,11 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::EmailNotReleased);
         }
 
-        $email = mb_strtolower(trim($email));
-        $asciiDomain = $this->asciiDomain(Str::afterLast($email, '@'));
+        $email = trim($email);
+        $asciiDomain = $this->asciiDomain(mb_strtolower(Str::afterLast($email, '@')));
         $email = Str::contains($email, '@') ? Str::beforeLast($email, '@').'@'.$asciiDomain : $email;
 
+        // Validate the local part as supplied. Unicode case mapping can turn a different mailbox into ASCII.
         if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
             throw new LoginRefusedException(LoginRefusalReasonEnum::EmailMissing);
         }
@@ -292,7 +293,7 @@ final readonly class UserLinkingService
             throw new LoginRefusedException(LoginRefusalReasonEnum::EmailNotVerified);
         }
 
-        return $email;
+        return strtolower($email);
     }
 
     /**
@@ -370,8 +371,18 @@ final readonly class UserLinkingService
 
         $matchingUsers = $users
             ->get()
-            ->filter(fn (Model $candidate): bool => is_string($candidateEmail = $candidate->getAttribute($this->emailColumn))
-                && in_array(mb_strtolower($candidateEmail), $spellings, true));
+            ->filter(function (Model $candidate) use ($spellings): bool {
+                $candidateEmail = $candidate->getAttribute($this->emailColumn);
+
+                if (! is_string($candidateEmail) || ! Str::contains($candidateEmail, '@')) {
+                    return false;
+                }
+
+                $localPart = strtolower(Str::beforeLast($candidateEmail, '@'));
+                $domain = mb_strtolower(Str::afterLast($candidateEmail, '@'));
+
+                return in_array($localPart.'@'.$domain, $spellings, true);
+            });
 
         if ($matchingUsers->count() > 1) {
             throw new LoginRefusedException(LoginRefusalReasonEnum::AmbiguousLocalEmail);

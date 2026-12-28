@@ -70,8 +70,8 @@ it('completes the login and returns the identity keyed by issuer and subject', f
         ->and($identity->subject)->toBe('user-42')
         ->and($identity->claim('email'))->toBe('ada@example.com')
         ->and($identity->sessionId)->toBe('fake-session-1')
-        ->and($identity->idToken)->toContain('.')
-        ->and($identity->accessToken)->not->toBe('');
+        ->and($identity->idToken())->toContain('.')
+        ->and($identity->accessToken())->not->toBe('');
 });
 
 it('authenticates with client_secret_post and as a public client', function (array $configOverrides, ?string $clientSecret): void {
