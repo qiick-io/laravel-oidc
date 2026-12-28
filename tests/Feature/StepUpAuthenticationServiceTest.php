@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 use Firebase\JWT\JWT;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
+use Qiick\Oidc\Data\SsoSessionIdentityData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Oidc\Exceptions\InvalidCallbackException;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
@@ -137,6 +139,52 @@ it('tells an SSO session from a local one', function (): void {
     expect($service->isSsoSession($session))->toBeFalse()
         ->and($service->isSsoSession(browserSession()))->toBeFalse();
 });
+
+it('reports pending SSO until the app consumes the challenge', function (int $secondsLater, bool $isPromoted): void {
+    Date::setTestNow(Date::now()->startOfSecond());
+    $service = app(StepUpAuthenticationService::class);
+    $session = browserSession();
+    $identity = completeLogin(fakeProvider());
+    $userId = 'pending-user';
+
+    expect($service->hasPendingSsoSession($session))->toBeFalse();
+    app(IdentitySessionService::class)->rememberPending($session, $identity, $userId, 'web');
+
+    Date::setTestNow(Date::now()->addSeconds($secondsLater));
+    expect($service->hasPendingSsoSession($session))->toBeTrue()
+        ->and($service->ssoSessionIdentity($session))->toBeNull();
+
+    promoteParkedIdentity($session, $userId);
+
+    expect($service->hasPendingSsoSession($session))->toBeFalse()
+        ->and($service->ssoSessionIdentity($session) !== null)->toBe($isPromoted);
+})->with([
+    'last second of the challenge' => [600, true],
+    'first second after expiry' => [601, false],
+]);
+
+it('returns only the stored SSO identity and timestamps for a completed login', function (?int $authTimeOffset): void {
+    Date::setTestNow(Date::now()->startOfSecond());
+    $callbackTime = Date::now()->getTimestamp();
+    $authTime = $authTimeOffset === null ? null : $callbackTime + $authTimeOffset;
+    $provider = fakeProvider();
+    $identity = completeLogin($provider, ['sub' => 'sso-account', 'auth_time' => $authTime]);
+    $session = browserSession();
+    $service = app(StepUpAuthenticationService::class);
+
+    expect($service->ssoSessionIdentity($session))->toBeNull();
+    app(IdentitySessionService::class)->remember($session, $identity);
+
+    Date::setTestNow(Date::now()->addSeconds(30));
+    expect($service->ssoSessionIdentity($session))
+        ->toEqual(new SsoSessionIdentityData($provider->issuer, 'sso-account', $callbackTime, $authTime));
+
+    $session->put(IdentitySessionService::SESSION_KEY, 'unreadable');
+    expect($service->ssoSessionIdentity($session))->toBeNull();
+})->with([
+    'earlier provider authentication' => [-120],
+    'absent provider authentication time' => [null],
+]);
 
 it('checks an issuer against a fresh discovery document', function (): void {
     fakeProvider();

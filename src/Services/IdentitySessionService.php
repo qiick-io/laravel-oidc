@@ -50,6 +50,15 @@ final readonly class IdentitySessionService
     }
 
     /**
+     * Reports whether an SSO identity is still parked in the app's session.
+     * Only the challenge completion path checks whether it can be promoted.
+     */
+    public function hasPending(Session $session): bool
+    {
+        return $session->has(self::PENDING_SESSION_KEY);
+    }
+
+    /**
      * Takes the identity parked for this user and guard out of the session
      * without storing it, so a login can be decided before anything is
      * written. Any other login just drops it. A parked identity alone does

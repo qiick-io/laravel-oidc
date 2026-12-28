@@ -1,6 +1,6 @@
 # Public API and deprecation policy
 
-This is the public API of `qiick/laravel-oidc` that `1.0.0` freezes. Everything listed here follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the deprecation policy below. A class marked `@internal` can change or disappear in any release. `tests/Arch/PublicApiTest.php` checks class classification, config keys, environment variables and named routes against this page.
+This is the public API of `qiick/laravel-oidc` that `1.0.0` freezes. Everything listed here follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the deprecation policy below. A class marked `@internal` can change or disappear in any release. `tests/Arch/PublicApiTest.php` checks the class inventory, SSO session inspection signatures, config keys, environment variables and named routes.
 
 ## Classes
 
@@ -22,7 +22,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\OidcLoginService` | `login()` |
 | `Services\RpInitiatedLogoutService` | `endSessionUrl()` |
 | `Services\SsoOnlyModeService` | `loginOptions()`, `canUseLocalLogin()` |
-| `Services\StepUpAuthenticationService` | `authorizationUrl()`, `authenticate()`, `isSsoSession()` |
+| `Services\StepUpAuthenticationService` | resolved from the container; `authorizationUrl()`, `authenticate()`, `isSsoSession()`, `hasPendingSsoSession()`, `ssoSessionIdentity()` |
 | `Services\SsoLoginAuthorizationService` | `recordSecondFactor()`, called by an app's own `SecondFactorChallengeContract` right before the `Auth::login()` that ends its challenge |
 | `Services\UserLinkingService` | `resolve()`; apps construct it with named arguments |
 | `Services\EloquentUserProvisioningService` | default `UserProvisioningContract` |
@@ -34,6 +34,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Data\ProviderConfigurationData` | apps construct it in their own repository |
 | `Data\PersonNameData` | returned by `AuthenticatedIdentityData::personName()` |
 | `Data\LoginOptionsData` | returned by `SsoOnlyModeService::loginOptions()` |
+| `Data\SsoSessionIdentityData` | returned by `StepUpAuthenticationService::ssoSessionIdentity()`; readonly `issuer`, `subject`, `authenticatedAt`, `authTime` |
 | `Enums\LoginRefusalReasonEnum` | cases and `message()` |
 | `Enums\TokenEndpointAuthMethodEnum` | cases |
 | `Erasure\OidcEraser` | resolved from the container; `erase()`, `DELETE`, `ANONYMISE` |
@@ -56,6 +57,17 @@ What a minor release may add depends on who implements the class:
 - **Contracts are implemented by the app.** Every `Contracts\*Contract` above is an interface an app may implement, so adding a method to it, or a parameter to one of its methods (even an optional one), breaks every implementation: that is a **major** change. A contract gains a capability only through a new, separate interface that an implementation may add (for example, the multi-provider registry, #137, will come as its own `ProviderRegistryContract`; `ProviderConfigurationRepositoryContract::configuration()` keeps its signature).
 - **Classes the package implements** (services, data objects, events, exceptions, the eraser and the exporter) may gain a method, a class, or a trailing optional constructor parameter in a minor release. An app that extends a non-final one of them overrides at its own risk.
 - **Enums** may gain cases in a minor release. Include a `default` arm when matching on a package enum.
+
+## SSO session inspection
+
+- `hasPendingSsoSession(Session $session): bool` reports whether an SSO attempt is parked for the app's second factor. A parked attempt may have expired. The package checks eligibility when the app completes the challenge.
+- `ssoSessionIdentity(Session $session): ?SsoSessionIdentityData` returns the readable, completed SSO identity. It returns `null` for an unreadable or absent identity. Read `authenticatedAt` for the recorded callback time and `authTime` for the validated provider authentication time, when available. Both are Unix timestamps in seconds. Use `authTime` in the app's freshness policy and match both `issuer` and `subject` to the linked account.
+- Use `hasPendingSsoSession()` before second-factor sign-in and compare the completed identities by value before and after sign-in to observe promotion. For password-based assurance, use the app's own successful password verification. Both SSO predicates can be false when a stored SSO identity is unreadable.
+
+## Testing OIDC integrations
+
+- Post provider-issued logout tokens (including rejected cases) to the named `oidc.backchannel-logout` route. Use a token for the linked subject to arrange a logout record for export or erasure tests. To arrange a revoked SSO browser session, first complete login as that user through `oidc.redirect` and `oidc.callback`, then send the logout token from a separate request. [The in-memory IdP](../README.md#testing-your-app) supports both flows.
+- Use `Testing\FakeIdentityProvider::fake()` for deterministic DNS and HTTP in browser login tests. Exercise discovery through `oidc.redirect`, `StepUpAuthenticationService::authorizationUrl()`, or `AuthorizationCodeFlowService::assertProviderIsUsable()`. Exercise token exchange through `oidc.callback` or `StepUpAuthenticationService::authenticate()`. The package tests cover [private-address resolution](../tests/Feature/OidcOutboundIsolationTest.php) and [DNS pinning](../tests/Feature/RemoteUrlGuardPinTest.php) for its isolated IdP transport.
 
 ## Configuration and environment
 
