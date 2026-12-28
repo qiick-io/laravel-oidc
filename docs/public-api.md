@@ -62,7 +62,7 @@ What a minor release may add depends on who implements the class:
 
 - `hasPendingSsoSession(Session $session): bool` reports whether an SSO attempt is parked for the app's second factor. A parked attempt may have expired. The package checks eligibility when the app completes the challenge.
 - `hasSsoSessionState(Session $session): bool` reports either stored or parked SSO state. It stays true when an expired attempt finishes and leaves an unreadable marker. Withhold local-password assurance when it returns true. When it returns false, require the app's own successful password verification before granting that assurance.
-- `ssoSessionIdentity(Session $session): ?SsoSessionIdentityData` returns the readable, completed SSO identity. It returns `null` for an unreadable or absent identity. Read `authenticatedAt` for the recorded callback time and `authTime` for the validated provider authentication time, when available. Both are Unix timestamps in seconds. Use `authTime` in the app's freshness policy and match both `issuer` and `subject` to the linked account.
+- `ssoSessionIdentity(Session $session): ?SsoSessionIdentityData` returns the readable, completed SSO identity. It returns `null` for an unreadable or absent identity. Reading an older identity can update its stored session format. Read `authenticatedAt` for the recorded callback time and `authTime` for the validated provider authentication time, when available. Both are Unix timestamps in seconds. Use `authTime` in the app's freshness policy and match both `issuer` and `subject` to the linked account.
 - Use `hasPendingSsoSession()` before second-factor sign-in and compare the completed identities by value before and after sign-in to observe promotion.
 
 ## Testing OIDC integrations
