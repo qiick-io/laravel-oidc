@@ -11,6 +11,7 @@ use InvalidArgumentException;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Data\ProviderConfigurationData;
+use Qiick\Oidc\Data\SsoSessionIdentityData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
 use Qiick\Oidc\Exceptions\InvalidCallbackException;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
@@ -24,13 +25,14 @@ use Qiick\Oidc\Exceptions\OidcNotConfiguredException;
  *
  * The package checks the protocol: response issuer, code exchange, signature,
  * `iss`, `aud`, times and nonce, and that the same IdP account answered. It
- * signs nobody in and writes nothing. The caller must check the rest, before
+ * signs nobody in and writes nothing to the session during the exchange. The caller must check the rest, before
  * it accepts the action:
  * - `state` belongs to this browser and is used once;
  * - `authTime()` is recent, and `amr()` or `acr()` is strong enough.
  */
 final readonly class StepUpAuthenticationService
 {
+    /** @internal Resolve the service from the container. */
     public function __construct(
         private ProviderConfigurationRepositoryContract $configurationRepository,
         private DiscoveryService $discovery,
@@ -116,12 +118,53 @@ final readonly class StepUpAuthenticationService
     }
 
     /**
-     * Whether this session came from an SSO login, also one the app's second factor completed.
-     * False for a local login, and for one the remember-me cookie restored.
+     * Whether this session holds a readable, completed SSO identity.
+     * Use hasSsoSessionState() before granting local-password assurance.
      */
     public function isSsoSession(Session $session): bool
     {
         return $this->identitySession->current($session) !== null;
+    }
+
+    /**
+     * Reports a parked SSO login awaiting the app's second factor, including
+     * an expired attempt that the challenge has yet to consume.
+     * The app's challenge completion still decides whether it can be promoted.
+     */
+    public function hasPendingSsoSession(Session $session): bool
+    {
+        return $this->identitySession->hasPending($session);
+    }
+
+    /**
+     * Reports stored or parked SSO state, including the unreadable marker
+     * left when an expired challenge finishes. Withhold local-password
+     * assurance when this returns true.
+     */
+    public function hasSsoSessionState(Session $session): bool
+    {
+        return $this->identitySession->hasStoredOrPendingIdentity($session);
+    }
+
+    /**
+     * Returns the completed session's SSO identity for the app's account and
+     * freshness checks. Returns null when no completed identity can be read.
+     * Reading an older stored identity may update its session format.
+     */
+    public function ssoSessionIdentity(Session $session): ?SsoSessionIdentityData
+    {
+        $identity = $this->identitySession->current($session);
+
+        if ($identity === null) {
+            return null;
+        }
+
+        return new SsoSessionIdentityData(
+            issuer: $identity->issuer,
+            subject: $identity->subject,
+            authenticatedAt: $identity->authenticatedAt,
+            authTime: $identity->authTime,
+        );
     }
 
     private function configurationFor(string $issuer): ?ProviderConfigurationData
