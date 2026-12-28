@@ -46,6 +46,7 @@ it('names every class in the public API list or marks it internal', function ():
 it('preserves the public SSO session inspection signatures', function (): void {
     foreach ([
         'hasPendingSsoSession' => 'bool',
+        'hasSsoSessionState' => 'bool',
         'ssoSessionIdentity' => '?'.SsoSessionIdentityData::class,
     ] as $methodName => $returnType) {
         $method = new ReflectionMethod(StepUpAuthenticationService::class, $methodName);

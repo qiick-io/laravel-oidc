@@ -263,7 +263,13 @@ The IdP returns to `oidc.redirect_uri`, the same URI as for a login. The package
 - `authTime()` is not null and recent. `max_age` only asks the IdP for a fresh login, and `authenticate()` does not know what you asked for;
 - `amr()` or `acr()` proves the strength you need. They hold what the IdP returned, not what you asked for: an IdP may ignore `acr_values`. The three values come from the signed `id_token` only.
 
-`isSsoSession($request->session())` tells whether the current session came from an SSO login.
+Use these methods on the current session:
+
+- `hasPendingSsoSession($session)` reports SSO state parked for the app's second factor.
+- `isSsoSession($session)` reports a readable, completed SSO identity. `ssoSessionIdentity($session)` returns that identity's issuer, subject and authentication timestamps.
+- `hasSsoSessionState($session)` also detects parked state and unreadable completed state. Withhold local-password assurance when it returns true. When it returns false, require the app's own successful password verification before granting that assurance.
+
+See [SSO session inspection](docs/public-api.md#sso-session-inspection) for the return types and timestamp details.
 
 A settings page can check a new issuer before it stores it: `app(AuthorizationCodeFlowService::class)->assertProviderIsUsable($configuration)` drops the cached discovery document, fetches it again and throws an `OidcException` when the IdP does not answer or cannot be used.
 

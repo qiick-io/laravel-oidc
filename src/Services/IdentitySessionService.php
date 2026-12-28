@@ -59,6 +59,15 @@ final readonly class IdentitySessionService
     }
 
     /**
+     * Includes unreadable identities so an expired SSO challenge cannot be
+     * mistaken for a local sign-in after promotion.
+     */
+    public function hasStoredOrPendingIdentity(Session $session): bool
+    {
+        return $session->has(self::SESSION_KEY) || $this->hasPending($session);
+    }
+
+    /**
      * Takes the identity parked for this user and guard out of the session
      * without storing it, so a login can be decided before anything is
      * written. Any other login just drops it. A parked identity alone does

@@ -147,16 +147,20 @@ it('reports pending SSO until the app consumes the challenge', function (int $se
     $identity = completeLogin(fakeProvider());
     $userId = 'pending-user';
 
-    expect($service->hasPendingSsoSession($session))->toBeFalse();
+    expect($service->hasPendingSsoSession($session))->toBeFalse()
+        ->and($service->hasSsoSessionState($session))->toBeFalse();
     app(IdentitySessionService::class)->rememberPending($session, $identity, $userId, 'web');
 
     Date::setTestNow(Date::now()->addSeconds($secondsLater));
     expect($service->hasPendingSsoSession($session))->toBeTrue()
+        ->and($service->hasSsoSessionState($session))->toBeTrue()
         ->and($service->ssoSessionIdentity($session))->toBeNull();
 
     promoteParkedIdentity($session, $userId);
 
     expect($service->hasPendingSsoSession($session))->toBeFalse()
+        ->and($service->hasSsoSessionState($session))->toBeTrue()
+        ->and($service->isSsoSession($session))->toBe($isPromoted)
         ->and($service->ssoSessionIdentity($session) !== null)->toBe($isPromoted);
 })->with([
     'last second of the challenge' => [600, true],

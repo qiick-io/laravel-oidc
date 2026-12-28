@@ -118,8 +118,8 @@ final readonly class StepUpAuthenticationService
     }
 
     /**
-     * Whether this session came from an SSO login, also one the app's second factor completed.
-     * False for a local login, and for one the remember-me cookie restored.
+     * Whether this session holds a readable, completed SSO identity.
+     * Use hasSsoSessionState() before granting local-password assurance.
      */
     public function isSsoSession(Session $session): bool
     {
@@ -134,6 +134,16 @@ final readonly class StepUpAuthenticationService
     public function hasPendingSsoSession(Session $session): bool
     {
         return $this->identitySession->hasPending($session);
+    }
+
+    /**
+     * Reports stored or parked SSO state, including the unreadable marker
+     * left when an expired challenge finishes. Withhold local-password
+     * assurance when this returns true.
+     */
+    public function hasSsoSessionState(Session $session): bool
+    {
+        return $this->identitySession->hasStoredOrPendingIdentity($session);
     }
 
     /**
