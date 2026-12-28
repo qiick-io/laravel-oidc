@@ -2,9 +2,12 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Session\Session;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Route as RouteFacade;
+use Qiick\Oidc\Data\SsoSessionIdentityData;
+use Qiick\Oidc\Services\StepUpAuthenticationService;
 use Qiick\Oidc\Tests\Support\PackageTestCase;
 
 pest()->extend(PackageTestCase::class);
@@ -38,6 +41,39 @@ it('names every class in the public API list or marks it internal', function ():
     }
 
     expect($unclassifiedClasses)->toBe([]);
+});
+
+it('preserves the public SSO session inspection signatures', function (): void {
+    foreach ([
+        'hasPendingSsoSession' => 'bool',
+        'hasSsoSessionState' => 'bool',
+        'ssoSessionIdentity' => '?'.SsoSessionIdentityData::class,
+    ] as $methodName => $returnType) {
+        $method = new ReflectionMethod(StepUpAuthenticationService::class, $methodName);
+
+        expect($method->isPublic())->toBeTrue()
+            ->and($method->isStatic())->toBeFalse()
+            ->and((string) $method->getReturnType())->toBe($returnType)
+            ->and(array_map(
+                static fn (ReflectionParameter $parameter): string => $parameter->getType().' $'.$parameter->getName(),
+                $method->getParameters(),
+            ))->toBe([Session::class.' $session']);
+    }
+
+    $identity = new ReflectionClass(SsoSessionIdentityData::class);
+    $properties = [];
+
+    foreach ($identity->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
+        $properties[$property->getName()] = (string) $property->getType();
+    }
+
+    expect($identity->isReadOnly())->toBeTrue()
+        ->and($properties)->toBe([
+            'issuer' => 'string',
+            'subject' => 'string',
+            'authenticatedAt' => 'int',
+            'authTime' => '?int',
+        ]);
 });
 
 it('lists every shipped config key and environment variable in the public API', function (): void {
