@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Session\Session;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Date;
@@ -201,7 +202,21 @@ it('accepts a shared cache store outside tests', function (): void {
     $identityProvider = FakeIdentityProvider::fake();
     config()->set('oidc.cache.store', 'database');
     $session = browserSession();
-    $callbackUrl = $identityProvider->authorize(startLogin($session));
+    $authorizationUrl = startLogin($session);
+    $callbackUrl = $identityProvider->authorize($authorizationUrl);
+
+    // Prepare the provider's responses before the app leaves the testing environment.
+    $idToken = $identityProvider->sign($identityProvider->idTokenClaims(['nonce' => queryParameters($authorizationUrl)['nonce']]));
+    Http::swap(new HttpFactory);
+    Http::preventStrayRequests()->fake([
+        $identityProvider->issuer.'/protocol/openid-connect/token' => Http::response([
+            'access_token' => 'fake-access-token',
+            'id_token' => $idToken,
+            'token_type' => 'Bearer',
+        ]),
+        $identityProvider->issuer.'/protocol/openid-connect/certs' => Http::response($identityProvider->jwks()),
+        $identityProvider->issuer.'/protocol/openid-connect/userinfo' => Http::response(['sub' => 'fake-subject-1']),
+    ]);
     app()->detectEnvironment(fn (): string => 'production');
 
     expect(callback($callbackUrl, $session)->subject)->toBe('fake-subject-1');

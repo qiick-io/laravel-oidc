@@ -203,9 +203,9 @@ jobs:
         run: vendor/bin/pest --group=real-transport --fail-on-empty-test-suite
 
   # Per-class mutation gate over every class with logic in src/ (packages 1.0
-  # checklist item 3): one pest --mutate per class. The last shard runs the
-  # service provider on its own. Other shards split the remaining classes
-  # round-robin. The matrix length (strategy.job-total) is the shard count.
+  # checklist item 3): one pest --mutate per class. The last two shards run
+  # the service provider and testing classes separately. The shared PR plan
+  # omits src/Testing, so the final shard selects those changes itself.
   mutation-shards:
     name: Mutation (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: package-matrix
@@ -214,14 +214,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - name: Checkout
-        if: needs.package-matrix.outputs.mutate-scope == 'all' || needs.package-matrix.outputs.mutate-classes != '[]'
+        if: needs.package-matrix.outputs.mutate-scope == 'all' || needs.package-matrix.outputs.mutate-classes != '[]' || (matrix.shard == strategy.job-total && needs.package-matrix.outputs.docs-only != 'true')
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ matrix.shard == strategy.job-total && '0' || '1' }}
+
+      - name: Select changed testing classes
+        id: testing
+        if: matrix.shard == strategy.job-total && needs.package-matrix.outputs.mutate-scope == 'changed' && needs.package-matrix.outputs.docs-only != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          paths=$(git diff --name-only -z --diff-filter=ACMR "$BASE_SHA...$HEAD_SHA" -- src/Testing | jq -Rsc '[split("\u0000")[] | select(endswith(".php"))]')
+          if [[ "$paths" != '[]' ]]; then
+            echo "classes=$paths" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup PHP
-        if: needs.package-matrix.outputs.mutate-scope == 'all' || needs.package-matrix.outputs.mutate-classes != '[]'
+        if: needs.package-matrix.outputs.mutate-scope == 'all' || steps.testing.outputs.classes || (matrix.shard != strategy.job-total && needs.package-matrix.outputs.mutate-classes != '[]')
         uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # 2.41.0
         with:
           php-version: '8.4'
@@ -230,17 +245,17 @@ jobs:
           tools: composer:v2
 
       - name: Install dependencies
-        if: needs.package-matrix.outputs.mutate-scope == 'all' || needs.package-matrix.outputs.mutate-classes != '[]'
+        if: needs.package-matrix.outputs.mutate-scope == 'all' || steps.testing.outputs.classes || (matrix.shard != strategy.job-total && needs.package-matrix.outputs.mutate-classes != '[]')
         run: |
           composer require --dev --no-interaction --no-update "orchestra/testbench:^11.0"
           composer require --no-interaction --no-update "illuminate/support:^13.0" "illuminate/http:^13.0" "illuminate/cache:^13.0"
           composer update --no-interaction --prefer-dist --with-all-dependencies
 
       - name: Pest mutate per class
-        if: needs.package-matrix.outputs.mutate-scope == 'all' || needs.package-matrix.outputs.mutate-classes != '[]'
+        if: needs.package-matrix.outputs.mutate-scope == 'all' || steps.testing.outputs.classes || (matrix.shard != strategy.job-total && needs.package-matrix.outputs.mutate-classes != '[]')
         env:
           MUTATE_SCOPE: ${{ needs.package-matrix.outputs.mutate-scope }}
-          MUTATE_CLASSES: ${{ needs.package-matrix.outputs.mutate-classes }}
+          MUTATE_CLASSES: ${{ steps.testing.outputs.classes || needs.package-matrix.outputs.mutate-classes }}
           MUTATE_SHARD: ${{ matrix.shard }}
           MUTATE_SHARDS: ${{ strategy.job-total }}
         run: bash scripts/mutate-per-class.sh

@@ -22,6 +22,8 @@ use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
 use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\SessionRevocationService;
+use Qiick\Oidc\Services\SsoLoginAuthorizationService;
+use Qiick\Oidc\Services\StepUpAuthenticationService;
 use Qiick\Oidc\Tests\Support\User;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -160,18 +162,45 @@ it('completes the SSO session when the challenge signs the same user in', functi
         ->and(session()->has(IdentitySessionService::PENDING_SESSION_KEY))->toBeFalse();
 });
 
+it('reports promotion even when the previous and current public identities are equal', function (): void {
+    Date::setTestNow(Date::now()->startOfSecond());
+    bindAppSecondFactor();
+    $provider = fakeProvider();
+    $this->withSession(sessionAfterSsoLogin($provider)->all());
+    ssoLogin($this, $provider)->assertRedirect('/two-factor-challenge');
+
+    $authorizations = app(SsoLoginAuthorizationService::class);
+    $stepUp = app(StepUpAuthenticationService::class);
+    $session = session()->driver();
+    $previousIdentity = $stepUp->ssoSessionIdentity($session);
+    expect($previousIdentity)->not->toBeNull()
+        ->and($authorizations->hasPromotedPendingSsoIdentity('web', $this->user))->toBeFalse();
+
+    Auth::login($this->user);
+
+    expect($stepUp->ssoSessionIdentity($session))->toEqual($previousIdentity)
+        ->and($authorizations->hasPromotedPendingSsoIdentity('web', $this->user))->toBeTrue()
+        ->and($authorizations->hasPromotedPendingSsoIdentity('another-guard', $this->user))->toBeFalse()
+        ->and($authorizations->hasPromotedPendingSsoIdentity('web', localUser('other@example.com')))->toBeFalse();
+
+    Auth::login($this->user);
+
+    expect($authorizations->hasPromotedPendingSsoIdentity('web', $this->user))->toBeFalse();
+});
+
 it('ends an expired challenge session and lets a different user sign in locally', function (string $case): void {
     bindAppSecondFactor();
     ssoLogin($this, fakeProvider());
+    $user = $case === 'expired' ? $this->user : localUser('someone.else@example.com');
 
     if ($case === 'expired') {
         Date::setTestNow(Date::now()->addSeconds(601));
-        Auth::login($this->user);
-    } else {
-        Auth::login(localUser('someone.else@example.com'));
     }
 
+    Auth::login($user);
+
     expect(app(IdentitySessionService::class)->current(session()->driver()))->toBeNull()
+        ->and(app(SsoLoginAuthorizationService::class)->hasPromotedPendingSsoIdentity('web', $user))->toBeFalse()
         ->and(session()->has(IdentitySessionService::PENDING_SESSION_KEY))->toBeFalse();
     $this->get('/auth/oidc/redirect')->assertRedirect();
     expect(Auth::check())->toBe($case === 'another user');

@@ -22,6 +22,9 @@ use Illuminate\Contracts\Auth\Authenticatable;
  * - An app with its own SecondFactorChallengeContract calls
  *   recordSecondFactor() right before the Auth::login() that ends its
  *   challenge.
+ *
+ * Also reports the result of pending identity promotion within the request
+ * so a completed challenge can be distinguished from an older SSO session.
  */
 final class SsoLoginAuthorizationService
 {
@@ -30,6 +33,9 @@ final class SsoLoginAuthorizationService
 
     /** @var array<string, array<int|string, int|string>> user ids by guard, indexed by themselves */
     private array $passedSecondFactors = [];
+
+    /** @var array<string, int|string> user ids by guard for the most recent login on each guard */
+    private array $promotedUserIdsByGuard = [];
 
     /**
      * @internal Called by the package's callback right before its Auth::login().
@@ -48,6 +54,27 @@ final class SsoLoginAuthorizationService
     {
         $userId = $this->userId($user);
         $this->passedSecondFactors[$guard][$userId] = $userId;
+    }
+
+    /**
+     * Whether the latest login on this guard promoted a readable pending SSO
+     * identity for this user in the current request. Read after Auth::login().
+     */
+    public function hasPromotedPendingSsoIdentity(string $guard, Authenticatable $user): bool
+    {
+        return ($this->promotedUserIdsByGuard[$guard] ?? null) === $this->userId($user);
+    }
+
+    /** @internal Called after a readable parked identity has been stored. */
+    public function recordPendingSsoIdentityPromotion(string $guard, Authenticatable $user): void
+    {
+        $this->promotedUserIdsByGuard[$guard] = $this->userId($user);
+    }
+
+    /** @internal Called before a login so it cannot inherit a previous result. */
+    public function forgetPendingSsoIdentityPromotion(string $guard): void
+    {
+        unset($this->promotedUserIdsByGuard[$guard]);
     }
 
     /**

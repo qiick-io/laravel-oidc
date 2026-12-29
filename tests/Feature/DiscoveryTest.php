@@ -8,9 +8,11 @@ use Illuminate\Support\Facades\Http;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Data\DiscoveryDocumentData;
 use Qiick\Oidc\Exceptions\IdentityProviderRequestException;
+use Qiick\Oidc\Services\AuthorizationCodeFlowService;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Testing\FakeIdentityProvider;
 use Qiick\Oidc\Tests\Support\OidcSsrfTestGuard;
+use Qiick\Outbound\Testing\FakeHostResolver;
 
 function discover(): DiscoveryDocumentData
 {
@@ -29,6 +31,36 @@ it('reads the endpoints from the discovery document', function (): void {
         ->and($discovery->userinfoEndpoint)->toBe($identityProvider->issuer.'/protocol/openid-connect/userinfo')
         ->and($discovery->endSessionEndpoint)->toBe($identityProvider->issuer.'/protocol/openid-connect/logout')
         ->and($discovery->idTokenSigningAlgorithms)->toBe(['RS256']);
+});
+
+it('refuses private IdP DNS answers supplied through the fake', function (): void {
+    $hostResolver = (new FakeHostResolver)->with('idp.example.com', ['10.0.0.5']);
+    FakeIdentityProvider::fake(hostResolver: $hostResolver);
+    $configuration = app(ProviderConfigurationRepositoryContract::class)->configuration();
+    $flow = app(AuthorizationCodeFlowService::class);
+
+    expect(fn () => $flow->assertProviderIsUsable($configuration))
+        ->toThrow(IdentityProviderRequestException::class, 'disallowed address');
+
+    Http::assertNothingSent();
+});
+
+it('refuses a second discovery request when the fake IdP DNS answer becomes private', function (): void {
+    $hostResolver = (new FakeHostResolver)->queue('idp.example.com', [
+        ['93.184.216.34'],
+        ['10.0.0.5'],
+    ]);
+    FakeIdentityProvider::fake(hostResolver: $hostResolver);
+    $configuration = app(ProviderConfigurationRepositoryContract::class)->configuration();
+    $flow = app(AuthorizationCodeFlowService::class);
+
+    $flow->assertProviderIsUsable($configuration);
+    Http::assertSentCount(1);
+
+    expect(fn () => $flow->assertProviderIsUsable($configuration))
+        ->toThrow(IdentityProviderRequestException::class, 'disallowed address');
+
+    Http::assertSentCount(1);
 });
 
 it('caches the document and forgets it on request', function (): void {

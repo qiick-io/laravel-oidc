@@ -4,10 +4,10 @@
 # scripts/pest-mutate.sh refuses a score from mutants that ran no test, or from tests that always fail.
 # Never --covered-only, never || true, and no @pest-mutate-ignore in src/.
 #
-# CI reserves the final shard for OidcServiceProvider and distributes the
-# remaining classes round-robin by list position. With one shard, every class
-# runs. The shared PR plan can restrict the same list to changed source paths
-# through MUTATE_SCOPE=changed and MUTATE_CLASSES.
+# CI reserves the last two shards for OidcServiceProvider and Testing classes.
+# Other classes are distributed by list position, with the configure command
+# moved to a shorter shard. With one shard, every class runs. The PR plan can
+# restrict the list through MUTATE_SCOPE=changed and MUTATE_CLASSES.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -44,6 +44,12 @@ if ! [[ "${shards}" =~ ^[1-9][0-9]*$ && "${shard}" =~ ^[1-9][0-9]*$ ]] || (( sha
   echo "MUTATE_SHARD=${shard} is not within 1..MUTATE_SHARDS=${shards}" >&2
   exit 2
 fi
+
+runtime_shards=$(( shards - 1 ))
+if (( shards > 2 )); then
+  runtime_shards=$(( shards - 2 ))
+fi
+configure_command_shard=7
 
 classes=(
   'Qiick\Oidc\Console\Commands\ConfigureOidcCommand'
@@ -120,10 +126,15 @@ bash scripts/pest-mutate.sh --baseline ${paths}
 for index in "${!classes[@]}"; do
   class="${classes[$index]}"
   if (( shards > 1 )); then
-    class_shard=$(( index % (shards - 1) + 1 ))
+    class_shard=$(( index % runtime_shards + 1 ))
     if [[ "$class" == 'Qiick\Oidc\Laravel\OidcServiceProvider' ]]; then
       # About 330 mutants, each of which boots the package: a shard of its own.
+      class_shard=$(( runtime_shards + 1 ))
+    elif (( shards > 2 )) && [[ "$class" == Qiick\\Oidc\\Testing\\* ]]; then
       class_shard=$shards
+    elif (( runtime_shards >= configure_command_shard )) && [[ "$class" == 'Qiick\Oidc\Console\Commands\ConfigureOidcCommand' ]]; then
+      # Its previous shard took 41 minutes. Move the 13-minute command to a shorter shard.
+      class_shard=$configure_command_shard
     fi
     if (( class_shard != shard )); then
       continue
@@ -138,6 +149,11 @@ for index in "${!classes[@]}"; do
 
   class_paths="$paths"
   class_options=(--mutate --class="${class}" --min="${min}")
+  if [[ -z "${MUTATE_PATHS:-}" && "$class" == 'Qiick\Oidc\Testing\FakeIdentityProvider' ]]; then
+    # Most feature tests use the fake. Its own tests and the clients of its DNS
+    # and signing seams exercise its behaviour without replaying every login.
+    class_paths="tests/Feature/FakeIdentityProviderTest.php tests/Feature/DiscoveryTest.php tests/Feature/AuthorizationCodeFlowTest.php tests/Feature/SigningAlgorithmTest.php"
+  fi
   if [[ -z "${MUTATE_PATHS:-}" && "$class" == Qiick\\Oidc\\Erasure\\* ]]; then
     class_paths="tests/Feature/OidcEraserTest.php tests/Erasure"
   fi

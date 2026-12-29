@@ -1,6 +1,6 @@
 # Public API and deprecation policy
 
-This is the public API of `qiick/laravel-oidc` that `1.0.0` freezes. Everything listed here follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the deprecation policy below. A class marked `@internal` can change or disappear in any release. `tests/Arch/PublicApiTest.php` checks the class inventory, SSO session inspection signatures, config keys, environment variables and named routes.
+This is the public API of `qiick/laravel-oidc` that `1.0.0` freezes. Everything listed here follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the deprecation policy below. A class marked `@internal` can change or disappear in any release. `tests/Arch/PublicApiTest.php` checks the class inventory, SSO session inspection and promotion signatures, the fake IdP's DNS option, config keys, environment variables and named routes.
 
 ## Classes
 
@@ -23,7 +23,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\RpInitiatedLogoutService` | `endSessionUrl()` |
 | `Services\SsoOnlyModeService` | `loginOptions()`, `canUseLocalLogin()` |
 | `Services\StepUpAuthenticationService` | resolved from the container; `authorizationUrl()`, `authenticate()`, `isSsoSession()`, `hasPendingSsoSession()`, `hasSsoSessionState()`, `ssoSessionIdentity()` |
-| `Services\SsoLoginAuthorizationService` | `recordSecondFactor()`, called by an app's own `SecondFactorChallengeContract` right before the `Auth::login()` that ends its challenge |
+| `Services\SsoLoginAuthorizationService` | in an app's own challenge, call `recordSecondFactor()` right before the `Auth::login()` that ends it. Use `hasPromotedPendingSsoIdentity()` after the login to observe promotion |
 | `Services\UserLinkingService` | `resolve()`; apps construct it with named arguments |
 | `Services\EloquentUserProvisioningService` | default `UserProvisioningContract` |
 | `Services\FortifySecondFactorChallengeService` | default `SecondFactorChallengeContract`; apps construct it |
@@ -63,12 +63,13 @@ What a minor release may add depends on who implements the class:
 - `hasPendingSsoSession(Session $session): bool` reports whether an SSO attempt is parked for the app's second factor. A parked attempt may have expired. The package checks eligibility when the app completes the challenge.
 - `hasSsoSessionState(Session $session): bool` reports either stored or parked SSO state. It stays true when an expired attempt finishes and leaves an unreadable marker. Withhold local-password assurance when it returns true. When it returns false, require the app's own successful password verification before granting that assurance.
 - `ssoSessionIdentity(Session $session): ?SsoSessionIdentityData` returns the readable, completed SSO identity. It returns `null` for an unreadable or absent identity. Reading an older identity can update its stored session format. Read `authenticatedAt` for the recorded callback time and `authTime` for the validated provider authentication time, when available. Both are Unix timestamps in seconds. Use `authTime` in the app's freshness policy and match both `issuer` and `subject` to the linked account.
-- Use `hasPendingSsoSession()` before second-factor sign-in and compare the completed identities by value before and after sign-in to observe promotion.
+- After `Auth::login()`, call `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity(string $guard, Authenticatable $user): bool` with the login's guard and user. It reports whether the latest login on that guard in this request promoted a readable pending identity for that user, even when the previous and current public identity values are equal. An allowed local login outside SSO-only mode can also promote a pending identity. Apply your app's second-factor checks separately. Use `ssoSessionIdentity()` to read the promoted identity and its validated `authTime`.
 
 ## Testing OIDC integrations
 
 - Post provider-issued logout tokens (including rejected cases) to the named `oidc.backchannel-logout` route. Use a token for the linked subject to arrange a logout record for export or erasure tests. To arrange a revoked SSO browser session, first complete login as that user through `oidc.redirect` and `oidc.callback`, then send the logout token from a separate request. [The in-memory IdP](../README.md#testing-your-app) supports both flows.
-- Use `Testing\FakeIdentityProvider::fake()` for deterministic DNS and HTTP in browser login tests. Exercise discovery through `oidc.redirect`, `StepUpAuthenticationService::authorizationUrl()`, or `AuthorizationCodeFlowService::assertProviderIsUsable()`. Exercise token exchange through `oidc.callback` or `StepUpAuthenticationService::authenticate()`. The package tests cover [private-address resolution](../tests/Feature/OidcOutboundIsolationTest.php) and [DNS pinning](../tests/Feature/RemoteUrlGuardPinTest.php) for its isolated IdP transport.
+- Use `Testing\FakeIdentityProvider::fake()` for deterministic DNS and HTTP in browser login tests with `APP_ENV=testing`. It defaults to a fixed public address for the fake issuer's host. To control the DNS answers, pass a `Qiick\Outbound\Contracts\HostResolverContract` as the optional `hostResolver` argument. The resolver applies only to the IdP transport, which checks and pins the supplied answers using the same rules as in production.
+- Exercise discovery through `oidc.redirect`, `StepUpAuthenticationService::authorizationUrl()` or `AuthorizationCodeFlowService::assertProviderIsUsable()`. Exercise token exchange through `oidc.callback` or `StepUpAuthenticationService::authenticate()`. The package tests verify [refusal when a later discovery request resolves to a private address](../tests/Feature/DiscoveryTest.php) and [DNS pinning within each HTTP request](../tests/Feature/RemoteUrlGuardPinTest.php).
 
 ## Configuration and environment
 
