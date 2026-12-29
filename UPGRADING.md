@@ -4,7 +4,7 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
-- **Custom DNS in OIDC tests.** Move custom IdP DNS fixtures to `FakeIdentityProvider::fake(hostResolver: $resolver)`, where `$resolver` implements `Qiick\Outbound\Contracts\HostResolverContract`. Remove the test's private container binding. The transport applies its usual destination checks to the supplied answers. Existing calls to the fake keep their default DNS answer. See [testing OIDC integrations](./docs/public-api.md#testing-oidc-integrations).
+- **Custom DNS in OIDC tests.** Move custom IdP DNS fixtures to `FakeIdentityProvider::fake(hostResolver: $resolver)`, where `$resolver` implements `Qiick\Outbound\Contracts\HostResolverContract`. Remove the test's private container binding. The transport applies its usual destination checks to the supplied answers. Existing calls to the fake keep their default DNS answer. Run tests that use the fake with `APP_ENV=testing`. See [testing OIDC integrations](./docs/public-api.md#testing-oidc-integrations).
 - **Pending SSO identity promotion.** Replace session payload comparisons with `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity($guard, $user)` after the login call. An allowed local login outside SSO-only mode can also promote a pending identity. Read the resulting issuer, subject and validated provider auth time with `StepUpAuthenticationService::ssoSessionIdentity()`. Use `hasSsoSessionState()` when deciding whether to withhold local-password assurance. See [SSO session inspection](./docs/public-api.md#sso-session-inspection).
 
 ## 1.0.0-rc.11 (from 1.0.0-rc.10)
@@ -391,7 +391,7 @@ Do not rely on `OUTBOUND_ALLOW_PRIVATE_HOSTS` for this package: OIDC builds its 
 
 #### Removed
 
-- `Qiick\Oidc\Services\RemoteUrlGuardService` — construct outbound's `Qiick\Outbound\Ssrf\RemoteUrlGuard` in tests if needed. For IdP DNS in app tests, see [testing OIDC integrations](./docs/public-api.md#testing-oidc-integrations).
+- `Qiick\Oidc\Services\RemoteUrlGuardService` — construct outbound's `Qiick\Outbound\Ssrf\RemoteUrlGuard` in tests if needed. `FakeIdentityProvider::fake()` only rebinds OIDC's private host resolver (`OidcOutboundStackFactory::HostResolverBinding` / `oidc.ssrf.host_resolver`), never the shared outbound singletons.
 
 #### Behaviour
 

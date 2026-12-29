@@ -84,6 +84,32 @@ beforeEach(function (): void {
     $this->codeVerifier = str_repeat('v', 43);
 });
 
+it('refuses construction and use outside the testing environment', function (Closure $useFake): void {
+    $application = app();
+    $application->instance('env', 'production');
+
+    try {
+        expect(fn () => $useFake($this->identityProvider))
+            ->toThrow(LogicException::class, 'FakeIdentityProvider requires the testing environment.');
+    } finally {
+        $application->instance('env', 'testing');
+    }
+})->with([
+    'constructor' => fn () => new FakeIdentityProvider,
+    'factory' => fn () => FakeIdentityProvider::fake(),
+    'base URL' => fn (FakeIdentityProvider $provider) => $provider->baseUrl(),
+    'authorization' => fn (FakeIdentityProvider $provider) => $provider->authorize(fakeAuthorizationUrl($provider, str_repeat('v', 43))),
+    'signing' => fn (FakeIdentityProvider $provider) => $provider->sign(['sub' => 'user']),
+    'ID token claims' => fn (FakeIdentityProvider $provider) => $provider->idTokenClaims(),
+    'logout token claims' => fn (FakeIdentityProvider $provider) => $provider->logoutTokenClaims(),
+    'key rotation' => fn (FakeIdentityProvider $provider) => $provider->rotateSigningKey(),
+    'discovery override' => fn (FakeIdentityProvider $provider) => $provider->withDiscovery([]),
+    'token response modifier' => fn (FakeIdentityProvider $provider) => $provider->modifyTokenResponseUsing(fn (array $response): array => $response),
+    'discovery document' => fn (FakeIdentityProvider $provider) => $provider->discoveryDocument(),
+    'JWKS' => fn (FakeIdentityProvider $provider) => $provider->jwks(),
+    'registered HTTP stub' => fn (FakeIdentityProvider $provider) => Http::get($provider->issuer.'/unknown'),
+]);
+
 it('signs with the header a test asks for', function (array $arguments, array $expectedHeader): void {
     $identityProvider = FakeIdentityProvider::fake();
     [$encodedHeader] = explode('.', $identityProvider->sign(['sub' => 'user'], ...$arguments));
@@ -279,7 +305,9 @@ it('pads EC coordinates that OpenSSL returns without their leading zero byte', f
     // About one key in 256 has a coordinate starting with a zero byte.
     for ($attempt = 0; $attempt < 5000 && ! ($hasPaddedX && $hasPaddedY); $attempt++) {
         $this->identityProvider->rotateSigningKey(isPreviousKeyRetired: true, keyType: 'EC');
-        $publishedKey = $this->identityProvider->jwks()['keys'][0];
+        $publishedKeys = $this->identityProvider->jwks()['keys'];
+        expect($publishedKeys)->toHaveCount(1);
+        $publishedKey = $publishedKeys[0];
         $curveX = JWT::urlsafeB64Decode($publishedKey['x']);
         $curveY = JWT::urlsafeB64Decode($publishedKey['y']);
 

@@ -12,6 +12,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
+use LogicException;
 use OpenSSLAsymmetricKey;
 use Qiick\Oidc\Factories\OidcOutboundStackFactory;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
@@ -25,6 +26,7 @@ use RuntimeException;
  * An in-memory OpenID Provider for tests, in this package and in the apps
  * that use it. It needs no network: discovery, JWKS and the token endpoint
  * are served through Http::fake(), and the browser step is a method call.
+ * Laravel must be running in its testing environment to use it.
  *
  *     $identityProvider = FakeIdentityProvider::fake();
  *     $callbackUrl = $identityProvider->authorize($this->get('/auth/oidc/redirect')->headers->get('Location'));
@@ -82,6 +84,8 @@ final class FakeIdentityProvider
         public readonly string $clientId = 'laravel-app',
         public readonly ?string $clientSecret = 'fake-client-secret',
     ) {
+        self::ensureTestingEnvironment();
+
         $this->discoveryRequestCount = 0;
         $this->jwksRequestCount = 0;
         $this->tokenRequestCount = 0;
@@ -131,6 +135,8 @@ final class FakeIdentityProvider
 
     public function baseUrl(): string
     {
+        self::ensureTestingEnvironment();
+
         $scheme = parse_url($this->issuer, PHP_URL_SCHEME);
         $host = parse_url($this->issuer, PHP_URL_HOST);
 
@@ -146,6 +152,8 @@ final class FakeIdentityProvider
      */
     public function authorize(string $authorizationUrl, array $claims = [], array $userinfoClaims = []): string
     {
+        self::ensureTestingEnvironment();
+
         parse_str((string) parse_url($authorizationUrl, PHP_URL_QUERY), $parameters);
         $redirectUri = $this->stringParameter($parameters, 'redirect_uri');
         $codeChallenge = $this->stringParameter($parameters, 'code_challenge');
@@ -188,6 +196,8 @@ final class FakeIdentityProvider
         string $algorithm = 'RS256',
         bool $isTypeOmitted = false,
     ): string {
+        self::ensureTestingEnvironment();
+
         $keyId ??= $this->currentKeyId;
         $privateKey ??= $this->signingKeys[$keyId];
         $encodableHeader = array_filter($header, fn (mixed $value): bool => $value !== null);
@@ -217,6 +227,8 @@ final class FakeIdentityProvider
      */
     public function idTokenClaims(array $overrides = []): array
     {
+        self::ensureTestingEnvironment();
+
         $now = Date::now()->getTimestamp();
 
         return [
@@ -245,6 +257,8 @@ final class FakeIdentityProvider
      */
     public function logoutTokenClaims(array $overrides = []): array
     {
+        self::ensureTestingEnvironment();
+
         $now = Date::now()->getTimestamp();
         $claims = [
             'iss' => $this->issuer,
@@ -269,6 +283,8 @@ final class FakeIdentityProvider
      */
     public function rotateSigningKey(bool $isPreviousKeyRetired = false, string $keyType = 'RSA', string $curve = 'P-256'): string
     {
+        self::ensureTestingEnvironment();
+
         $openSslCurveName = $this->ecCurve($curve)['openssl'];
 
         if ($isPreviousKeyRetired) {
@@ -308,6 +324,8 @@ final class FakeIdentityProvider
      */
     public function withDiscovery(array $overrides): self
     {
+        self::ensureTestingEnvironment();
+
         $this->discoveryOverrides = [...$this->discoveryOverrides, ...$overrides];
 
         return $this;
@@ -320,6 +338,8 @@ final class FakeIdentityProvider
      */
     public function modifyTokenResponseUsing(Closure $modifier): self
     {
+        self::ensureTestingEnvironment();
+
         $this->tokenResponseModifier = $modifier;
 
         return $this;
@@ -330,6 +350,8 @@ final class FakeIdentityProvider
      */
     public function discoveryDocument(): array
     {
+        self::ensureTestingEnvironment();
+
         $document = [
             'issuer' => $this->issuer,
             'authorization_endpoint' => $this->issuer.'/protocol/openid-connect/auth',
@@ -355,6 +377,8 @@ final class FakeIdentityProvider
      */
     public function jwks(): array
     {
+        self::ensureTestingEnvironment();
+
         $publishedKeys = [];
 
         foreach ($this->signingKeys as $keyId => $privateKey) {
@@ -419,6 +443,8 @@ final class FakeIdentityProvider
 
     private function handle(HttpRequest $request): PromiseInterface
     {
+        self::ensureTestingEnvironment();
+
         $path = (string) parse_url($request->url(), PHP_URL_PATH);
         $issuerPath = (string) parse_url($this->issuer, PHP_URL_PATH);
 
@@ -528,6 +554,13 @@ final class FakeIdentityProvider
         $value = $parameters[$name] ?? null;
 
         return is_string($value) ? $value : null;
+    }
+
+    private static function ensureTestingEnvironment(): void
+    {
+        if (! app()->runningUnitTests()) {
+            throw new LogicException('FakeIdentityProvider requires the testing environment.');
+        }
     }
 
     private function expect(bool $isSatisfied, string $requirement): void
