@@ -51,6 +51,8 @@ final readonly class PromotePendingIdentityListener
      */
     public function handle(Login $event): void
     {
+        $this->authorizations->forgetPendingSsoIdentityPromotion($event->guard);
+
         try {
             if ($this->isAllowed($event)) {
                 return;
@@ -88,7 +90,7 @@ final readonly class PromotePendingIdentityListener
         $pendingIdentity = $this->pullPending($event);
 
         if ($hasPassedSecondFactor && $pendingIdentity instanceof IdentitySessionData) {
-            $this->identitySession->promote($this->request->session(), $pendingIdentity);
+            $this->promote($event, $pendingIdentity);
 
             return true;
         }
@@ -103,10 +105,19 @@ final readonly class PromotePendingIdentityListener
         // An allowed local login still completes a parked SSO identity of the
         // same user, for logout coverage; a refused one writes nothing.
         if ($pendingIdentity !== null) {
-            $this->identitySession->promote($this->request->session(), $pendingIdentity);
+            $this->promote($event, $pendingIdentity);
         }
 
         return true;
+    }
+
+    private function promote(Login $event, IdentitySessionData|false $pendingIdentity): void
+    {
+        $this->identitySession->promote($this->request->session(), $pendingIdentity);
+
+        if ($pendingIdentity !== false) {
+            $this->authorizations->recordPendingSsoIdentityPromotion($event->guard, $event->user);
+        }
     }
 
     private function pullPending(Login $event): IdentitySessionData|false|null
