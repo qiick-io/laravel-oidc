@@ -1,6 +1,6 @@
 # Public API and deprecation policy
 
-This is the public API of `qiick/laravel-oidc` that `1.0.0` freezes. Everything listed here follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the deprecation policy below. A class marked `@internal` can change or disappear in any release. `tests/Arch/PublicApiTest.php` checks the class inventory, SSO session inspection signatures, config keys, environment variables and named routes.
+This is the public API of `qiick/laravel-oidc` that `1.0.0` freezes. Everything listed here follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and the deprecation policy below. A class marked `@internal` can change or disappear in any release. `tests/Arch/PublicApiTest.php` checks the class inventory, SSO session inspection and promotion signatures, the fake IdP's DNS option, config keys, environment variables and named routes.
 
 ## Classes
 

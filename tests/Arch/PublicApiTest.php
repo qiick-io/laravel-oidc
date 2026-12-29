@@ -2,13 +2,17 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Routing\Route;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Route as RouteFacade;
 use Qiick\Oidc\Data\SsoSessionIdentityData;
+use Qiick\Oidc\Services\SsoLoginAuthorizationService;
 use Qiick\Oidc\Services\StepUpAuthenticationService;
+use Qiick\Oidc\Testing\FakeIdentityProvider;
 use Qiick\Oidc\Tests\Support\PackageTestCase;
+use Qiick\Outbound\Contracts\HostResolverContract;
 
 pest()->extend(PackageTestCase::class);
 
@@ -74,6 +78,26 @@ it('preserves the public SSO session inspection signatures', function (): void {
             'authenticatedAt' => 'int',
             'authTime' => '?int',
         ]);
+});
+
+it('preserves the public pending SSO identity promotion signature', function (): void {
+    $method = new ReflectionMethod(SsoLoginAuthorizationService::class, 'hasPromotedPendingSsoIdentity');
+
+    expect($method->isPublic())->toBeTrue()
+        ->and($method->isStatic())->toBeFalse()
+        ->and((string) $method->getReturnType())->toBe('bool')
+        ->and(array_map(
+            static fn (ReflectionParameter $parameter): string => $parameter->getType().' $'.$parameter->getName(),
+            $method->getParameters(),
+        ))->toBe(['string $guard', Authenticatable::class.' $user']);
+});
+
+it('preserves the optional named host resolver on the fake identity provider', function (): void {
+    $parameter = new ReflectionParameter([FakeIdentityProvider::class, 'fake'], 'hostResolver');
+
+    expect((string) $parameter->getType())->toBe('?'.HostResolverContract::class)
+        ->and($parameter->isOptional())->toBeTrue()
+        ->and($parameter->getDefaultValue())->toBeNull();
 });
 
 it('lists every shipped config key and environment variable in the public API', function (): void {

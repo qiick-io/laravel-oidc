@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.12] - 2026-12-29
+
+### Added
+
+- **Custom IdP DNS in tests.** Pass `hostResolver` to `FakeIdentityProvider::fake()` to supply deterministic DNS answers through the IdP transport's usual destination checks (#285).
+
+- **Pending SSO identity promotion.** `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity()` tells apps whether the latest login on a guard promoted a readable pending SSO identity for the user during this request (#286).
+
+### Changed
+
+- **Fake identity provider.** Construction and use now require `APP_ENV=testing` (#285).
+- **Mutation CI.** Run the testing helpers in a dedicated shard and use focused tests for mutations in `FakeIdentityProvider`. The pull request job also checks changed testing helpers (#285).
+
+### Upgrade notes
+
+- Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No config change or migration is required. Run fake IdP tests with `APP_ENV=testing`, and pass a `hostResolver` if those tests supply custom DNS answers. See [UPGRADING](UPGRADING.md#100-rc12-from-100-rc11) for both public API changes.
+
 ## [1.0.0-rc.11] - 2026-12-28
 
 ### Added
@@ -522,7 +539,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.11...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.12...HEAD
+[1.0.0-rc.12]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.9...v1.0.0-rc.10
 [1.0.0-rc.9]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.8...v1.0.0-rc.9

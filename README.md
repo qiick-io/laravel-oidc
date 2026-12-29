@@ -187,6 +187,8 @@ The default `RoleSynchronizationContract` calls spatie/laravel-permission's `has
 
 The app's second factor runs whenever its policy requires one. The default `SecondFactorChallengeContract` also requires it for a user who enabled Fortify TOTP voluntarily, even when `oidc.mfa.required` is `false`. Fortify starts the challenge through `two-factor.login` with `login.id` and `login.remember`. The successful challenge calls `Auth::login()` to complete the SSO session.
 
+After the login, apps can call `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity($guard, $user)` to see whether it promoted a readable pending identity in this request. An allowed local login outside SSO-only mode can also promote a pending identity. Apply your app's second-factor checks separately. See [SSO session inspection](docs/public-api.md#sso-session-inspection).
+
 OIDC accepts IdP MFA only when the app opts in with `oidc.mfa.trust_provider = true` and the signed ID token contains a configured `mfa.amr_values` entry (RFC 8176) or an `mfa.acr_values` entry. Both lists are empty by default. Choose the values for the configured provider. Only signed claims count. Set `oidc.mfa.max_age` if the app requires recent authentication before it accepts IdP MFA.
 
 When the required challenge cannot start, such as when the user has yet to enroll or the challenge route is unavailable, OIDC refuses the login and logs the reason. Apps using passkeys, custom TOTP or another second-factor policy must bind their own implementation:
@@ -464,7 +466,7 @@ Next to a field, the UI can say "not supported by this IdP" from the capabilitie
 
 ### Testing your app
 
-The package ships an in-memory IdP, so app tests need no network:
+The package ships an in-memory IdP for apps running with `APP_ENV=testing`, so tests need no network:
 
 ```php
 use Qiick\Oidc\Testing\FakeIdentityProvider;
@@ -476,6 +478,8 @@ $this->get($callbackUrl);
 ```
 
 It checks the PKCE verifier, the code, the redirect URI and the client secret like a strict IdP, and signs `id_token`s with a key generated per test. `authorize()` also takes userinfo claims, and `logoutTokenClaims()` + `sign(..., ['typ' => 'logout+jwt'])` build back-channel logout tokens; `sign(..., isTypeOmitted: true)` leaves `typ` out of the header. `withDiscovery()`, `rotateSigningKey()`, `sign()` and `modifyTokenResponseUsing()` cover the failure cases. `rotateSigningKey(keyType: 'EC', curve: 'P-384')` and `sign(..., algorithm: 'ES384')` cover EC keys; RSA keys sign every `RS*` algorithm and `PS256`.
+
+Pass `FakeIdentityProvider::fake(hostResolver: $resolver)` to control the IdP's DNS answers in a test. The resolver implements `Qiick\Outbound\Contracts\HostResolverContract`. The IdP transport applies its usual destination checks to the supplied answers. See [testing OIDC integrations](docs/public-api.md#testing-oidc-integrations).
 
 ## Threat model
 
