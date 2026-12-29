@@ -2,16 +2,16 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## Unreleased
+
+- **Pending SSO identity promotion.** Replace session payload comparisons with `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity($guard, $user)` after the login call. An allowed local login outside SSO-only mode can also promote a pending identity. Read the resulting issuer, subject and validated provider auth time with `StepUpAuthenticationService::ssoSessionIdentity()`. Use `hasSsoSessionState()` when deciding whether to withhold local-password assurance. See [SSO session inspection](./docs/public-api.md#sso-session-inspection).
+
 ## 1.0.0-rc.11 (from 1.0.0-rc.10)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No config change or database migration is required for this upgrade.
 
 - **SSO session inspection.** Apps that need to inspect SSO during second-factor sign-in can use `StepUpAuthenticationService::hasPendingSsoSession()`. Use `hasSsoSessionState()` when deciding whether to withhold local-password assurance. It includes the unreadable marker left when the app consumes an expired challenge. A `false` result still requires the app to verify the password before granting that assurance.
 - **Account and freshness checks.** `StepUpAuthenticationService::ssoSessionIdentity()` returns a readable, completed SSO identity as `SsoSessionIdentityData`. Match its `issuer` and `subject` to the linked account and use the validated provider `authTime` when your app requires recent authentication. `authenticatedAt` records when OIDC handled the callback. See the [public API reference](./docs/public-api.md#sso-session-inspection).
-
-## Pending SSO identity promotion (unreleased)
-
-- **Two-factor sign-in.** Replace session payload comparisons with `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity($guard, $user)` after the login call. Read the resulting issuer, subject and validated provider auth time with `StepUpAuthenticationService::ssoSessionIdentity()`. Use `hasSsoSessionState()` when deciding whether to withhold local-password assurance. See [SSO session inspection](./docs/public-api.md#sso-session-inspection).
 
 ## 1.0.0-rc.10 (from 1.0.0-rc.9)
 

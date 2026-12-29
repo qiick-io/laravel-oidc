@@ -23,7 +23,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\RpInitiatedLogoutService` | `endSessionUrl()` |
 | `Services\SsoOnlyModeService` | `loginOptions()`, `canUseLocalLogin()` |
 | `Services\StepUpAuthenticationService` | resolved from the container; `authorizationUrl()`, `authenticate()`, `isSsoSession()`, `hasPendingSsoSession()`, `hasSsoSessionState()`, `ssoSessionIdentity()` |
-| `Services\SsoLoginAuthorizationService` | records completed app challenges with `recordSecondFactor()` and reports pending identity promotion with `hasPromotedPendingSsoIdentity()` |
+| `Services\SsoLoginAuthorizationService` | in an app's own challenge, call `recordSecondFactor()` right before the `Auth::login()` that ends it. Use `hasPromotedPendingSsoIdentity()` after the login to observe promotion |
 | `Services\UserLinkingService` | `resolve()`; apps construct it with named arguments |
 | `Services\EloquentUserProvisioningService` | default `UserProvisioningContract` |
 | `Services\FortifySecondFactorChallengeService` | default `SecondFactorChallengeContract`; apps construct it |
@@ -63,7 +63,7 @@ What a minor release may add depends on who implements the class:
 - `hasPendingSsoSession(Session $session): bool` reports whether an SSO attempt is parked for the app's second factor. A parked attempt may have expired. The package checks eligibility when the app completes the challenge.
 - `hasSsoSessionState(Session $session): bool` reports either stored or parked SSO state. It stays true when an expired attempt finishes and leaves an unreadable marker. Withhold local-password assurance when it returns true. When it returns false, require the app's own successful password verification before granting that assurance.
 - `ssoSessionIdentity(Session $session): ?SsoSessionIdentityData` returns the readable, completed SSO identity. It returns `null` for an unreadable or absent identity. Reading an older identity can update its stored session format. Read `authenticatedAt` for the recorded callback time and `authTime` for the validated provider authentication time, when available. Both are Unix timestamps in seconds. Use `authTime` in the app's freshness policy and match both `issuer` and `subject` to the linked account.
-- After the `Auth::login()` that completes second-factor sign-in, call `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity(string $guard, Authenticatable $user): bool` with the login's guard and user. It reports whether the latest login on that guard in this request promoted a readable pending identity for that user. It also detects a promotion when the old and new public identity values are equal. Use `ssoSessionIdentity()` to read the promoted identity and its validated `authTime`.
+- After `Auth::login()`, call `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity(string $guard, Authenticatable $user): bool` with the login's guard and user. It reports whether the latest login on that guard in this request promoted a readable pending identity for that user, even when the previous and current public identity values are equal. An allowed local login outside SSO-only mode can also promote a pending identity. Apply your app's second-factor checks separately. Use `ssoSessionIdentity()` to read the promoted identity and its validated `authTime`.
 
 ## Testing OIDC integrations
 
