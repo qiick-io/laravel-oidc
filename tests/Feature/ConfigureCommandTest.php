@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Cache;
@@ -250,7 +251,12 @@ it('warns when the IdP has no end session endpoint', function (): void {
 });
 
 it('fails on the per-request array cache outside tests, where no login could complete', function (): void {
-    FakeIdentityProvider::fake();
+    $identityProvider = FakeIdentityProvider::fake();
+    Http::swap(new HttpFactory);
+    Http::preventStrayRequests()->fake([
+        $identityProvider->issuer.'/.well-known/openid-configuration' => Http::response($identityProvider->discoveryDocument()),
+        $identityProvider->issuer.'/protocol/openid-connect/certs' => Http::response($identityProvider->jwks()),
+    ]);
     Config::set('oidc.cache.store', 'array');
     app()->detectEnvironment(fn (): string => 'production');
 
@@ -278,7 +284,12 @@ it('names the cache store that makes each login state single-use', function (): 
 });
 
 it('checks the app default cache store when oidc.cache.store is empty, and accepts a shared one outside tests', function (): void {
-    FakeIdentityProvider::fake();
+    $identityProvider = FakeIdentityProvider::fake();
+    Http::swap(new HttpFactory);
+    Http::preventStrayRequests()->fake([
+        $identityProvider->issuer.'/.well-known/openid-configuration' => Http::response($identityProvider->discoveryDocument()),
+        $identityProvider->issuer.'/protocol/openid-connect/certs' => Http::response($identityProvider->jwks()),
+    ]);
     Config::set('oidc.cache.store', '');
     Config::set('cache.default', 'database');
     Cache::store('database')->get('warm-up');

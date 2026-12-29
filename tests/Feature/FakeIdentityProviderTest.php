@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Http;
@@ -83,6 +85,32 @@ beforeEach(function (): void {
     $this->identityProvider = FakeIdentityProvider::fake();
     $this->codeVerifier = str_repeat('v', 43);
 });
+
+it('refuses construction and use outside the testing environment', function (Closure $useFake): void {
+    $application = app();
+    $application->instance('env', 'production');
+
+    try {
+        expect(fn () => $useFake($this->identityProvider))
+            ->toThrow(LogicException::class, 'FakeIdentityProvider requires the testing environment.');
+    } finally {
+        $application->instance('env', 'testing');
+    }
+})->with([
+    'constructor' => fn () => new FakeIdentityProvider,
+    'factory' => fn () => FakeIdentityProvider::fake(),
+    'base URL' => fn (FakeIdentityProvider $provider) => $provider->baseUrl(),
+    'authorization' => fn (FakeIdentityProvider $provider) => $provider->authorize(fakeAuthorizationUrl($provider, str_repeat('v', 43))),
+    'signing' => fn (FakeIdentityProvider $provider) => $provider->sign(['sub' => 'user']),
+    'ID token claims' => fn (FakeIdentityProvider $provider) => $provider->idTokenClaims(),
+    'logout token claims' => fn (FakeIdentityProvider $provider) => $provider->logoutTokenClaims(),
+    'key rotation' => fn (FakeIdentityProvider $provider) => $provider->rotateSigningKey(),
+    'discovery override' => fn (FakeIdentityProvider $provider) => $provider->withDiscovery([]),
+    'token response modifier' => fn (FakeIdentityProvider $provider) => $provider->modifyTokenResponseUsing(fn (array $response): array => $response),
+    'discovery document' => fn (FakeIdentityProvider $provider) => $provider->discoveryDocument(),
+    'JWKS' => fn (FakeIdentityProvider $provider) => $provider->jwks(),
+    'registered HTTP stub' => fn (FakeIdentityProvider $provider) => Http::get($provider->issuer.'/unknown'),
+]);
 
 it('signs with the header a test asks for', function (array $arguments, array $expectedHeader): void {
     $identityProvider = FakeIdentityProvider::fake();
@@ -252,13 +280,20 @@ it('builds id_token and logout_token claims valid for five and two minutes', fun
     $now = Date::now()->getTimestamp();
 
     $idTokenClaims = $this->identityProvider->idTokenClaims();
-    $logoutTokenClaims = $this->identityProvider->logoutTokenClaims(['sid' => null]);
+    $logoutTokenClaims = $this->identityProvider->logoutTokenClaims();
 
     expect([$idTokenClaims['iat'], $idTokenClaims['exp'], $idTokenClaims['auth_time']])->toBe([$now, $now + 300, $now])
         ->and([$logoutTokenClaims['iat'], $logoutTokenClaims['exp']])->toBe([$now, $now + 120])
         ->and($logoutTokenClaims['jti'])->toMatch('/^[0-9a-f]{16}$/')
-        ->and($logoutTokenClaims)->not->toHaveKey('sid')
-        ->and($logoutTokenClaims['sub'])->toBe('fake-subject-1');
+        ->and($logoutTokenClaims)->toMatchArray([
+            'iss' => $this->identityProvider->issuer,
+            'aud' => $this->identityProvider->clientId,
+            'sub' => 'fake-subject-1',
+            'sid' => 'fake-session-1',
+        ])
+        ->and(json_encode($logoutTokenClaims['events'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR))
+        ->toBe('{"http://schemas.openid.net/event/backchannel-logout":{}}')
+        ->and($this->identityProvider->logoutTokenClaims(['sid' => null]))->not->toHaveKey('sid');
 });
 
 it('publishes every signing key, of any type, for verification', function (): void {
@@ -279,7 +314,9 @@ it('pads EC coordinates that OpenSSL returns without their leading zero byte', f
     // About one key in 256 has a coordinate starting with a zero byte.
     for ($attempt = 0; $attempt < 5000 && ! ($hasPaddedX && $hasPaddedY); $attempt++) {
         $this->identityProvider->rotateSigningKey(isPreviousKeyRetired: true, keyType: 'EC');
-        $publishedKey = $this->identityProvider->jwks()['keys'][0];
+        $publishedKeys = $this->identityProvider->jwks()['keys'];
+        expect($publishedKeys)->toHaveCount(1);
+        $publishedKey = $publishedKeys[0];
         $curveX = JWT::urlsafeB64Decode($publishedKey['x']);
         $curveY = JWT::urlsafeB64Decode($publishedKey['y']);
 
@@ -321,6 +358,23 @@ it('signs with 2048-bit RSA keys under kids of the form fake-key-<8 hex>, each p
         ->and(strlen(JWT::urlsafeB64Decode($publishedKeys[2]['n'])))->toBe(256);
 });
 
+it('signs with the requested previously published key or a caller-provided private key', function (): void {
+    $publishedKey = $this->identityProvider->jwks()['keys'][0];
+    $this->identityProvider->rotateSigningKey();
+
+    $token = $this->identityProvider->sign(['sub' => 'published-key'], keyId: $publishedKey['kid']);
+    $header = JWT::jsonDecode(JWT::urlsafeB64Decode(explode('.', $token)[0]));
+
+    expect($header->kid)->toBe($publishedKey['kid'])
+        ->and(JWT::decode($token, JWK::parseKey($publishedKey, 'RS256'))->sub)->toBe('published-key');
+
+    $privateKey = openssl_pkey_new(['private_key_bits' => 2048]);
+    $publicKey = openssl_pkey_get_details($privateKey)['key'];
+    $token = $this->identityProvider->sign(['sub' => 'external-key'], privateKey: $privateKey);
+
+    expect(JWT::decode($token, new Key($publicKey, 'RS256'))->sub)->toBe('external-key');
+});
+
 it('applies its config overrides, flat and nested', function (): void {
     FakeIdentityProvider::fake(configOverrides: [
         'sso_only' => true,
@@ -352,9 +406,11 @@ it('preserves unescaped slashes in both JWT segments when signing with a null ty
         isKeyIdOmitted: true,
     );
     [$encodedHeader, $encodedClaims] = explode('.', $token);
+    $publishedKey = $this->identityProvider->jwks()['keys'][0];
 
     expect(JWT::urlsafeB64Decode($encodedHeader))->toBe('{"typ":null,"cty":"application/json","alg":"RS256"}')
-        ->and(JWT::urlsafeB64Decode($encodedClaims))->toBe('{"iss":"https://idp.example.com/realms/test"}');
+        ->and(JWT::urlsafeB64Decode($encodedClaims))->toBe('{"iss":"https://idp.example.com/realms/test"}')
+        ->and(JWT::decode($token, JWK::parseKey($publishedKey, 'RS256'))->iss)->toBe($this->identityProvider->issuer);
 });
 
 it('keeps php-jwt\'s check for a non-numeric exp when signing', function (): void {
