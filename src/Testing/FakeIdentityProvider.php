@@ -17,6 +17,7 @@ use Qiick\Oidc\Factories\OidcOutboundStackFactory;
 use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Services\BackChannelLogoutService;
 use Qiick\Oidc\Services\DiscoveryService;
+use Qiick\Outbound\Contracts\HostResolverContract;
 use Qiick\Outbound\Testing\FakeHostResolver;
 use RuntimeException;
 
@@ -89,8 +90,9 @@ final class FakeIdentityProvider
     }
 
     /**
-     * Creates the fake, serves it through Http::fake(), points `config('oidc')`
-     * at it and lets the SSRF guard resolve its host to a public address.
+     * Serves the fake through Http::fake() and points `config('oidc')` at it.
+     * The IdP transport validates the supplied DNS answers with its usual guard.
+     * By default the fake issuer's host resolves to a fixed public address.
      *
      * @param  array<string, mixed>  $configOverrides  extra `oidc.*` config keys (without the prefix)
      */
@@ -99,6 +101,7 @@ final class FakeIdentityProvider
         string $clientId = 'laravel-app',
         ?string $clientSecret = 'fake-client-secret',
         array $configOverrides = [],
+        ?HostResolverContract $hostResolver = null,
     ): self {
         $identityProvider = new self($issuer, $clientId, $clientSecret);
 
@@ -115,11 +118,11 @@ final class FakeIdentityProvider
         }
 
         $host = (string) parse_url($issuer, PHP_URL_HOST);
-        $resolver = (new FakeHostResolver)->with($host, ['93.184.215.14']);
+        $hostResolver ??= (new FakeHostResolver)->with($host, ['93.184.215.14']);
 
         // Scope the fake resolver to OIDC's private binding — never the shared
         // outbound HostResolverContract / RemoteUrlGuard / PinnedHttpClient singletons.
-        app()->instance(OidcOutboundStackFactory::HostResolverBinding, $resolver);
+        app()->instance(OidcOutboundStackFactory::HostResolverBinding, $hostResolver);
 
         Http::fake([$identityProvider->baseUrl().'/*' => fn (HttpRequest $request): PromiseInterface => $identityProvider->handle($request)]);
 
