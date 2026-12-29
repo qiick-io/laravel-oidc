@@ -2,6 +2,10 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## Unreleased
+
+- **Pending SSO identity promotion.** Replace session payload comparisons with `SsoLoginAuthorizationService::hasPromotedPendingSsoIdentity($guard, $user)` after the login call. An allowed local login outside SSO-only mode can also promote a pending identity. Read the resulting issuer, subject and validated provider auth time with `StepUpAuthenticationService::ssoSessionIdentity()`. Use `hasSsoSessionState()` when deciding whether to withhold local-password assurance. See [SSO session inspection](./docs/public-api.md#sso-session-inspection).
+
 ## 1.0.0-rc.11 (from 1.0.0-rc.10)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No config change or database migration is required for this upgrade.

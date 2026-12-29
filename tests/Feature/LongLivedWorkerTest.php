@@ -45,11 +45,14 @@ it('resolves login listeners from each worker request even when the dispatcher i
             }
 
             $events->dispatch(new Login('web', $user, false));
-            expect($session->has(IdentitySessionService::SESSION_KEY))->toBe($loginMethod === 'second factor');
+            expect($session->has(IdentitySessionService::SESSION_KEY))->toBe($loginMethod === 'second factor')
+                ->and($requestApp->make(SsoLoginAuthorizationService::class)->hasPromotedPendingSsoIdentity('web', $user))
+                ->toBe($loginMethod === 'second factor');
         } finally {
             Container::setInstance($worker);
         }
     }
 
-    expect($worker->make('config')->get('oidc.sso_only'))->toBe($isWorkerSsoOnly);
+    expect($worker->make('config')->get('oidc.sso_only'))->toBe($isWorkerSsoOnly)
+        ->and($worker->make(SsoLoginAuthorizationService::class)->hasPromotedPendingSsoIdentity('web', $user))->toBeFalse();
 })->with(['callback', 'second factor', 'password']);

@@ -292,7 +292,8 @@ it('completes a parked SSO login when Fortify reports the passed second factor',
     Auth::login($user);
 
     expect(Auth::check())->toBeTrue()
-        ->and(app(IdentitySessionService::class)->current(app('session.store')))->not->toBeNull();
+        ->and(app(IdentitySessionService::class)->current(app('session.store')))->not->toBeNull()
+        ->and(app(SsoLoginAuthorizationService::class)->hasPromotedPendingSsoIdentity('web', $user))->toBeTrue();
 });
 
 it('leaves the session identity alone when a login with an unreadable parked identity is refused', function (): void {
@@ -309,7 +310,8 @@ it('leaves the session identity alone when a login with an unreadable parked ide
     passFortifySecondFactor($user);
 
     expect(fn () => Auth::login($user))->toThrow(ValidationException::class)
-        ->and($session->get(IdentitySessionService::SESSION_KEY))->toBe(['existing' => 'sso-identity-of-another-guard']);
+        ->and($session->get(IdentitySessionService::SESSION_KEY))->toBe(['existing' => 'sso-identity-of-another-guard'])
+        ->and(app(SsoLoginAuthorizationService::class)->hasPromotedPendingSsoIdentity('web', $user))->toBeFalse();
 });
 
 it('takes a second-factor proof only for its own guard and user, and only once', function (string $case): void {
@@ -342,7 +344,8 @@ it('refuses a local login while an SSO identity is parked, without proof of the 
 
     expect(fn () => Auth::login($user))->toThrow(ValidationException::class)
         ->and(Auth::check())->toBeFalse()
-        ->and(app(IdentitySessionService::class)->current(app('session.store')))->toBeNull();
+        ->and(app(IdentitySessionService::class)->current(app('session.store')))->toBeNull()
+        ->and(app(SsoLoginAuthorizationService::class)->hasPromotedPendingSsoIdentity('web', $user))->toBeFalse();
 })->with([
     'same user, no second factor',
     'parked for another user',
