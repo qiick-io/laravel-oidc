@@ -190,6 +190,11 @@ for index in "${!classes[@]}"; do
     # The feature suite checks every case, and any future mutants still need 95%.
     class_options+=(--ignore-min-score-on-zero-mutations)
   fi
+  if [[ "$class" == 'Qiick\Oidc\Factories\SecretReaderFactory' ]]; then
+    # One object creation and a closure that returns it: Pest creates no mutants.
+    # The dump, export and trace tests of the data objects check it; future mutants still need 95%.
+    class_options+=(--ignore-min-score-on-zero-mutations)
+  fi
   if [[ "$class" == 'Qiick\Oidc\Services\SsoLoginAuthorizationService' ]]; then
     # Only array writes, isset() and unset(), which Pest does not mutate.
     # SsoOnlyModeTest checks guard, user and one-time use; future mutants still need 95%.
