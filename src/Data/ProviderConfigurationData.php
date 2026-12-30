@@ -76,6 +76,22 @@ final readonly class ProviderConfigurationData
         return $this->clientSecret();
     }
 
+    /** A cache or queue payload would hold the client secret: build the object from the app's settings instead. */
+    public function __serialize(): never
+    {
+        throw new LogicException('An OIDC provider configuration cannot be serialized.');
+    }
+
+    /**
+     * A payload written before rc.13 holds the client secret in clear: refuse it, without naming its contents.
+     *
+     * @param  array<array-key, mixed>  $properties
+     */
+    public function __unserialize(#[SensitiveParameter] array $properties): never
+    {
+        throw new LogicException('An OIDC provider configuration cannot be unserialized. Rebuild it from the app settings.');
+    }
+
     /** Keeps `isset()` and `??` on the deprecated property working. */
     public function __isset(string $name): bool
     {

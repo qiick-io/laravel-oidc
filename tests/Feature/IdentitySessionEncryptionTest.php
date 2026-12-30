@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Contracts\Encryption\EncryptException;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Encryption\Encrypter;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -275,4 +277,31 @@ it('never shows the id_token of a remembered session in dumps, exports, logs or 
 
     expect($identity->idToken())->toBe(DUMP_TEST_ID_TOKEN)
         ->and(IdentitySessionData::fromArray($identity->toArray())?->idToken())->toBe(DUMP_TEST_ID_TOKEN);
+});
+
+it('keeps the id_token out of the stack trace when the session cannot be encrypted', function (): void {
+    // CI may run with the production default, which drops trace arguments and would hide a leak.
+    ini_set('zend.exception_ignore_args', '0');
+    app()->instance('encrypter', new class(random_bytes(32), 'aes-256-cbc') extends Encrypter
+    {
+        public function encrypt(#[SensitiveParameter] $value, $serialize = true): string
+        {
+            throw new EncryptException('Could not encrypt the data.');
+        }
+    });
+    Crypt::clearResolvedInstances();
+    $identity = new IdentitySessionData(
+        issuer: 'https://idp.example.com/realms/test',
+        subject: 'user-42',
+        sessionId: 'sid-1',
+        idToken: DUMP_TEST_ID_TOKEN,
+        authenticatedAt: time(),
+    );
+
+    try {
+        $identity->toArray();
+        $this->fail('The session was encrypted.');
+    } catch (EncryptException $exception) {
+        expect($exception->getTraceAsString().print_r($exception->getTrace(), true))->not->toContain(DUMP_TEST_ID_TOKEN);
+    }
 });

@@ -190,6 +190,8 @@ function accidentalOutputsOf(object $value): array
     var_dump($value);
     $nativeDump = (string) ob_get_clean();
     $trace = '';
+    // CI may run with the production default, which drops trace arguments and would hide a leak.
+    ini_set('zend.exception_ignore_args', '0');
 
     try {
         (static function (object $argument): never {

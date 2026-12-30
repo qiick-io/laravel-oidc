@@ -6,6 +6,7 @@ namespace Qiick\Oidc\Data;
 
 use Closure;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Support\Facades\Crypt;
 use Qiick\Oidc\Factories\SecretReaderFactory;
 use Qiick\Oidc\Services\IdentityIdentifierService;
@@ -87,7 +88,8 @@ final readonly class IdentitySessionData
             'issuer' => $this->issuer,
             'subject' => $this->subject,
             'session_id' => $this->sessionId,
-            'id_token' => Crypt::encryptString($this->idToken()),
+            // Not the Crypt facade: __callStatic() would carry the plain token in its trace arguments.
+            'id_token' => app(StringEncrypter::class)->encryptString($this->idToken()),
             'id_token_cipher' => self::currentCipher(),
             'authenticated_at' => $this->authenticatedAt,
             'format_version' => self::FORMAT_VERSION,

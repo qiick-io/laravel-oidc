@@ -164,3 +164,24 @@ it('keeps the deprecated clientSecret property readable for this release candida
         ->and(isset($publicClient->clientSecret))->toBeFalse()
         ->and(fn () => $configuration->missing)->toThrow(LogicException::class, 'Undefined property');
 });
+
+it('refuses to serialize a configuration and refuses payloads that an older release cached', function (): void {
+    // CI may run with the production default, which drops trace arguments and would hide a leak.
+    ini_set('zend.exception_ignore_args', '0');
+    $configuration = new ProviderConfigurationData('https://idp.example.com', 'client', 'top-secret-value', 'https://app.example.com/callback', []);
+    $class = ProviderConfigurationData::class;
+    $olderPayload = sprintf('O:%d:"%s":2:{s:6:"issuer";s:23:"https://idp.example.com";s:12:"clientSecret";s:16:"top-secret-value";}', strlen($class), $class);
+
+    expect(fn () => serialize($configuration))->toThrow(LogicException::class, 'cannot be serialized');
+
+    try {
+        unserialize($olderPayload, ['allowed_classes' => [$class]]);
+        $this->fail('The older payload was restored.');
+    } catch (LogicException $exception) {
+        $packageFrames = array_filter($exception->getTrace(), fn (array $frame): bool => ($frame['class'] ?? null) === $class);
+
+        expect($exception->getMessage())->toContain('cannot be unserialized')->not->toContain('top-secret-value')
+            ->and($packageFrames)->not->toBeEmpty()
+            ->and(print_r($packageFrames, true))->not->toContain('top-secret-value');
+    }
+});
