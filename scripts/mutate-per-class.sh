@@ -63,6 +63,7 @@ classes=(
   'Qiick\Oidc\Data\ProviderConfigurationData'
   'Qiick\Oidc\Exceptions\LoginRefusedException'
   'Qiick\Oidc\Factories\OidcOutboundStackFactory'
+  'Qiick\Oidc\Factories\SecretReaderFactory'
   'Qiick\Oidc\Http\Controllers\BackChannelLogoutController'
   'Qiick\Oidc\Http\Controllers\FrontChannelLogoutController'
   'Qiick\Oidc\Http\Controllers\OidcCallbackController'

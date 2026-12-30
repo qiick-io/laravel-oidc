@@ -182,7 +182,7 @@ final readonly class AuthorizationCodeExchangeService
         }
 
         if ($configuration->tokenEndpointAuthMethod === TokenEndpointAuthMethodEnum::ClientSecretPost) {
-            return ['client_id' => $configuration->clientId, 'client_secret' => (string) $configuration->clientSecret];
+            return ['client_id' => $configuration->clientId, 'client_secret' => (string) $configuration->clientSecret()];
         }
 
         return [];
@@ -200,7 +200,7 @@ final readonly class AuthorizationCodeExchangeService
             return [];
         }
 
-        $credentials = urlencode($configuration->clientId).':'.urlencode((string) $configuration->clientSecret);
+        $credentials = urlencode($configuration->clientId).':'.urlencode((string) $configuration->clientSecret());
 
         return ['Authorization' => 'Basic '.base64_encode($credentials)];
     }

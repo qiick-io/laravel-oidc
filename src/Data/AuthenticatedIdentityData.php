@@ -8,8 +8,8 @@ use Closure;
 use Firebase\JWT\JWT;
 use JsonSerializable;
 use LogicException;
+use Qiick\Oidc\Factories\SecretReaderFactory;
 use SensitiveParameter;
-use SensitiveParameterValue;
 use Throwable;
 
 /**
@@ -50,8 +50,8 @@ final readonly class AuthenticatedIdentityData implements JsonSerializable
         public bool $isRequestedAuthenticationContextMet = true,
         public ?int $callbackStartedAt = null,
     ) {
-        $this->readIdToken = self::protectToken($idToken);
-        $this->readAccessToken = self::protectToken($accessToken);
+        $this->readIdToken = SecretReaderFactory::make($idToken);
+        $this->readAccessToken = SecretReaderFactory::make($accessToken);
     }
 
     /** The raw ID token, needed for RP-initiated logout. */
@@ -183,23 +183,5 @@ final readonly class AuthenticatedIdentityData implements JsonSerializable
     public function personName(): ?PersonNameData
     {
         return PersonNameData::fromClaims($this->claims);
-    }
-
-    /**
-     * Casting a DTO to an array bypasses PHP visibility and __debugInfo(). A closure keeps
-     * the token out of that cast, and the wrapped capture stays hidden in native dumps.
-     *
-     * @return Closure(): string
-     */
-    private static function protectToken(#[SensitiveParameter] string $token): Closure
-    {
-        $sensitiveToken = new SensitiveParameterValue($token);
-
-        return static function () use ($sensitiveToken): string {
-            /** @var string $value */
-            $value = $sensitiveToken->getValue();
-
-            return $value;
-        };
     }
 }

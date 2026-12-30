@@ -2,6 +2,10 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## Unreleased
+
+- **Client secret of a provider configuration.** Replace reads of `ProviderConfigurationData::$clientSecret` with `clientSecret()`. The property still works in the 1.0.0 release candidates, raises an `E_USER_DEPRECATED` notice, and is removed in `1.0.0`. The constructor does not change. `dump()`, `dd()`, `var_dump()`, `print_r()`, `var_export()`, array casts, log context and stack traces no longer show the secret. PHP serialization of the object now fails, so an app that caches a `ProviderConfigurationData` must cache its own settings and build the object after reading them.
+
 ## 1.0.0-rc.12 (from 1.0.0-rc.11)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No config change or database migration is required for this upgrade.

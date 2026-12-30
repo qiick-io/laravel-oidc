@@ -33,7 +33,7 @@ beforeEach(function (): void {
  */
 function rememberedIdToken(): string
 {
-    return (string) app(IdentitySessionService::class)->current(session()->driver())?->idToken;
+    return (string) app(IdentitySessionService::class)->current(session()->driver())?->idToken();
 }
 
 it('stores the id_token encrypted and reads it back in clear', function (): void {
@@ -119,7 +119,7 @@ it('still reads a version 1 session written by beta.6 with the raw id_token', fu
         ->get('/probe')
         ->assertSeeText('signed-in');
 
-    expect(app(IdentitySessionService::class)->current(session()->driver())?->idToken)->toBe('header.payload.signature');
+    expect(app(IdentitySessionService::class)->current(session()->driver())?->idToken())->toBe('header.payload.signature');
 });
 
 it('re-encrypts a version 1 pending identity from beta.6 when the challenge promotes it', function (): void {
@@ -142,7 +142,7 @@ it('re-encrypts a version 1 pending identity from beta.6 when the challenge prom
 
     expect($storedPayload['format_version'])->toBe(3)
         ->and(Crypt::decryptString($storedPayload['id_token']))->toBe('header.payload.signature')
-        ->and(app(IdentitySessionService::class)->current($session)?->idToken)->toBe('header.payload.signature');
+        ->and(app(IdentitySessionService::class)->current($session)?->idToken())->toBe('header.payload.signature');
 });
 
 it('reads no identity from a version 2 payload whose id_token is not a string', function (): void {
@@ -212,7 +212,7 @@ it('reads a version 2 session side by side and upgrades it to version 3 with its
         'format_version' => 2,
     ]);
 
-    expect(app(IdentitySessionService::class)->current($session)?->idToken)->toBe('header.payload.signature');
+    expect(app(IdentitySessionService::class)->current($session)?->idToken())->toBe('header.payload.signature');
 
     $storedPayload = $session->get(IdentitySessionService::SESSION_KEY);
 
@@ -255,4 +255,24 @@ it('ends the SSO session after an app.cipher change', function (): void {
         ->withSession([IdentitySessionService::SESSION_KEY => $storedPayload])
         ->get('/probe')
         ->assertSeeText('guest');
+});
+
+// Used only here: other tests' datasets with the usual token sit in the stack trace.
+const DUMP_TEST_ID_TOKEN = 'dump-header.dump-payload.dump-signature';
+
+it('never shows the id_token of a remembered session in dumps, exports, logs or stack traces', function (): void {
+    $identity = new IdentitySessionData(
+        issuer: 'https://idp.example.com/realms/test',
+        subject: 'user-42',
+        sessionId: 'sid-1',
+        idToken: DUMP_TEST_ID_TOKEN,
+        authenticatedAt: time(),
+    );
+
+    foreach (accidentalOutputsOf($identity) as $output) {
+        expect($output)->not->toContain(DUMP_TEST_ID_TOKEN);
+    }
+
+    expect($identity->idToken())->toBe(DUMP_TEST_ID_TOKEN)
+        ->and(IdentitySessionData::fromArray($identity->toArray())?->idToken())->toBe(DUMP_TEST_ID_TOKEN);
 });

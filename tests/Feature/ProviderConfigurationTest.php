@@ -112,7 +112,7 @@ it('treats a blank secret as no secret and trims the configured values', functio
 
     $configuration = app(ProviderConfigurationRepositoryContract::class)->configuration();
 
-    expect($configuration->clientSecret)->toBeNull()
+    expect($configuration->clientSecret())->toBeNull()
         ->and($configuration->clientId)->toBe('laravel-app');
 });
 
@@ -126,3 +126,41 @@ it('reads a token endpoint auth method with surrounding spaces and defaults an u
     'unknown' => ['private_key_jwt', TokenEndpointAuthMethodEnum::ClientSecretBasic],
     'blank' => ['  ', TokenEndpointAuthMethodEnum::ClientSecretBasic],
 ]);
+
+it('never shows the client secret in dumps, exports, logs or stack traces', function (): void {
+    $configuration = new ProviderConfigurationData('https://idp.example.com', 'client', 'top-secret-value', 'https://app.example.com/callback', []);
+
+    foreach (accidentalOutputsOf($configuration) as $output) {
+        expect($output)->not->toContain('top-secret-value');
+    }
+
+    expect(accidentalOutputsOf($configuration)['print_r'])->toContain('https://idp.example.com')
+        ->and($configuration->clientSecret())->toBe('top-secret-value')
+        ->and($configuration->isPublicClient())->toBeFalse();
+});
+
+it('keeps the deprecated clientSecret property readable for this release candidate line', function (): void {
+    $configuration = new ProviderConfigurationData('https://idp.example.com', 'client', 'top-secret-value', 'https://app.example.com/callback', []);
+    $publicClient = new ProviderConfigurationData('https://idp.example.com', 'client', null, 'https://app.example.com/callback', []);
+    $deprecations = [];
+    set_error_handler(function (int $level, string $message) use (&$deprecations): bool {
+        $deprecations[] = $message;
+
+        return true;
+    }, E_USER_DEPRECATED);
+
+    try {
+        $secret = $configuration->clientSecret;
+        $publicSecret = $publicClient->clientSecret;
+    } finally {
+        restore_error_handler();
+    }
+
+    expect($secret)->toBe('top-secret-value')
+        ->and($publicSecret)->toBeNull()
+        ->and($deprecations)->toHaveCount(2)
+        ->and($deprecations[0])->toContain('call clientSecret() instead')
+        ->and(isset($configuration->clientSecret))->toBeTrue()
+        ->and(isset($publicClient->clientSecret))->toBeFalse()
+        ->and(fn () => $configuration->missing)->toThrow(LogicException::class, 'Undefined property');
+});

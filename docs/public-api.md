@@ -31,7 +31,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\SpatieRoleSynchronizationService` | default `RoleSynchronizationContract` |
 | `Services\NullUserClaimSynchronizationService` | default `UserClaimSynchronizationContract` |
 | `Data\AuthenticatedIdentityData` | read by apps (claims, `authTime()`, `acr()`, `amr()`, `personName()`, `idToken()`, `accessToken()`). Tokens are for in-request use. JSON and native PHP debug output contain selected metadata. PHP serialization is refused. |
-| `Data\ProviderConfigurationData` | apps construct it in their own repository |
+| `Data\ProviderConfigurationData` | apps construct it in their own repository; read the secret with `clientSecret()`. The `$clientSecret` property is deprecated and is removed in `1.0.0`. Debug output, exports, casts and stack traces never contain the secret. PHP serialization fails. |
 | `Data\PersonNameData` | returned by `AuthenticatedIdentityData::personName()` |
 | `Data\LoginOptionsData` | returned by `SsoOnlyModeService::loginOptions()` |
 | `Data\SsoSessionIdentityData` | returned by `StepUpAuthenticationService::ssoSessionIdentity()`; readonly `issuer`, `subject`, `authenticatedAt`, `authTime` |

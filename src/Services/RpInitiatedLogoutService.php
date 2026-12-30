@@ -96,7 +96,7 @@ final readonly class RpInitiatedLogoutService
 
         // http_build_query() leaves out null values, such as a state the app's own URI does not get.
         $parameters = [
-            'id_token_hint' => $identity->idToken,
+            'id_token_hint' => $identity->idToken(),
             'client_id' => $configuration->clientId,
             'post_logout_redirect_uri' => $postLogoutRedirectUri,
             'state' => $this->stateFor($postLogoutRedirectUri),
