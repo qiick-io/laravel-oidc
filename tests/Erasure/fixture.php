@@ -146,8 +146,9 @@ return new class implements ErasureFixture
 
         $sessionId = 'session-'.$person->userPublicId;
         $revoker = app(SessionRevocationService::class);
-        $revoker->revoke(new LogoutTokenData(self::ISSUER, $person->userPublicId, null, 'subject-'.$username));
-        $revoker->revoke(new LogoutTokenData(self::ISSUER, $person->userPublicId, $sessionId, 'session-'.$username));
+        // JTIs must stay unique per person even when E6 seeds a colleague who shares the username.
+        $revoker->revoke(new LogoutTokenData(self::ISSUER, $person->userPublicId, null, 'subject-'.$person->userPublicId));
+        $revoker->revoke(new LogoutTokenData(self::ISSUER, $person->userPublicId, $sessionId, 'session-'.$person->userPublicId));
         $revoker->revoke(new LogoutTokenData(self::ISSUER, null, $sessionId, null, channel: 'frontchannel'));
 
         OidcLogoutRevocation::query()->where('sub', $person->userPublicId)->update(['metadata' => ['name' => $name]]);
