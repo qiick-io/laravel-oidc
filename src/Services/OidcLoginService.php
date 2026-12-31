@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\StatefulGuard;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Log;
@@ -54,6 +55,7 @@ final readonly class OidcLoginService
      *                       or null when the user is now signed in
      *
      * @throws LoginRefusedException when no local user may sign in with this identity
+     * @throws QueryException when the database fails; its message holds the query bindings, so never log it
      */
     public function login(Request $request, AuthenticatedIdentityData $identity): ?Response
     {
