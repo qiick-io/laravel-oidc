@@ -239,6 +239,21 @@ it('hides query bindings when the database fails', function (): void {
     }
 });
 
+it('hides a driver error that is not a QueryException', function (): void {
+    $identity = linkIdentity(localUser(), 'secret-subject');
+    DB::connection()->beforeExecuting(function (string $statement, array $bindings): void {
+        throw new PDOException('Driver failure for '.implode(',', $bindings));
+    });
+
+    try {
+        app(OidcExporter::class)->export((string) $identity->user_id, (string) Str::uuid());
+        $this->fail('The export did not fail.');
+    } catch (RuntimeException $exception) {
+        expect($exception->getMessage())->toBe('OIDC export database operation failed.')
+            ->and($exception->getPrevious())->toBeNull();
+    }
+});
+
 it('leaves out identities of other users', function (): void {
     $user = localUser();
     linkIdentity(localUser('other@example.test'), 'other-subject');

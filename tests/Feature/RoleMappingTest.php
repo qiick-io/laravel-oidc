@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Log;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
@@ -278,6 +279,25 @@ it('logs the role it had to skip', function (): void {
     Log::shouldHaveReceived('warning')->withArgs(
         fn (string $message): bool => $message === 'OIDC role mapping skipped the role [ghost]: There is no role named `ghost`.',
     );
+});
+
+it('logs only the exception class and code when the role cannot be stored', function (): void {
+    Log::spy();
+    $user = new class extends UserWithRoles
+    {
+        public function assignRole(string $role): static
+        {
+            throw new QueryException('testing', 'insert into model_has_roles (model_id) values (?)', ['secret-user-key'], new PDOException('Deadlock found', 40001));
+        }
+    };
+
+    (new SpatieRoleSynchronizationService)->synchronize($user, ['admin'], ['admin']);
+
+    Log::shouldHaveReceived('warning')->once()->withArgs(
+        fn (string $message, array $context = []): bool => $message === 'OIDC role mapping skipped the role [admin] after a database error.'
+            && $context === ['exception' => QueryException::class, 'code' => 40001],
+    );
+    Log::shouldNotHaveReceived('warning', fn (string $message): bool => str_contains($message, 'secret-user-key'));
 });
 
 it('refuses a user model without the three Spatie role methods', function (object $user): void {
