@@ -6,6 +6,7 @@ namespace Qiick\Oidc\Http\Controllers;
 
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use PDOException;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Exceptions\LoginRefusedException;
 use Qiick\Oidc\Exceptions\OidcException;
@@ -35,6 +36,11 @@ final class OidcCallbackController
             $secondFactorChallenge = $oidcLogin->login($request, $authorizationCodeFlow->handleCallback($request));
         } catch (OidcException $exception) {
             return self::backToLogin($exception);
+        } catch (PDOException $exception) {
+            // The message repeats the SQL with its bindings: name, email, password hash, issuer and sub.
+            logger()->error('OIDC login could not be stored.', ['exception' => $exception::class, 'code' => $exception->getCode()]);
+
+            return self::redirectToLogin(__('SSO login failed. Try again or use email and password.'));
         }
 
         return $secondFactorChallenge ?? redirect()->intended(LandingPathService::fromConfig('oidc.home', '/'));
@@ -53,6 +59,11 @@ final class OidcCallbackController
             $message = __('SSO login failed. Try again or use email and password.');
         }
 
+        return self::redirectToLogin($message);
+    }
+
+    private static function redirectToLogin(string $message): RedirectResponse
+    {
         return redirect(LandingPathService::fromConfig('oidc.login_url', '/login'))->withErrors(['email' => $message]);
     }
 }

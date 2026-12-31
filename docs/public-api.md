@@ -21,7 +21,7 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\AuthorizationCodeFlowService` | `redirect()`, `handleCallback()`, `assertProviderIsUsable()` |
 | `Services\OidcLoginService` | `login()` |
 | `Services\RpInitiatedLogoutService` | `endSessionUrl()` |
-| `Services\SsoOnlyModeService` | `loginOptions()`, `canUseLocalLogin()` |
+| `Services\SsoOnlyModeService` | `isActive()`, `loginOptions()`, `canUseLocalLogin()` |
 | `Services\StepUpAuthenticationService` | resolved from the container; `authorizationUrl()`, `authenticate()`, `isSsoSession()`, `hasPendingSsoSession()`, `hasSsoSessionState()`, `ssoSessionIdentity()` |
 | `Services\SsoLoginAuthorizationService` | in an app's own challenge, call `recordSecondFactor()` right before the `Auth::login()` that ends it. Use `hasPromotedPendingSsoIdentity()` after the login to observe promotion |
 | `Services\UserLinkingService` | `resolve()`; apps construct it with named arguments |
@@ -30,9 +30,9 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Services\RoleBreakGlassPolicyService` | default `BreakGlassPolicyContract` |
 | `Services\SpatieRoleSynchronizationService` | default `RoleSynchronizationContract` |
 | `Services\NullUserClaimSynchronizationService` | default `UserClaimSynchronizationContract` |
-| `Data\AuthenticatedIdentityData` | read by apps (claims, `authTime()`, `acr()`, `amr()`, `personName()`, `idToken()`, `accessToken()`). Tokens are for in-request use. JSON and native PHP debug output contain selected metadata. PHP serialization is refused. |
-| `Data\ProviderConfigurationData` | apps construct it in their own repository; read the secret with `clientSecret()`. The `$clientSecret` property is deprecated and is removed in `1.0.0`. Debug output, exports, casts and stack trace frames that receive the object do not contain the secret. `serialize()` and `unserialize()` throw `LogicException`. |
-| `Data\PersonNameData` | returned by `AuthenticatedIdentityData::personName()` |
+| `Data\AuthenticatedIdentityData` | read by apps (claims, `claim()`, `authTime()`, `acr()`, `amr()`, `personName()`, `idToken()`, `accessToken()`). Tokens are for in-request use. JSON and native PHP debug output contain selected metadata. PHP serialization is refused. |
+| `Data\ProviderConfigurationData` | apps construct it in their own repository; read the secret with `clientSecret()` and ask `isPublicClient()`. The `$clientSecret` property was removed in `1.0.0`. Debug output, exports, casts and stack trace frames that receive the object do not contain the secret. `serialize()` and `unserialize()` throw `LogicException`. |
+| `Data\PersonNameData` | returned by `AuthenticatedIdentityData::personName()`; `fullName()` |
 | `Data\LoginOptionsData` | returned by `SsoOnlyModeService::loginOptions()` |
 | `Data\SsoSessionIdentityData` | returned by `StepUpAuthenticationService::ssoSessionIdentity()`; readonly `issuer`, `subject`, `authenticatedAt`, `authTime` |
 | `Enums\LoginRefusalReasonEnum` | cases and `message()` |
@@ -49,6 +49,8 @@ An app may use these classes as described in the README. "Construct" means the a
 | `Http\Middleware\EnsureOidcSessionIsActiveMiddleware` | app middleware for session-authenticated routes outside `web`, after session startup and before authentication |
 | `Console\Commands\*Command` | through their command names and options only |
 | `Testing\FakeIdentityProvider` | the in-memory IdP for app tests |
+
+Other public members of these classes are internal, even without an `@internal` tag, and can change in any release: `AuthorizationCodeFlowService::SESSION_KEY`, `PENDING_LOGIN_SECONDS` and `MAXIMUM_PENDING_LOGINS`; `RpInitiatedLogoutService::hasMatchingReturnState()`, `STATE_COOKIE` and `HOST_STATE_COOKIE`; `AuthenticatedIdentityData::idTokenAlgorithm()`; `PersonNameData::fromClaims()`; `ConfigProviderConfigurationRepository::DEFAULT_CALLBACK_PATH`; `UserIdentity::caseExactCollation()` and `userModel()`; `OidcLogoutRevocation::maximumConfiguredLifetimeSeconds()`, `sessionLifetimeMinutes()`, `maximumRetentionSeconds()`, `isSessionLifetimeCovered()` and the `corroboratingSessionsOf()` scope. `UserIdentity::DEFAULT_PROVIDER_KEY` is public (see the tables below).
 
 Every class name above is in the `Qiick\Oidc` namespace.
 

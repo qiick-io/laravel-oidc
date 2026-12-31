@@ -6,8 +6,8 @@ namespace Qiick\Oidc\Export;
 
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\QueryException;
 use InvalidArgumentException;
+use PDOException;
 use Qiick\Oidc\Erasure\OidcEraser;
 use Qiick\Oidc\Erasure\OrganisationScopeUnsupportedException;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
@@ -76,8 +76,8 @@ final readonly class OidcExporter
             $revocations = $identities
                 ->flatMap(fn (UserIdentity $identity) => OidcLogoutRevocation::query()->where('issuer', $identity->issuer)->where('sub', $identity->subject)->get())
                 ->sortBy('id');
-        } catch (QueryException) {
-            // QueryException includes interpolated bindings, including subject IDs.
+        } catch (PDOException) {
+            // QueryException and DeadlockException (inside a caller transaction) include interpolated bindings, including subject IDs.
             throw new RuntimeException('OIDC export database operation failed.');
         }
 

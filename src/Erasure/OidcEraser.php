@@ -8,11 +8,11 @@ use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
-use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
+use PDOException;
 use Qiick\Oidc\Data\LogoutTokenData;
 use Qiick\Oidc\Events\SubjectErasedEvent;
 use Qiick\Oidc\Export\OidcExporter;
@@ -136,8 +136,8 @@ final readonly class OidcEraser
 
                 return $report;
             });
-        } catch (QueryException) {
-            // QueryException includes interpolated bindings, including subject IDs.
+        } catch (PDOException) {
+            // QueryException and DeadlockException (inside a caller transaction) include interpolated bindings, including subject IDs.
             throw new RuntimeException('OIDC erasure database operation failed.');
         }
     }

@@ -7,6 +7,7 @@ namespace Qiick\Oidc\Services;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
+use PDOException;
 use Qiick\Oidc\Contracts\RoleSynchronizationContract;
 use Throwable;
 
@@ -34,6 +35,9 @@ final readonly class SpatieRoleSynchronizationService implements RoleSynchroniza
 
             try {
                 $shouldHaveRole ? $user->assignRole($role) : $user->removeRole($role);
+            } catch (PDOException $exception) {
+                // The message repeats the SQL with its bindings, the user's key among them.
+                logger()->warning("OIDC role mapping skipped the role [{$role}] after a database error.", ['exception' => $exception::class, 'code' => $exception->getCode()]);
             } catch (Throwable $exception) {
                 logger()->warning("OIDC role mapping skipped the role [{$role}]: ".$exception->getMessage());
             }
