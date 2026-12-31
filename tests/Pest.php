@@ -9,6 +9,9 @@ use Illuminate\Session\Store;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Testing\TestResponse;
+use Monolog\Formatter\JsonFormatter;
+use Monolog\Level;
+use Monolog\LogRecord;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
@@ -19,6 +22,8 @@ use Qiick\Oidc\Testing\FakeIdentityProvider;
 use Qiick\Oidc\Tests\Support\ConcurrencyTestCase;
 use Qiick\Oidc\Tests\Support\PackageTestCase;
 use Qiick\Oidc\Tests\Support\User;
+use Symfony\Component\VarDumper\Cloner\VarCloner;
+use Symfony\Component\VarDumper\Dumper\CliDumper;
 
 require __DIR__.'/mutant-process.php';
 
@@ -172,4 +177,38 @@ function assertRefused(TestResponse $response, LoginRefusalReasonEnum $reason): 
 function storedSsoSession(IdentitySessionData $identity): array
 {
     return [IdentitySessionService::SESSION_KEY => $identity->toArray()];
+}
+
+/**
+ * Every way a secret can leave a data object by accident: dumps, exports, casts, logs and stack traces.
+ *
+ * @return array<string, string>
+ */
+function accidentalOutputsOf(object $value): array
+{
+    ob_start();
+    var_dump($value);
+    $nativeDump = (string) ob_get_clean();
+    $trace = '';
+    // CI may run with the production default, which drops trace arguments and would hide a leak.
+    ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        (static function (object $argument): never {
+            throw new RuntimeException('boom');
+        })($value);
+    } catch (RuntimeException $exception) {
+        $trace = $exception->getTraceAsString().print_r($exception->getTrace(), true);
+    }
+
+    return [
+        'var_dump' => $nativeDump,
+        'print_r' => print_r($value, true),
+        'var_export' => var_export($value, true),
+        'array cast' => print_r((array) $value, true),
+        'dump' => (string) (new CliDumper)->dump((new VarCloner)->cloneVar($value), true),
+        'json' => (string) json_encode($value),
+        'log' => (new JsonFormatter)->format(new LogRecord(new DateTimeImmutable, 'test', Level::Warning, 'Context', ['value' => $value])),
+        'trace' => $trace,
+    ];
 }

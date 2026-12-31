@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Qiick\Oidc\Data;
 
+use Closure;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Support\Facades\Crypt;
+use Qiick\Oidc\Factories\SecretReaderFactory;
 use Qiick\Oidc\Services\IdentityIdentifierService;
 
 /**
@@ -39,6 +42,9 @@ final readonly class IdentitySessionData
 {
     public const int FORMAT_VERSION = 3;
 
+    /** @var Closure(): string */
+    private Closure $readIdToken;
+
     /**
      * @param  list<string>|null  $amr
      */
@@ -46,14 +52,21 @@ final readonly class IdentitySessionData
         public string $issuer,
         public string $subject,
         public ?string $sessionId,
-        #[\SensitiveParameter]
-        public string $idToken,
+        #[\SensitiveParameter] string $idToken,
         public int $authenticatedAt,
         public int $formatVersion = self::FORMAT_VERSION,
         public ?string $acr = null,
         public ?array $amr = null,
         public ?int $authTime = null,
-    ) {}
+    ) {
+        $this->readIdToken = SecretReaderFactory::make($idToken);
+    }
+
+    /** The plain id_token, for `id_token_hint` on logout; never a property, so dumps do not show it. */
+    public function idToken(): string
+    {
+        return ($this->readIdToken)();
+    }
 
     /**
      * @return array{
@@ -75,7 +88,8 @@ final readonly class IdentitySessionData
             'issuer' => $this->issuer,
             'subject' => $this->subject,
             'session_id' => $this->sessionId,
-            'id_token' => Crypt::encryptString($this->idToken),
+            // Not the Crypt facade: __callStatic() would carry the plain token in its trace arguments.
+            'id_token' => app(StringEncrypter::class)->encryptString($this->idToken()),
             'id_token_cipher' => self::currentCipher(),
             'authenticated_at' => $this->authenticatedAt,
             'format_version' => self::FORMAT_VERSION,

@@ -2,6 +2,11 @@
 
 What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHANGELOG.md) lists every change; this page says what to act on. The public API that `1.0.0` freezes is in [`docs/public-api.md`](./docs/public-api.md).
 
+## Unreleased
+
+- **Client secret of a provider configuration.** Replace reads of `ProviderConfigurationData::$clientSecret` with `clientSecret()`. The property still works in the 1.0.0 release candidates, raises an `E_USER_DEPRECATED` notice, and is removed in `1.0.0`. The constructor does not change. `dump()`, `dd()`, `var_dump()`, `print_r()`, `var_export()`, array casts and log context of the object no longer show the secret, and neither do the package's own stack trace frames. `serialize()` and `unserialize()` of the object now throw `LogicException`.
+- **Cached provider configurations.** If your app caches a `ProviderConfigurationData` object, or puts one in a queued job, drop those entries before you deploy: flush the cache store or change the cache key, and drain the queue. An entry written by an earlier release holds the client secret in clear, and the `unserialize()` call that reads it is in your stack trace with its argument when `zend.exception_ignore_args` is off. Cache the app's own settings instead and build the object after reading them.
+
 ## 1.0.0-rc.12 (from 1.0.0-rc.11)
 
 Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No config change or database migration is required for this upgrade.

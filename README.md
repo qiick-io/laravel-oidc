@@ -503,7 +503,7 @@ What the package defends against, and what it leaves to the app and the IdP. Dec
 | Open redirect after login or logout | `oidc.home`, `oidc.login_url` and `oidc.logout.redirect_to` come from config only and must be a path on this app: another value stops the boot, and one set later at runtime is replaced by the default with a warning. The post-logout return route also checks the logout `state` cookie. |
 | Spoofed `Host` header | With `oidc.redirect_uri` and `oidc.post_logout_redirect_uri` unset, both URIs come from `route()` and follow the host of the request. The IdP refuses a URI that is not registered exactly. In production, limit the accepted hosts with Laravel's `TrustHosts` middleware or the web server, or set `oidc.redirect_uri`. |
 | Lock-out by a broken IdP | Break-glass accounts have a configured role and confirmed second factor. The SSO-only check runs on every session login, including custom login callbacks. Turning SSO off restores local login. |
-| Secrets in logs | Tokens, codes, secrets and full claim sets are never logged; the client secret is never printed by `oidc:configure`. |
+| Secrets in logs | Tokens, codes, secrets and full claim sets are never logged; the client secret is never printed by `oidc:configure`. The data objects that carry the client secret or a token (`ProviderConfigurationData`, `AuthenticatedIdentityData`) keep it out of `dump()`, `var_dump()`, `print_r()`, `var_export()`, array casts and stack traces. |
 
 **Out of scope, left to the app or the IdP:**
 
