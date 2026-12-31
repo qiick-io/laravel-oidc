@@ -4,8 +4,15 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
-- **Client secret of a provider configuration.** Replace reads of `ProviderConfigurationData::$clientSecret` with `clientSecret()`. The property still works in the 1.0.0 release candidates, raises an `E_USER_DEPRECATED` notice, and is removed in `1.0.0`. The constructor does not change. `dump()`, `dd()`, `var_dump()`, `print_r()`, `var_export()`, array casts and log context of the object no longer show the secret, and neither do the package's own stack trace frames. `serialize()` and `unserialize()` of the object now throw `LogicException`.
-- **Cached provider configurations.** If your app caches a `ProviderConfigurationData` object, or puts one in a queued job, drop those entries before you deploy: flush the cache store or change the cache key, and drain the queue. An entry written by an earlier release holds the client secret in clear, and the `unserialize()` call that reads it is in your stack trace with its argument when `zend.exception_ignore_args` is off. Cache the app's own settings instead and build the object after reading them.
+## 1.0.0-rc.13 (from 1.0.0-rc.12)
+
+**Before you deploy**, flush any cache or queue that may still hold a `ProviderConfigurationData` instance from an earlier release: change the cache key or empty the store, and drain workers so no job deserializes an old payload. An entry written before this release keeps the client secret in clear; `unserialize()` on that payload throws `LogicException` and the secret can still appear in your stack trace when `zend.exception_ignore_args` is off.
+
+Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No config change or database migration is required for this upgrade.
+
+- **Client secret of a provider configuration.** **`ProviderConfigurationData` no longer exposes the client secret as a public property.** Replace reads of `$clientSecret` with **`clientSecret()`**. The deprecated property still answers for the rest of the 1.0.0 release candidates, raises `E_USER_DEPRECATED`, and is removed in `1.0.0`. The constructor does not change. `dump()`, `dd()`, `var_dump()`, `print_r()`, `var_export()`, array casts and log context of the object no longer show the secret, and neither do stack trace frames that receive the object. **`serialize()` and `unserialize()` of the object now throw `LogicException`**, also when the payload was written by an earlier release.
+- **Cached provider configurations.** If your app caches a `ProviderConfigurationData` object, or puts one in a queued job, drop those entries before you deploy, as in the paragraph above. Cache the app's own settings instead and build the object after reading them.
+- **Session id_token.** The id_token remembered for the SSO session is protected the same way. It no longer appears in a stack trace when the session cannot be encrypted.
 
 ## 1.0.0-rc.12 (from 1.0.0-rc.11)
 
