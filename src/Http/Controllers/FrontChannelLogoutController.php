@@ -6,6 +6,7 @@ namespace Qiick\Oidc\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use PDOException;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SsoSettingsContract;
 use Qiick\Oidc\Exceptions\InvalidCallbackException;
@@ -43,6 +44,11 @@ final class FrontChannelLogoutController
             $issuerOrigin = $frontChannelLogout->handle($request->query('iss'), $request->query('sid'));
         } catch (InvalidCallbackException $exception) {
             return $this->error(400, $exception->getMessage());
+        } catch (PDOException $exception) {
+            // The message repeats the SQL with its bindings, the issuer and the session ID among them.
+            logger()->error('OIDC front-channel logout could not be stored.', ['exception' => $exception::class, 'code' => $exception->getCode()]);
+
+            return $this->error(400, 'The logout could not be stored.');
         }
 
         // A strict CSP profile (laravel-http-basics) would otherwise replace this

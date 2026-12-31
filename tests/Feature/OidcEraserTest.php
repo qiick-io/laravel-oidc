@@ -173,6 +173,26 @@ it('scrubs database error messages and rolls back erasure writes', function (): 
         ->and(Cache::has(SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject)))->toBeTrue();
 });
 
+it('scrubs a deadlock raised inside the caller transaction', function (): void {
+    $user = localUser();
+    $identity = linkIdentity($user, 'secret-subject');
+
+    DB::connection()->beforeExecuting(function (string $statement) use ($identity): void {
+        if (str_starts_with(strtolower($statement), 'delete') && str_contains($statement, 'user_identities')) {
+            throw new QueryException('testing', 'delete from user_identities where subject = ?', [$identity->subject], new PDOException('Deadlock found when trying to get lock; try restarting transaction', 40001));
+        }
+    });
+
+    try {
+        DB::transaction(fn () => app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), OidcEraser::DELETE));
+        $this->fail('The erasure did not fail.');
+    } catch (RuntimeException $exception) {
+        expect($exception::class)->toBe(RuntimeException::class)
+            ->and($exception->getMessage())->toBe('OIDC erasure database operation failed.')
+            ->and($exception->getPrevious())->toBeNull();
+    }
+});
+
 it('rejects noncanonical user keys before a database can coerce them', function (string $userKey): void {
     $identity = linkIdentity(localUser());
 

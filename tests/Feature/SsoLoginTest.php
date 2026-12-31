@@ -5,9 +5,12 @@ declare(strict_types=1);
 use Illuminate\Contracts\Auth\Factory as AuthFactory;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -685,3 +688,32 @@ it('does not map one domain to another', function (): void {
     // Full-width letters map to example.com, whose mailbox belongs to someone else.
     assertRefused(ssoLogin($this, $identityProvider, ['sub' => 'other', 'email' => 'bob@ｅｘａｍｐｌｅ.com']), LoginRefusalReasonEnum::EmailMissing);
 });
+
+it('keeps personal data out of the log when the database fails during the callback', function (string $failingQuery): void {
+    $identityProvider = fakeProvider(['provision_users' => true]);
+
+    // An unknown column or function makes the real query fail, with its bindings in the message.
+    match ($failingQuery) {
+        'users insert' => User::creating(fn (User $user) => $user->setAttribute('no_such_column', 'x')),
+        'user_identities read' => UserIdentity::addGlobalScope('broken', fn (Builder $query) => $query->whereRaw('no_such_function() = 1')),
+    };
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged): void {
+        $logged[] = $event->message.' '.json_encode($event->context);
+    });
+
+    ssoLogin($this, $identityProvider, ['sub' => 'leaky-subject', 'email' => 'sso.user@example.com', 'email_verified' => true, 'name' => 'Sso User'])
+        ->assertRedirect('/login')
+        ->assertSessionHasErrors(['email' => 'SSO login failed. Try again or use email and password.']);
+
+    $this->assertGuest();
+    expect($logged)->toHaveCount(1)
+        ->and($logged[0])->toStartWith('OIDC login could not be stored.')
+        ->and($logged[0])->toContain(addslashes(QueryException::class))
+        ->and($logged[0])->toContain('"code":')
+        ->and(implode("\n", $logged))->not->toContain('sso.user@example.com')
+        ->not->toContain('Sso User')
+        ->not->toContain('leaky-subject')
+        ->not->toContain('idp.example.com')
+        ->not->toContain('$2y$');
+})->with(['users insert', 'user_identities read']);

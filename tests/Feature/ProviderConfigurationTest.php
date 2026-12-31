@@ -139,30 +139,13 @@ it('never shows the client secret in dumps, exports, logs or stack traces', func
         ->and($configuration->isPublicClient())->toBeFalse();
 });
 
-it('keeps the deprecated clientSecret property readable for this release candidate line', function (): void {
+it('has no clientSecret property, only the method', function (): void {
     $configuration = new ProviderConfigurationData('https://idp.example.com', 'client', 'top-secret-value', 'https://app.example.com/callback', []);
-    $publicClient = new ProviderConfigurationData('https://idp.example.com', 'client', null, 'https://app.example.com/callback', []);
-    $deprecations = [];
-    set_error_handler(function (int $level, string $message) use (&$deprecations): bool {
-        $deprecations[] = $message;
 
-        return true;
-    }, E_USER_DEPRECATED);
-
-    try {
-        $secret = $configuration->clientSecret;
-        $publicSecret = $publicClient->clientSecret;
-    } finally {
-        restore_error_handler();
-    }
-
-    expect($secret)->toBe('top-secret-value')
-        ->and($publicSecret)->toBeNull()
-        ->and($deprecations)->toHaveCount(2)
-        ->and($deprecations[0])->toContain('call clientSecret() instead')
-        ->and(isset($configuration->clientSecret))->toBeTrue()
-        ->and(isset($publicClient->clientSecret))->toBeFalse()
-        ->and(fn () => $configuration->missing)->toThrow(LogicException::class, 'Undefined property');
+    expect(isset($configuration->clientSecret))->toBeFalse()
+        ->and(property_exists($configuration, 'clientSecret'))->toBeFalse()
+        ->and(method_exists($configuration, '__get'))->toBeFalse()
+        ->and($configuration->clientSecret())->toBe('top-secret-value');
 });
 
 it('refuses to serialize a configuration and refuses payloads that an older release cached', function (): void {

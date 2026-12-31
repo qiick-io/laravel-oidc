@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 use Illuminate\Auth\GenericUser;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\Event;
@@ -273,4 +275,24 @@ it('answers 400, not 500, when the app repository is enabled but cannot build it
         ->assertContent('Front-channel logout is not configured.');
 
     expect(OidcLogoutRevocation::query()->count())->toBe(0);
+});
+
+it('keeps the issuer and session ID out of the log when the revocation cannot be stored', function (): void {
+    Config::set('oidc.frontchannel_logout.enabled', true);
+    OidcLogoutRevocation::creating(fn (OidcLogoutRevocation $revocation) => $revocation->setAttribute('no_such_column', 'x'));
+    $logged = [];
+    Event::listen(MessageLogged::class, function (MessageLogged $event) use (&$logged): void {
+        $logged[] = $event->message.' '.json_encode($event->context);
+    });
+
+    $this->get('/auth/oidc/frontchannel-logout?iss='.urlencode($this->identityProvider->issuer).'&sid=leaky-sid')
+        ->assertStatus(400)
+        ->assertContent('The logout could not be stored.');
+
+    expect($logged)->toHaveCount(1)
+        ->and($logged[0])->toStartWith('OIDC front-channel logout could not be stored.')
+        ->and($logged[0])->toContain(addslashes(QueryException::class))
+        ->and($logged[0])->toContain('"code":')
+        ->and(implode("\n", $logged))->not->toContain('leaky-sid')
+        ->not->toContain('idp.example.com');
 });
