@@ -4,6 +4,10 @@ What an app has to do for each pre-release, newest first. The [CHANGELOG](./CHAN
 
 ## Unreleased
 
+## 1.0.0-rc.14 (from 1.0.0-rc.13)
+
+Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. No config change or database migration is required for this upgrade.
+
 - **Client secret property removed.** `ProviderConfigurationData::$clientSecret`, deprecated in `1.0.0-rc.13`, is gone. Replace every read of `$configuration->clientSecret` with `$configuration->clientSecret()`, and `isset($configuration->clientSecret)` with `$configuration->clientSecret() !== null` (or `! $configuration->isPublicClient()` when an empty secret also means a public client). The old read now raises PHP's undefined-property warning and returns `null`, so search your code before you upgrade.
 - **Recording outgoing HTTP requests.** If your app records outgoing HTTP requests (Telescope's HTTP client watcher, a debug bar or an APM agent), exclude the IdP host or redact headers and bodies: the token and userinfo calls carry the client secret and the tokens. See the threat model in the README.
 
