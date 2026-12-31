@@ -248,7 +248,7 @@ it('signs in end to end: PKCE, state, nonce, id_token, userinfo, JIT and roles',
         ->and($identity->issuer)->toBe(Config::string('oidc.issuer'))
         ->and($identity->subject)->not->toBe('')
         ->and($this->roleSynchronization->calls)->toBe([['granted' => ['editor'], 'managed' => ['admin', 'editor']]])
-        ->and(app(IdentitySessionService::class)->current(session()->driver())?->idToken)->not->toBeNull();
+        ->and(app(IdentitySessionService::class)->current(session()->driver())?->idToken())->not->toBeNull();
 });
 
 it('ends the Zitadel session through RP-initiated logout', function (): void {

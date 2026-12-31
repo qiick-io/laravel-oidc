@@ -118,7 +118,12 @@ it('writes version 3 with the id_token encrypted and reads the same value back',
     );
     $storedPayload = $identity->toArray();
 
-    expect(IdentitySessionData::fromArray($storedPayload))->toEqual($identity)
+    $restored = IdentitySessionData::fromArray($storedPayload);
+
+    // Not toEqual(): the id_token sits in a closure, which older comparator releases never see as equal.
+    expect($restored?->idToken())->toBe($identity->idToken())
+        ->and([$restored?->issuer, $restored?->subject, $restored?->sessionId, $restored?->authenticatedAt, $restored?->acr, $restored?->amr, $restored?->authTime, $restored?->formatVersion])
+        ->toBe([$identity->issuer, $identity->subject, $identity->sessionId, $identity->authenticatedAt, $identity->acr, $identity->amr, $identity->authTime, $identity->formatVersion])
         ->and($storedPayload['format_version'])->toBe(3)
         ->and(Crypt::decryptString($storedPayload['id_token']))->toBe('header.payload.signature');
 });

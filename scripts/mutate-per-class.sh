@@ -63,6 +63,7 @@ classes=(
   'Qiick\Oidc\Data\ProviderConfigurationData'
   'Qiick\Oidc\Exceptions\LoginRefusedException'
   'Qiick\Oidc\Factories\OidcOutboundStackFactory'
+  'Qiick\Oidc\Factories\SecretReaderFactory'
   'Qiick\Oidc\Http\Controllers\BackChannelLogoutController'
   'Qiick\Oidc\Http\Controllers\FrontChannelLogoutController'
   'Qiick\Oidc\Http\Controllers\OidcCallbackController'
@@ -187,6 +188,11 @@ for index in "${!classes[@]}"; do
   if [[ "$class" == 'Qiick\Oidc\Enums\LoginRefusalReasonEnum' ]]; then
     # Pest currently produces zero mutants for the enum's literal match arms.
     # The feature suite checks every case, and any future mutants still need 95%.
+    class_options+=(--ignore-min-score-on-zero-mutations)
+  fi
+  if [[ "$class" == 'Qiick\Oidc\Factories\SecretReaderFactory' ]]; then
+    # One object creation and a closure that returns it: Pest creates no mutants.
+    # The dump, export and trace tests of the data objects check it; future mutants still need 95%.
     class_options+=(--ignore-min-score-on-zero-mutations)
   fi
   if [[ "$class" == 'Qiick\Oidc\Services\SsoLoginAuthorizationService' ]]; then
