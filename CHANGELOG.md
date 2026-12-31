@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.13] - 2026-12-31
+
+### Changed
+
+- **Project governance.** The governance and contribution guides document maintainer responsibilities and private reporting. The code of conduct includes the full Contributor Covenant 2.1 (#290).
+
+### Deprecated
+
+- **`ProviderConfigurationData::$clientSecret`.** Reading the property raises an `E_USER_DEPRECATED` notice for the rest of the 1.0.0 release candidates and stops working in `1.0.0`. Call `clientSecret()` instead (#292).
+
+### Security
+
+- **Client secret kept out of debug output.** `ProviderConfigurationData` no longer holds the client secret in a property. `dump()`, `dd()`, `var_dump()`, `print_r()`, `var_export()`, array casts, JSON and log context of the object do not show it, and neither do stack trace frames that receive the object. Read the secret with `clientSecret()`. `serialize()` and `unserialize()` of the object throw `LogicException`, also for a payload an earlier release wrote, so drop cached copies before you deploy (#292).
+- **Session id_token kept out of debug output.** The id_token remembered for the SSO session is protected the same way. It no longer appears in a stack trace when the session cannot be encrypted (#292).
+
+### Upgrade notes
+
+- Run `composer update qiick/laravel-oidc`, then `php artisan oidc:check`. Replace `$clientSecret` with `clientSecret()`; drop cached or queued `ProviderConfigurationData` copies before you deploy because `serialize()` and `unserialize()` now throw. No config change or migration is required. See [UPGRADING](UPGRADING.md#100-rc13-from-100-rc12).
+
 ## [1.0.0-rc.12] - 2026-12-29
 
 ### Added
@@ -539,7 +558,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.12...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.13...HEAD
+[1.0.0-rc.13]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.10...v1.0.0-rc.11
 [1.0.0-rc.10]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.9...v1.0.0-rc.10
