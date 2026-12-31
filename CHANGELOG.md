@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.14] - 2026-12-31
+
+### Changed
+
+- **Docs.** The README threat model says that Laravel's HTTP client events carry the client secret and the tokens, and what an app must do about it. The public API page names `SsoOnlyModeService::isActive()`, `AuthenticatedIdentityData::claim()`, `ProviderConfigurationData::isPublicClient()` and `PersonNameData::fullName()`, and lists the other public members that stay internal (#296).
+
+### Removed
+
+- **`ProviderConfigurationData::$clientSecret`.** The property deprecated in `1.0.0-rc.13` is removed, as announced. Call `clientSecret()` instead (#296). See [UPGRADING](./UPGRADING.md).
+
+### Security
+
+- **Database errors in the SSO callback and front-channel logout.** A database error while linking or provisioning a user no longer reaches the app's exception handler, whose message repeated the query bindings (name, email, password hash, issuer and `sub`). The package logs the exception class and code only and sends the user back to the login page with the generic SSO message. A database error while storing a front-channel logout is logged the same way and answers `400` (#296).
+- **Database errors in erasure, export and role mapping.** `OidcEraser` and `OidcExporter` now also hide a `DeadlockException` or any other `PDOException`, not only a `QueryException`, so a deadlock inside the caller's transaction no longer carries the issuer and `sub` bindings. When the Spatie role synchronization hits a database error, it logs the role, the exception class and the code instead of the message (#296).
+
 ## [1.0.0-rc.13] - 2026-12-31
 
 ### Changed
@@ -558,7 +573,8 @@ First public beta of `qiick/laravel-oidc`: a generic OpenID Connect client for L
 
 - PHP `^8.3`, Laravel 12 and 13 (`illuminate/support`, `illuminate/http`, `illuminate/cache`), `firebase/php-jwt` `^7.0`, `guzzlehttp/guzzle` `^7.8 || ^8.0` (Guzzle 8 allowed since #10; Laravel 13 accepts it, Laravel 12 stays on Guzzle 7).
 
-[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.13...HEAD
+[Unreleased]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.14...HEAD
+[1.0.0-rc.14]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.13...v1.0.0-rc.14
 [1.0.0-rc.13]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.12...v1.0.0-rc.13
 [1.0.0-rc.12]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.11...v1.0.0-rc.12
 [1.0.0-rc.11]: https://github.com/qiick-io/laravel-oidc/compare/v1.0.0-rc.10...v1.0.0-rc.11
