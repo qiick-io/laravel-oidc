@@ -7,10 +7,12 @@ namespace Qiick\Oidc\Models;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\MySqlConnection;
+use Illuminate\Support\LazyCollection;
 use Qiick\Oidc\Models\Concerns\GuardsIdByDefaultTrait;
 use Qiick\Oidc\Models\Concerns\StoresUtcDatesTrait;
 
@@ -136,5 +138,35 @@ class UserIdentity extends Model
         }
 
         return $model;
+    }
+
+    /**
+     * Reads the host app's users in pages of Laravel's default size, ordered by the
+     * model's qualified key, so a scan of a large user table never loads it at once.
+     *
+     * @internal Not part of the public API (docs/public-api.md); it can change in any release.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $users
+     * @return LazyCollection<int, TModel>
+     */
+    public static function lazyUsersByKey(Builder $users): LazyCollection
+    {
+        // The global scopes are applied first and keep their filters.
+        $scopedUsers = $users->applyScopes()->withoutGlobalScopes();
+        $scopedQuery = $scopedUsers->getQuery();
+
+        // A scope that limits the set decides its membership through its own order: the query
+        // stays as it is, bounded by that limit, because key pages would change which rows it selects.
+        if ($scopedQuery->limit !== null || $scopedQuery->offset !== null) {
+            return $users->cursor();
+        }
+
+        $model = $scopedUsers->getModel();
+
+        // Otherwise the scopes' own order goes, because any order ahead of the key makes key pages
+        // skip or repeat rows. Qualified: a scope may join another table with a column of the same name.
+        return $scopedUsers->reorder()->lazyById(column: $model->getQualifiedKeyName(), alias: $model->getKeyName());
     }
 }

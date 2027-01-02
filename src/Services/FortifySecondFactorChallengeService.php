@@ -10,6 +10,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
+use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Services\Concerns\ChecksTwoFactorSecretTrait;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -69,7 +70,10 @@ final readonly class FortifySecondFactorChallengeService implements SecondFactor
             return false;
         }
 
-        return $userModel::query()->whereNotNull('two_factor_secret')->cursor()->contains(
+        // Pages by the qualified key, stopping at the first match: a cursor can buffer every enrolled user on MySQL.
+        $users = $userModel::query();
+
+        return UserIdentity::lazyUsersByKey($users->whereNotNull($users->qualifyColumn('two_factor_secret')))->contains(
             fn (Model $user): bool => ($activeColumn === null || $user->getAttribute($activeColumn))
                 && $this->hasConfirmedFortifySecondFactor($user),
         );

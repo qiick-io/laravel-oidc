@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Cache\Events\CacheHit;
 use Illuminate\Cache\Events\CacheMissed;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Config;
@@ -228,4 +229,190 @@ it('counts unattributable sessions across batches without a cache call or a quer
         ->and($report->stores['cache:'.Cache::getDefaultDriver()])->toBe(['deleted' => 1, 'anonymised' => 0, 'kept' => 2, 'reason' => 'cache_ttl'])
         ->and($cacheEvents)->toBeLessThan(10)
         ->and(count(DB::getQueryLog()))->toBeLessThan(15);
+});
+
+it('erases the same rows across page boundaries, and no query reads the whole set', function (string $mode, bool $dryRun): void {
+    $pageSize = pageSizeOf(OidcEraser::class, 'PAGE_SIZE');
+    $issuer = 'https://paged.example.test';
+    $user = localUser();
+
+    // One identity per issuer: the schema allows one link per user, issuer and provider.
+    foreach (range(1, $pageSize + 1) as $index) {
+        linkIdentity($user, "paged-subject-{$index}", $index === 1 ? $issuer : "https://paged-{$index}.example.test");
+    }
+
+    $otherIdentity = linkIdentity(localUser('other-paged@example.test'), 'other-paged-subject', $issuer);
+    $now = Date::now('UTC');
+    $revocation = fn (?string $subject, ?string $sessionId, ?string $replayKey = null): array => [
+        'issuer' => $issuer, 'sub' => $subject, 'sid' => $sessionId, 'replay_key' => $replayKey, 'channel' => LogoutTokenData::BackChannel,
+        'received_at' => $now, 'expires_at' => $now->addHour(), 'created_at' => $now, 'updated_at' => $now,
+    ];
+    $revocations = [];
+
+    $sessionOnlyRowsPerSid = 3;
+
+    // One corroborating subject row and three session-only rows per SID: the subject rows pass a
+    // page, the SIDs pass a batch, and the first batch's session-only rows fill three pages.
+    foreach (range(1, $pageSize + 1) as $index) {
+        $revocations[] = $revocation('paged-subject-1', "paged-sid-{$index}");
+        array_push($revocations, ...array_fill(0, $sessionOnlyRowsPerSid, $revocation(null, "paged-sid-{$index}")));
+    }
+
+    $revocations[] = $revocation('paged-subject-1', null, 'paged-replay-digest');
+    $revocations[] = $revocation($otherIdentity->subject, 'other-sid');
+    $revocations[] = $revocation(null, 'other-sid');
+    // Unassignable, under the issuer that sorts last: counted only if the issuers are paged to the end.
+    $revocations[] = $revocation(null, 'uncorroborated-sid');
+
+    foreach (array_chunk($revocations, 200) as $revocationChunk) {
+        DB::table('oidc_logout_revocations')->insert($revocationChunk);
+    }
+
+    $before = OidcLogoutRevocation::query()->count();
+    $report = null;
+    $unboundedReads = unboundedReadsOf(['user_identities', 'oidc_logout_revocations'], function () use ($user, $mode, $dryRun, &$report): void {
+        $report = app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), $mode, dryRun: $dryRun);
+    });
+    $rowCount = (1 + $sessionOnlyRowsPerSid) * ($pageSize + 1);
+
+    // Accepted exception, not hidden: each identity's distinct SIDs are read in one unpaged query
+    // (see the shortcut: comment in OidcEraser::eraseRevocations()), so the attribution is one
+    // consistent snapshot. Every other read of the two tables must be a bounded page or an aggregate.
+    expect(array_values(array_filter($unboundedReads, fn (string $statement): bool => preg_match('/^select distinct [`"]?sid[`"]? from [`"]?oidc_logout_revocations[`"]? /', $statement) !== 1)))->toBe([])
+        ->and($report->stores['user_identities'])->toBe($mode === OidcEraser::DELETE
+            ? ['deleted' => $pageSize + 1, 'anonymised' => 0, 'kept' => 0, 'reason' => null]
+            : ['deleted' => 0, 'anonymised' => $pageSize + 1, 'kept' => 0, 'reason' => null])
+        ->and($report->stores['oidc_logout_revocations'])->toBe($mode === OidcEraser::DELETE
+            ? ['deleted' => $rowCount, 'anonymised' => 1, 'kept' => 1, 'reason' => 'security_log']
+            : ['deleted' => 0, 'anonymised' => $rowCount + 1, 'kept' => 1, 'reason' => 'security_log'])
+        ->and($report->stores['cleartext:oidc_logout_revocations.sid']['kept'])->toBe(1);
+
+    if ($dryRun) {
+        expect(OidcLogoutRevocation::query()->count())->toBe($before)
+            ->and(UserIdentity::query()->where('user_id', $user->id)->count())->toBe($pageSize + 1);
+
+        return;
+    }
+
+    expect(OidcLogoutRevocation::query()->where('sid', 'like', 'paged-sid-%')->orWhere('sub', 'paged-subject-1')->count())->toBe(0)
+        ->and(OidcLogoutRevocation::query()->where('sid', 'other-sid')->count())->toBe(2)
+        ->and(OidcLogoutRevocation::query()->count())->toBe($mode === OidcEraser::DELETE ? 4 : $before)
+        ->and(UserIdentity::query()->where('user_id', $user->id)->count())->toBe(0)
+        ->and(UserIdentity::query()->whereKey($otherIdentity->id)->value('subject'))->toBe('other-paged-subject');
+})->with([
+    'delete' => [OidcEraser::DELETE, false],
+    'anonymise' => [OidcEraser::ANONYMISE, false],
+    'dry run' => [OidcEraser::DELETE, true],
+]);
+
+it('leaves identities and revocations created after the run read them, as the single reads did', function (): void {
+    $user = localUser();
+    $identity = linkIdentity($user);
+    $now = Date::now('UTC');
+    $insertedTables = [];
+
+    // Writes a row of the person right after the eraser reads a table's highest id; the ledger starts empty.
+    DB::listen(function (QueryExecuted $query) use ($user, $identity, $now, &$insertedTables): void {
+        foreach (['user_identities', 'oidc_logout_revocations'] as $table) {
+            if (isset($insertedTables[$table]) || ! str_starts_with(strtolower($query->sql), 'select max(') || ! str_contains($query->sql, $table)) {
+                continue;
+            }
+
+            $insertedTables[$table] = true;
+            $table === 'user_identities'
+                ? DB::table($table)->insert(['public_id' => (string) Str::uuid7(), 'user_id' => $user->id, 'issuer' => 'https://late.example.test', 'subject' => 'late-subject', 'provider_key' => UserIdentity::DEFAULT_PROVIDER_KEY, 'schema_version' => 1, 'created_at' => $now, 'updated_at' => $now])
+                : DB::table($table)->insert(['issuer' => $identity->issuer, 'sub' => $identity->subject, 'sid' => 'late-sid', 'received_at' => $now, 'expires_at' => $now, 'created_at' => $now, 'updated_at' => $now]);
+        }
+    });
+
+    $report = app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), OidcEraser::DELETE);
+
+    expect(array_keys($insertedTables))->toEqualCanonicalizing(['user_identities', 'oidc_logout_revocations'])
+        ->and($report->stores['user_identities']['deleted'])->toBe(1)
+        ->and($report->stores['oidc_logout_revocations']['deleted'])->toBe(0)
+        ->and(UserIdentity::query()->sole()->subject)->toBe('late-subject')
+        ->and(OidcLogoutRevocation::query()->sole()->sid)->toBe('late-sid');
+});
+
+it('keeps the SIDs it attributed when a competing subject arrives mid-run, as the single read did', function (): void {
+    $pageSize = pageSizeOf(OidcEraser::class, 'PAGE_SIZE');
+    $user = localUser();
+    $identity = linkIdentity($user);
+    $now = Date::now('UTC');
+    $revocation = fn (?string $subject, string $sessionId): array => ['issuer' => $identity->issuer, 'sub' => $subject, 'sid' => $sessionId, 'received_at' => $now, 'expires_at' => $now, 'created_at' => $now, 'updated_at' => $now];
+    $revocations = [];
+
+    foreach (range(1, $pageSize + 1) as $index) {
+        $revocations[] = $revocation($identity->subject, "paged-sid-{$index}");
+        $revocations[] = $revocation(null, "paged-sid-{$index}");
+    }
+
+    foreach (array_chunk($revocations, 200) as $revocationChunk) {
+        DB::table('oidc_logout_revocations')->insert($revocationChunk);
+    }
+
+    // Another subject's logout for the SID that sorts last commits right after the SIDs are read.
+    $hasInserted = false;
+    DB::listen(function (QueryExecuted $query) use ($revocation, &$hasInserted): void {
+        if (! $hasInserted && str_contains($query->sql, 'not exists')) {
+            $hasInserted = true;
+            DB::table('oidc_logout_revocations')->insert($revocation('competing-subject', 'paged-sid-999'));
+        }
+    });
+
+    $report = app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), OidcEraser::DELETE);
+
+    expect($hasInserted)->toBeTrue()
+        ->and($report->stores['oidc_logout_revocations']['deleted'])->toBe(2 * ($pageSize + 1))
+        ->and(OidcLogoutRevocation::query()->pluck('sub')->all())->toBe(['competing-subject']);
+});
+
+it('forgets a cache entry that a durable logout warms while the rows are written', function (): void {
+    $user = localUser();
+    $identity = linkIdentity($user);
+    $revoker = app(SessionRevocationService::class);
+    $revoker->revoke(new LogoutTokenData($identity->issuer, $identity->subject, 'warmed-sid'));
+    $cacheKey = SessionRevocationService::cacheKey('sid', $identity->issuer, 'warmed-sid');
+    Cache::forget($cacheKey);
+    Cache::forget(SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject));
+
+    // A concurrent session check reads the durable row and warms its entry during the first write.
+    $hasWarmed = false;
+    DB::listen(function (QueryExecuted $query) use ($cacheKey, &$hasWarmed): void {
+        if (! $hasWarmed && str_starts_with(strtolower($query->sql), 'delete from')) {
+            $hasWarmed = true;
+            Cache::put($cacheKey, 1, 60);
+        }
+    });
+
+    $report = app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), OidcEraser::DELETE);
+
+    expect($hasWarmed)->toBeTrue()
+        ->and($report->stores['cache:'.Cache::getDefaultDriver()]['deleted'])->toBe(1)
+        ->and(Cache::has($cacheKey))->toBeFalse();
+});
+
+it('counts, attributes and removes by one ledger cutoff when a subject revocation arrives mid-run', function (): void {
+    $user = localUser();
+    $identity = linkIdentity($user);
+    $now = Date::now('UTC');
+    $revocation = fn (?string $subject): array => ['issuer' => $identity->issuer, 'sub' => $subject, 'sid' => 'late-corroborated-sid', 'received_at' => $now, 'expires_at' => $now, 'created_at' => $now, 'updated_at' => $now];
+    DB::table('oidc_logout_revocations')->insert($revocation(null));
+
+    // The person's logout for that SID commits right after the run takes its cutoff.
+    $hasInserted = false;
+    DB::listen(function (QueryExecuted $query) use ($revocation, $identity, &$hasInserted): void {
+        if (! $hasInserted && str_starts_with(strtolower($query->sql), 'select max(') && str_contains($query->sql, 'oidc_logout_revocations')) {
+            $hasInserted = true;
+            DB::table('oidc_logout_revocations')->insert($revocation($identity->subject));
+        }
+    });
+
+    $report = app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), OidcEraser::DELETE);
+
+    // Counted as kept before the late row, so it is not erased either: the report matches the ledger.
+    expect($hasInserted)->toBeTrue()
+        ->and($report->stores['cleartext:oidc_logout_revocations.sid']['kept'])->toBe(1)
+        ->and($report->stores['oidc_logout_revocations']['deleted'])->toBe(0)
+        ->and(OidcLogoutRevocation::query()->orderBy('id')->pluck('sub')->all())->toBe([null, $identity->subject]);
 });

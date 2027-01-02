@@ -542,7 +542,8 @@ final class ConfigureOidcCommand extends Command
             return;
         }
 
-        foreach (UserIdentity::userModel()::query()->cursor() as $user) {
+        // Pages by the qualified key, stopping at the first qualifying account: a cursor can buffer every user on MySQL.
+        foreach (UserIdentity::lazyUsersByKey(UserIdentity::userModel()::query()) as $user) {
             if ($user instanceof Authenticatable && $breakGlassPolicy->isBreakGlassAccount($user)) {
                 $this->record('break-glass', 'ok', 'At least one break-glass account can still sign in with a password.');
 

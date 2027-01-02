@@ -2,7 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\AsStringable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Config;
@@ -183,3 +185,30 @@ it('has nothing to challenge when the app has no two-factor challenge route', fu
 it('requires the second factor as configured', function (bool $isRequired): void {
     expect((new FortifySecondFactorChallengeService($isRequired))->isRequired(userWithTwoFactor([])))->toBe($isRequired);
 })->with(['required' => true, 'not required' => false]);
+
+it('finds an enrolled user past the first page of scoped users without reading every user at once', function (bool $isEnrolledUserSeeded): void {
+    seedUsers(pageSizeOf(Builder::class, 'lazyById'), ['two_factor_secret' => 'unconfirmed-secret']);
+
+    if ($isEnrolledUserSeeded) {
+        userWithTwoFactor(['two_factor_secret' => 'totp-secret', 'two_factor_confirmed_at' => Date::now()]);
+    }
+
+    addJoiningAndOrderingScope($this, UserWithTwoFactor::class);
+    $hasEnrollment = null;
+    $unboundedReads = unboundedReadsOf(['users'], function () use (&$hasEnrollment): void {
+        $hasEnrollment = fortifyChallengeService()->hasAvailableEnrollment(UserWithTwoFactor::class, null);
+    });
+
+    expect($unboundedReads)->toBe([])
+        ->and($hasEnrollment)->toBe($isEnrolledUserSeeded);
+})->with(['enrolled user on the second page' => true, 'no enrolled user' => false]);
+
+it('keeps a scope that limits the users as it is instead of paging it', function (): void {
+    userWithTwoFactor(['two_factor_secret' => 'totp-secret', 'two_factor_confirmed_at' => Date::now()]);
+    UserWithTwoFactor::query()->forceCreate(['name' => 'Grace', 'email' => 'grace@example.com', 'password' => 'not-used', 'two_factor_secret' => 'unconfirmed-secret']);
+    // The scope selects only the newest user, who has no confirmed second factor.
+    UserWithTwoFactor::addGlobalScope('newest-only', fn (Builder $query) => $query->orderByDesc('users.id')->limit(1));
+    $this->beforeApplicationDestroyed(fn () => Model::clearBootedModels());
+
+    expect(fortifyChallengeService()->hasAvailableEnrollment(UserWithTwoFactor::class, null))->toBeFalse();
+});

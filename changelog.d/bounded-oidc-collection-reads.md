@@ -1,0 +1,3 @@
+### Fixed
+
+- **Bounded reads.** `OidcExporter` and `OidcEraser` read a person's identities and logout revocations in ordered pages instead of loading each set at once. The eraser still runs in one transaction and erases the same rows. It still reads a subject's SIDs in one query, so their attribution stays consistent. The export keeps its array shape. The break-glass check of `oidc:configure`, the Fortify enrolment check and the case-insensitive email lookup at sign-in scan users in pages of the model's qualified key, with its global scopes applied, and the email lookup stops at the second match.

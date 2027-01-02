@@ -37,6 +37,9 @@ final readonly class OidcEraser
 
     private const int LEDGER_BATCH_SIZE = 5000;
 
+    /** Rows or SIDs per query when the person's identities and revocations are read. */
+    private const int PAGE_SIZE = 1000;
+
     /** DynamoDB answers at most 100 keys in one call. */
     private const int CACHE_BATCH_SIZE = 100;
 
@@ -91,33 +94,46 @@ final readonly class OidcEraser
             ->orderBy('id');
 
         try {
+            // One cutoff for the whole run: the count of unassignable rows, the attribution of
+            // SIDs and the removal all ignore ledger rows written after it, so the report
+            // matches what is erased. No maximum (an empty ledger) compares as NULL and matches nothing.
+            $revocationCutoff = OidcLogoutRevocation::query()->max('id');
             // Counted before the subject that corroborates a SID is scrubbed, and before
             // the transaction, so the person's rows are not locked while the ledger is read.
-            [$unlinkedCount, $unlinkedCacheCount] = $this->countUnlinkedRevocations((clone $identitiesOfPerson)->get()->map(fn (UserIdentity $identity): string => $identity->issuer)->unique()->all());
+            [$unlinkedCount, $unlinkedCacheCount] = $this->countUnlinkedRevocations($identitiesOfPerson, $revocationCutoff);
 
-            return $connection->transaction(function () use ($connection, $identitiesOfPerson, $unlinkedCount, $unlinkedCacheCount, $mode, $dryRun): ErasureReport {
-                $identities = $identitiesOfPerson->lockForUpdate()->get();
+            return $connection->transaction(function () use ($connection, $identitiesOfPerson, $revocationCutoff, $unlinkedCount, $unlinkedCacheCount, $mode, $dryRun): ErasureReport {
+                // One transaction, read in locked id-ordered pages: the pages bound memory, and the
+                // run stays atomic, so the report and the one event keep their meaning after a failure
+                // (committed batches would need the resume rules of the fleet erasure contract). The
+                // bound keeps the rows the single locking read used to take: none created after this point.
+                $identities = (clone $identitiesOfPerson)
+                    // No maximum (an empty table) compares as NULL and matches nothing, as no row existed.
+                    ->whereRaw('id <= ?', [UserIdentity::query()->max('id')])
+                    ->lockForUpdate()
+                    ->lazyById(self::PAGE_SIZE);
+                $identityCount = 0;
                 $cacheKeys = [];
                 $revocations = $this->counts();
 
                 foreach ($identities as $identity) {
-                    $this->eraseRevocations($identity, $mode, $dryRun, $cacheKeys, $revocations);
+                    $identityCount++;
+                    $this->eraseRevocations($identity, $revocationCutoff, $mode, $dryRun, $cacheKeys, $revocations);
 
                     if (! $dryRun) {
                         $this->eraseIdentity($identity, $mode);
                     }
                 }
 
-                // Derive the subject key even without a durable row: pruning can
-                // race erasure, and a cache may still hold the last cut-off.
+                // Checked after the writes, as a durable logout can warm its entry while they run.
                 $cachedKeys = array_filter(
                     array_unique($cacheKeys),
                     fn (string $cacheKey): bool => $this->cache->has($cacheKey),
                 );
                 $report = new ErasureReport('qiick/laravel-oidc', $mode, $dryRun, [
                     'user_identities' => $mode === self::DELETE
-                        ? $this->counts(deleted: $identities->count())
-                        : $this->counts(anonymised: $identities->count()),
+                        ? $this->counts(deleted: $identityCount)
+                        : $this->counts(anonymised: $identityCount),
                     'oidc_logout_revocations' => $revocations,
                     'cleartext:oidc_logout_revocations.sid' => $this->counts(kept: $unlinkedCount),
                     'cleartext:oidc_logout_revocations.replay_key' => $this->counts(kept: $revocations['kept']),
@@ -148,17 +164,37 @@ final readonly class OidcEraser
      * ({@see OidcLogoutRevocation::scopeCorroboratingSessionsOf()}). The exporter leaves
      * those rows out, because the inference can change once a competing subject's rows are erased.
      *
-     * @param  list<string>  $cacheKeys
+     * The SIDs are read once, before any write, and every read of the ledger, the competing
+     * subjects included, stops at the run's cutoff: on Read Committed a row committed later
+     * would otherwise change the attribution between reads, or between the count and the removal.
+     * The rows are then erased in id-ordered pages.
+     *
+     * @param  mixed  $revocationCutoff  the ledger's highest id when the run started, null for an empty ledger
+     * @param  list<string>  $cacheKeys  every key the person's rows lead to, filtered after the writes
      * @param  StoreCounts  $counts
      */
-    private function eraseRevocations(UserIdentity $identity, string $mode, bool $dryRun, array &$cacheKeys, array &$counts): void
+    private function eraseRevocations(UserIdentity $identity, mixed $revocationCutoff, string $mode, bool $dryRun, array &$cacheKeys, array &$counts): void
     {
+        // shortcut: one unpaged read of the subject's distinct SIDs, so the attribution is one
+        // consistent snapshot inside the erasure (develop read them the same way). Limit: one
+        // subject's distinct SIDs, as strings, are held in memory. Upgrade to a snapshot table
+        // of the attributed SIDs if a subject can reach about 100,000 SIDs.
+        // The corroboration of OidcLogoutRevocation::scopeCorroboratingSessionsOf(), with the cutoff on both sides.
         $sessionIds = OidcLogoutRevocation::query()
-            ->corroboratingSessionsOf($identity->issuer, $identity->subject)
+            ->where('issuer', $identity->issuer)
+            ->where('sub', $identity->subject)
+            ->whereRaw('id <= ?', [$revocationCutoff])
+            ->whereNotExists(OidcLogoutRevocation::query()->from('oidc_logout_revocations as competing')
+                ->whereColumn('competing.issuer', 'oidc_logout_revocations.issuer')
+                ->whereColumn('competing.sid', 'oidc_logout_revocations.sid')
+                ->where('competing.sub', '<>', $identity->subject)
+                ->whereRaw('competing.id <= ?', [$revocationCutoff]))
             ->whereNotNull('sid')
             ->distinct()
             ->get(['sid'])
             ->map(fn (OidcLogoutRevocation $revocation): string => (string) $revocation->sid);
+        // Derive the subject key even without a durable row: pruning can
+        // race erasure, and a cache may still hold the last cut-off.
         $cacheKeys[] = SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject);
 
         foreach ($sessionIds as $sessionId) {
@@ -166,24 +202,28 @@ final readonly class OidcEraser
         }
 
         // Two indexed reads: one query with OR would read, and on MySQL lock, the issuer's whole ledger.
-        $linkedRevocations = OidcLogoutRevocation::query()
+        $this->eraseRevocationRows(OidcLogoutRevocation::query()
             ->where('issuer', $identity->issuer)
             ->where('sub', $identity->subject)
-            ->orderBy('id')
-            ->lockForUpdate()
-            ->get();
+            ->whereRaw('id <= ?', [$revocationCutoff]), $mode, $dryRun, $counts);
 
-        foreach ($sessionIds->chunk(self::LEDGER_BATCH_SIZE) as $sessionIdBatch) {
-            $linkedRevocations = $linkedRevocations->concat(OidcLogoutRevocation::query()
+        foreach ($sessionIds->chunk(self::PAGE_SIZE) as $sessionIdBatch) {
+            $this->eraseRevocationRows(OidcLogoutRevocation::query()
                 ->where('issuer', $identity->issuer)
                 ->whereNull('sub')
-                ->whereIn('sid', $sessionIdBatch)
-                ->orderBy('id')
-                ->lockForUpdate()
-                ->get());
+                ->whereIn('sid', $sessionIdBatch->values()->all())
+                ->whereRaw('id <= ?', [$revocationCutoff]), $mode, $dryRun, $counts);
         }
+    }
 
-        foreach ($linkedRevocations as $revocation) {
+    /**
+     * @param  Builder<OidcLogoutRevocation>  $revocations
+     * @param  StoreCounts  $counts
+     */
+    private function eraseRevocationRows(Builder $revocations, string $mode, bool $dryRun, array &$counts): void
+    {
+        // Erased rows leave the filter, so the next id-ordered page starts after them either way.
+        foreach ($revocations->lockForUpdate()->lazyById(self::PAGE_SIZE) as $revocation) {
             // A front-channel key derives from the SID and is erased with it.
             $hasReplayEvidence = $revocation->channel === LogoutTokenData::BackChannel && $revocation->replay_key !== null;
             $shouldDelete = $mode === self::DELETE && ! $hasReplayEvidence;
@@ -220,12 +260,43 @@ final readonly class OidcEraser
      * because the eraser cannot assign them.
      *
      * Anyone can add session-only rows while front-channel logout is on, so the ledger is
-     * read in batches along the (issuer, sid) index, and the cache in smaller ones.
+     * read in batches along the (issuer, sid) index, and the cache in smaller ones. The
+     * person's distinct issuers are paged too.
      *
-     * @param  array<int, string>  $issuers
+     * @param  Builder<UserIdentity>  $identitiesOfPerson
+     * @param  mixed  $revocationCutoff  the run's cutoff: later ledger rows are not counted
      * @return array{int, int}
      */
-    private function countUnlinkedRevocations(array $issuers): array
+    private function countUnlinkedRevocations(Builder $identitiesOfPerson, mixed $revocationCutoff): array
+    {
+        $rowCount = 0;
+        $cacheCount = 0;
+        $lastIssuer = null;
+
+        do {
+            $issuers = (clone $identitiesOfPerson)
+                ->reorder()
+                ->when($lastIssuer !== null, fn (Builder $query) => $query->where('issuer', '>', $lastIssuer))
+                ->distinct()
+                ->orderBy('issuer')
+                ->limit(self::PAGE_SIZE)
+                ->get(['issuer'])
+                ->map(fn (UserIdentity $identity): string => $identity->issuer);
+            $lastIssuer = $issuers->last();
+            [$pageRowCount, $pageCacheCount] = $this->countUnlinkedRevocationsOfIssuers($issuers->values()->all(), $revocationCutoff);
+            $rowCount += $pageRowCount;
+            $cacheCount += $pageCacheCount;
+        } while ($issuers->count() === self::PAGE_SIZE);
+
+        return [$rowCount, $cacheCount];
+    }
+
+    /**
+     * @param  array<int, string>  $issuers
+     * @param  mixed  $revocationCutoff  the run's cutoff: later ledger rows are not counted
+     * @return array{int, int}
+     */
+    private function countUnlinkedRevocationsOfIssuers(array $issuers, mixed $revocationCutoff): array
     {
         $rowCount = 0;
         $cacheCount = 0;
@@ -236,6 +307,7 @@ final readonly class OidcEraser
             do {
                 $unlinkedSessions = OidcLogoutRevocation::query()->toBase()
                     ->where('issuer', $issuer)
+                    ->whereRaw('id <= ?', [$revocationCutoff])
                     ->whereNotNull('sid')
                     ->when($lastSessionId !== null, fn (QueryBuilder $query) => $query->where('sid', '>', $lastSessionId))
                     ->groupBy('sid')

@@ -12,6 +12,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -32,6 +33,7 @@ use Qiick\Oidc\Services\IdentitySessionService;
 use Qiick\Oidc\Services\OidcLoginService;
 use Qiick\Oidc\Services\RpInitiatedLogoutService;
 use Qiick\Oidc\Services\UserLinkingService;
+use Qiick\Oidc\Tests\Support\CollationMatchUser;
 use Qiick\Oidc\Tests\Support\SoftDeletingUser;
 use Qiick\Oidc\Tests\Support\User;
 
@@ -263,6 +265,66 @@ it('refuses an ambiguous case-insensitive email match', function (): void {
 
     ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => 'ada@example.com'])->assertRedirect('/login');
     expect(UserIdentity::query()->count())->toBe(0);
+});
+
+it('reads case-insensitive email candidates in bounded pages', function (array $storedEmails, ?LoginRefusalReasonEnum $refusal): void {
+    foreach ($storedEmails as $storedEmail) {
+        try {
+            localUser($storedEmail);
+        } catch (UniqueConstraintViolationException) {
+            $this->markTestSkipped('This host schema enforces case-insensitive uniqueness.');
+        }
+    }
+
+    $response = null;
+    $unboundedReads = unboundedReadsOf(['users'], function () use (&$response): void {
+        $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => 'ada@example.com']);
+    });
+
+    expect($unboundedReads)->toBe([]);
+
+    if ($refusal !== null) {
+        assertRefused($response, $refusal);
+
+        return;
+    }
+
+    expect(UserIdentity::query()->sole()->user_id)->toBe(User::query()->sole()->id);
+})->with([
+    'one match' => [['ADA@example.com'], null],
+    'more than one match' => [['Ada@example.com', 'ada@example.com', 'ADA@EXAMPLE.COM'], LoginRefusalReasonEnum::AmbiguousLocalEmail],
+]);
+
+it('finds a second canonical email match past the first page of scoped candidates', function (): void {
+    Config::set('auth.providers.users.model', CollationMatchUser::class);
+    $lowercaseEmail = 'adaexamplecom';
+    $letterCount = strlen($lowercaseEmail);
+    // Every other case spelling of ada@example.com: the LIKE lookup matches them all.
+    $collationMatches = array_map(function (int $mask) use ($lowercaseEmail, $letterCount): array {
+        $letters = implode('', array_map(fn (int $position): string => ($mask >> $position) & 1 ? strtoupper($lowercaseEmail[$position]) : $lowercaseEmail[$position], range(0, $letterCount - 1)));
+
+        return ['name' => 'Collation match', 'email' => substr($letters, 0, 3).'@'.substr($letters, 3, 7).'.'.substr($letters, 10), 'password' => 'not-used'];
+    }, range(1, pageSizeOf(Builder::class, 'lazyById')));
+    localUser('ada@example.com');
+
+    try {
+        foreach (array_chunk($collationMatches, 200) as $collationMatchChunk) {
+            DB::table('users')->insert($collationMatchChunk);
+        }
+
+        localUser('ADA@EXAMPLE.COM');
+    } catch (UniqueConstraintViolationException) {
+        $this->markTestSkipped('This host schema enforces case-insensitive uniqueness.');
+    }
+
+    addJoiningAndOrderingScope($this, CollationMatchUser::class);
+    $response = null;
+    $unboundedReads = unboundedReadsOf(['users'], function () use (&$response): void {
+        $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => 'ada@example.com']);
+    });
+
+    expect($unboundedReads)->toBe([]);
+    assertRefused($response, LoginRefusalReasonEnum::AmbiguousLocalEmail);
 });
 
 it('hydrates only literal matches for a verified email containing LIKE wildcards', function (string $email, bool $isRegistered): void {

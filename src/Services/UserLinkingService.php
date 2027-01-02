@@ -364,32 +364,39 @@ final readonly class UserLinkingService
         $users->where(function (Builder $anySpelling) use ($spellings, $operator): void {
             foreach ($spellings as $spelling) {
                 $pattern = strtr($spelling, ['!' => '!!', '%' => '!%', '_' => '!_']);
-                $anySpelling->orWhere($this->emailColumn, $operator, new Expression("? escape '!'"));
+                // Qualified, as the model's global scopes may join another table with the same column.
+                $anySpelling->orWhere($anySpelling->qualifyColumn($this->emailColumn), $operator, new Expression("? escape '!'"));
                 $anySpelling->getQuery()->addBinding($pattern, 'where');
             }
         });
 
-        $matchingUsers = $users
-            ->get()
-            ->filter(function (Model $candidate) use ($spellings): bool {
-                $candidateEmail = $candidate->getAttribute($this->emailColumn);
+        $matchingUser = null;
 
-                if (! is_string($candidateEmail) || ! Str::contains($candidateEmail, '@')) {
-                    return false;
-                }
+        // Id-ordered pages, stopping at the second canonical match: a legacy user table
+        // without normalised uniqueness can hold many rows the collation matches.
+        foreach (UserIdentity::lazyUsersByKey($users) as $candidate) {
+            $candidateEmail = $candidate->getAttribute($this->emailColumn);
 
-                $localPart = strtolower(Str::beforeLast($candidateEmail, '@'));
-                $domain = mb_strtolower(Str::afterLast($candidateEmail, '@'));
+            if (! is_string($candidateEmail) || ! Str::contains($candidateEmail, '@')) {
+                continue;
+            }
 
-                return in_array($localPart.'@'.$domain, $spellings, true);
-            });
+            $localPart = strtolower(Str::beforeLast($candidateEmail, '@'));
+            $domain = mb_strtolower(Str::afterLast($candidateEmail, '@'));
 
-        if ($matchingUsers->count() > 1) {
-            throw new LoginRefusedException(LoginRefusalReasonEnum::AmbiguousLocalEmail);
+            if (! in_array($localPart.'@'.$domain, $spellings, true)) {
+                continue;
+            }
+
+            if ($matchingUser !== null) {
+                throw new LoginRefusedException(LoginRefusalReasonEnum::AmbiguousLocalEmail);
+            }
+
+            $matchingUser = $candidate;
         }
 
         /** @var (Model&Authenticatable)|null */
-        return $matchingUsers->first();
+        return $matchingUser;
     }
 
     /**
