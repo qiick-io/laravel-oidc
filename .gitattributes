@@ -1,4 +1,4 @@
-# Dist archives include runtime files, Boost resources, licensing and release
+# Dist archives include runtime files, Boost resources, licensing, release and security
 # guidance. Contributor tooling, tests and standards stay in the Git checkout.
 
 /.cursor                export-ignore
@@ -9,7 +9,6 @@
 /AGENTS.md              export-ignore
 /CLAUDE.md              export-ignore
 /CONTRIBUTING.md        export-ignore
-/SECURITY.md            export-ignore
 /composer.lock          export-ignore
 /conformance            export-ignore
 /context7.json          export-ignore
