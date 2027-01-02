@@ -27,7 +27,6 @@ use Qiick\Oidc\Laravel\OidcServiceProvider;
 use Qiick\Oidc\Models\OidcLogoutRevocation;
 use Qiick\Oidc\Models\UserIdentity;
 use Qiick\Oidc\Repositories\ConfigProviderConfigurationRepository;
-use Qiick\Oidc\Services\Concerns\PagesUsersByKeyTrait;
 use Qiick\Oidc\Services\DiscoveryService;
 use Qiick\Oidc\Services\FortifySecondFactorChallengeService;
 use Qiick\Oidc\Services\IdentityProviderHttpService;
@@ -55,8 +54,6 @@ use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
  */
 final class ConfigureOidcCommand extends Command
 {
-    use PagesUsersByKeyTrait;
-
     protected $signature = 'oidc:configure
         {--issuer= : Issuer URL, exactly as the IdP publishes it}
         {--client-id= : Client id registered at the IdP}
@@ -546,7 +543,7 @@ final class ConfigureOidcCommand extends Command
         }
 
         // Pages by the qualified key, stopping at the first qualifying account: a cursor can buffer every user on MySQL.
-        foreach (self::lazyUsersByKey(UserIdentity::userModel()::query()) as $user) {
+        foreach (UserIdentity::lazyUsersByKey(UserIdentity::userModel()::query()) as $user) {
             if ($user instanceof Authenticatable && $breakGlassPolicy->isBreakGlassAccount($user)) {
                 $this->record('break-glass', 'ok', 'At least one break-glass account can still sign in with a password.');
 
