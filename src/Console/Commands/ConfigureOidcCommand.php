@@ -64,9 +64,6 @@ final class ConfigureOidcCommand extends Command
     protected $description = 'Check the OpenID Connect setup against the IdP and print the URIs to register there';
 
     /** Only the names are needed: the package requires neither illuminate/session nor laravel/sanctum. */
-    /** Users per query in the break-glass scan. */
-    private const int USER_PAGE_SIZE = 1000;
-
     private const array SESSION_MIDDLEWARE = [
         'Illuminate\Session\Middleware\StartSession',
         'Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful',
@@ -546,7 +543,7 @@ final class ConfigureOidcCommand extends Command
         }
 
         // Id-ordered pages, stopping at the first qualifying account: a cursor can buffer every user on MySQL.
-        foreach (UserIdentity::userModel()::query()->lazyById(self::USER_PAGE_SIZE) as $user) {
+        foreach (UserIdentity::userModel()::query()->lazyById() as $user) {
             if ($user instanceof Authenticatable && $breakGlassPolicy->isBreakGlassAccount($user)) {
                 $this->record('break-glass', 'ok', 'At least one break-glass account can still sign in with a password.');
 

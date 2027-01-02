@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Factory as HttpFactory;
 use Illuminate\Routing\RouteCollection;
@@ -13,7 +14,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
-use Qiick\Oidc\Console\Commands\ConfigureOidcCommand;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
@@ -803,7 +803,7 @@ it('finds a break-glass account past the first page of users without reading eve
     Config::set('auth.providers.users.model', UserWithRoles::class);
     FakeIdentityProvider::fake(configOverrides: ['sso_only' => true]);
     UserWithRoles::$rolesByEmail = ['owner@example.com' => ['super-admin']];
-    seedUsers(pageSizeOf(ConfigureOidcCommand::class, 'USER_PAGE_SIZE'));
+    seedUsers(pageSizeOf(Builder::class, 'lazyById'));
     UserWithRoles::query()->forceCreate([
         'name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x',
         'two_factor_secret' => 'secret', 'two_factor_confirmed_at' => Date::now(),

@@ -217,10 +217,13 @@ function accidentalOutputsOf(object $value): array
 
 /**
  * The internal page size of a class, so a test can seed one row past a page.
+ * With Builder::class and 'lazyById', Laravel's default page size.
  */
 function pageSizeOf(string $class, string $constant): int
 {
-    $pageSize = (new ReflectionClassConstant($class, $constant))->getValue();
+    $pageSize = method_exists($class, $constant)
+        ? (new ReflectionMethod($class, $constant))->getParameters()[0]->getDefaultValue()
+        : (new ReflectionClassConstant($class, $constant))->getValue();
 
     return is_int($pageSize) ? $pageSize : throw new LogicException("{$class}::{$constant} is not an integer.");
 }

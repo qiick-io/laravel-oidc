@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\AsStringable;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\RouteCollection;
@@ -185,7 +186,7 @@ it('requires the second factor as configured', function (bool $isRequired): void
 })->with(['required' => true, 'not required' => false]);
 
 it('finds an enrolled user past the first page without reading every user at once', function (bool $isEnrolledUserSeeded): void {
-    seedUsers(pageSizeOf(FortifySecondFactorChallengeService::class, 'USER_PAGE_SIZE'), ['two_factor_secret' => 'unconfirmed-secret']);
+    seedUsers(pageSizeOf(Builder::class, 'lazyById'), ['two_factor_secret' => 'unconfirmed-secret']);
 
     if ($isEnrolledUserSeeded) {
         userWithTwoFactor(['two_factor_secret' => 'totp-secret', 'two_factor_confirmed_at' => Date::now()]);

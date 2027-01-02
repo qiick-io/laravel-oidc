@@ -104,7 +104,8 @@ final readonly class OidcEraser
                 // (committed batches would need the resume rules of the fleet erasure contract). The
                 // bound keeps the rows the single locking read used to take: none created after this point.
                 $identities = (clone $identitiesOfPerson)
-                    ->where('id', '<=', self::lastId(UserIdentity::query()->max('id')))
+                    // No maximum (an empty table) compares as NULL and matches nothing, as no row existed.
+                    ->whereRaw('id <= ?', [UserIdentity::query()->max('id')])
                     ->lockForUpdate()
                     ->lazyById(self::PAGE_SIZE);
                 $identityCount = 0;
@@ -120,7 +121,8 @@ final readonly class OidcEraser
                     }
                 }
 
-                $cachedKeys = array_values(array_unique($cacheKeys));
+                // Unique already: one subject per identity, and a corroborated SID has exactly one subject.
+                $cachedKeys = $cacheKeys;
                 $report = new ErasureReport('qiick/laravel-oidc', $mode, $dryRun, [
                     'user_identities' => $mode === self::DELETE
                         ? $this->counts(deleted: $identityCount)
@@ -165,22 +167,21 @@ final readonly class OidcEraser
      */
     private function eraseRevocations(UserIdentity $identity, string $mode, bool $dryRun, array &$cacheKeys, array &$counts): void
     {
-        $lastRevocationId = self::lastId(OidcLogoutRevocation::query()->max('id'));
+        $lastRevocationId = OidcLogoutRevocation::query()->max('id');
         $this->collectCachedKey(SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject), $cacheKeys);
         $lastSessionId = null;
 
         do {
             $sessionIds = OidcLogoutRevocation::query()
                 ->corroboratingSessionsOf($identity->issuer, $identity->subject)
-                ->toBase()
                 ->whereNotNull('sid')
-                ->where('id', '<=', $lastRevocationId)
-                ->when($lastSessionId !== null, fn (QueryBuilder $query) => $query->where('sid', '>', $lastSessionId))
+                ->whereRaw('id <= ?', [$lastRevocationId])
+                ->when($lastSessionId !== null, fn (Builder $query) => $query->where('sid', '>', $lastSessionId))
                 ->distinct()
                 ->orderBy('sid')
                 ->limit(self::PAGE_SIZE)
-                ->pluck('sid')
-                ->map(fn (mixed $sessionId): string => is_scalar($sessionId) ? (string) $sessionId : '');
+                ->get(['sid'])
+                ->map(fn (OidcLogoutRevocation $revocation): string => (string) $revocation->sid);
             $lastSessionId = $sessionIds->last();
 
             foreach ($sessionIds as $sessionId) {
@@ -193,14 +194,14 @@ final readonly class OidcEraser
                     ->where('issuer', $identity->issuer)
                     ->whereNull('sub')
                     ->whereIn('sid', $sessionIds->all())
-                    ->where('id', '<=', $lastRevocationId), $mode, $dryRun, $counts);
+                    ->whereRaw('id <= ?', [$lastRevocationId]), $mode, $dryRun, $counts);
             }
         } while ($sessionIds->count() === self::PAGE_SIZE);
 
         $this->eraseRevocationRows(OidcLogoutRevocation::query()
             ->where('issuer', $identity->issuer)
             ->where('sub', $identity->subject)
-            ->where('id', '<=', $lastRevocationId), $mode, $dryRun, $counts);
+            ->whereRaw('id <= ?', [$lastRevocationId]), $mode, $dryRun, $counts);
     }
 
     /**
@@ -274,14 +275,14 @@ final readonly class OidcEraser
         $lastIssuer = null;
 
         do {
-            $issuers = (clone $identitiesOfPerson)->toBase()
+            $issuers = (clone $identitiesOfPerson)
                 ->reorder()
-                ->when($lastIssuer !== null, fn (QueryBuilder $query) => $query->where('issuer', '>', $lastIssuer))
+                ->when($lastIssuer !== null, fn (Builder $query) => $query->where('issuer', '>', $lastIssuer))
                 ->distinct()
                 ->orderBy('issuer')
                 ->limit(self::PAGE_SIZE)
-                ->pluck('issuer')
-                ->map(fn (mixed $issuer): string => is_scalar($issuer) ? (string) $issuer : '');
+                ->get(['issuer'])
+                ->map(fn (UserIdentity $identity): string => $identity->issuer);
             $lastIssuer = $issuers->last();
             [$pageRowCount, $pageCacheCount] = $this->countUnlinkedRevocationsOfIssuers($issuers->values()->all());
             $rowCount += $pageRowCount;
@@ -390,12 +391,6 @@ final readonly class OidcEraser
                 throw new InvalidArgumentException('OIDC erasure public IDs must be UUIDs.');
             }
         }
-    }
-
-    private static function lastId(mixed $maximum): int
-    {
-        // An empty table has no maximum; every id is then above the bound, as no row existed.
-        return is_numeric($maximum) ? (int) $maximum : 0;
     }
 
     /** @return StoreCounts */
