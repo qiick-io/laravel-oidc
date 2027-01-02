@@ -153,12 +153,20 @@ class UserIdentity extends Model
      */
     public static function lazyUsersByKey(Builder $users): LazyCollection
     {
-        // The global scopes are applied first and keep their filters; their own order goes,
-        // because any order ahead of the key makes key pages skip or repeat rows.
-        $scopedUsers = $users->applyScopes()->withoutGlobalScopes()->reorder();
+        // The global scopes are applied first and keep their filters.
+        $scopedUsers = $users->applyScopes()->withoutGlobalScopes();
+        $scopedQuery = $scopedUsers->getQuery();
+
+        // A scope that limits the set decides its membership through its own order: the query
+        // stays as it is, bounded by that limit, because key pages would change which rows it selects.
+        if ($scopedQuery->limit !== null || $scopedQuery->offset !== null) {
+            return $users->cursor();
+        }
+
         $model = $scopedUsers->getModel();
 
-        // Qualified: a scope may join another table that has a column of the same name.
-        return $scopedUsers->lazyById(column: $model->getQualifiedKeyName(), alias: $model->getKeyName());
+        // Otherwise the scopes' own order goes, because any order ahead of the key makes key pages
+        // skip or repeat rows. Qualified: a scope may join another table with a column of the same name.
+        return $scopedUsers->reorder()->lazyById(column: $model->getQualifiedKeyName(), alias: $model->getKeyName());
     }
 }

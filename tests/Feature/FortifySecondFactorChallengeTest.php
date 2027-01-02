@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\AsStringable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Routing\RouteCollection;
 use Illuminate\Support\Facades\Config;
@@ -201,3 +202,13 @@ it('finds an enrolled user past the first page of scoped users without reading e
     expect($unboundedReads)->toBe([])
         ->and($hasEnrollment)->toBe($isEnrolledUserSeeded);
 })->with(['enrolled user on the second page' => true, 'no enrolled user' => false]);
+
+it('keeps a scope that limits the users as it is instead of paging it', function (): void {
+    userWithTwoFactor(['two_factor_secret' => 'totp-secret', 'two_factor_confirmed_at' => Date::now()]);
+    UserWithTwoFactor::query()->forceCreate(['name' => 'Grace', 'email' => 'grace@example.com', 'password' => 'not-used', 'two_factor_secret' => 'unconfirmed-secret']);
+    // The scope selects only the newest user, who has no confirmed second factor.
+    UserWithTwoFactor::addGlobalScope('newest-only', fn (Builder $query) => $query->orderByDesc('users.id')->limit(1));
+    $this->beforeApplicationDestroyed(fn () => Model::clearBootedModels());
+
+    expect(fortifyChallengeService()->hasAvailableEnrollment(UserWithTwoFactor::class, null))->toBeFalse();
+});
