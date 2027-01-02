@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Dom\HTMLDocument;
 use GuzzleHttp\Client;
 use GuzzleHttp\Cookie\CookieJar;
 use GuzzleHttp\Cookie\SetCookie;
@@ -222,13 +223,7 @@ function absoluteSignaculumUrl(string $location, string $currentUrl): string
 }
 
 /**
- * Follow Signaculum redirects until the app callback, the registered
- * post-logout URI, or a non-redirect response.
- *
- * The post-logout URI is `http://localhost/` and nothing listens on :80 in CI,
- * so following that Location is a ConnectException, not a signal. Stop when the
- * Location is that URI (with or without a trailing slash), the same way the
- * Keycloak and Zitadel suites only assert the Location header.
+ * Follow Signaculum redirects until the app callback or a non-redirect response.
  *
  * @return array{status: int, location: string, body: string, final_url: string}
  */
@@ -253,16 +248,6 @@ function followSignaculumRedirects(Client $browser, string $url, int $maximumHop
         $absoluteLocation = absoluteSignaculumUrl($location, $currentUrl);
 
         if (str_starts_with($absoluteLocation, 'http://localhost/auth/oidc/callback')) {
-            return [
-                'status' => $status,
-                'location' => $absoluteLocation,
-                'body' => (string) $response->getBody(),
-                'final_url' => $currentUrl,
-            ];
-        }
-
-        // Registered post_logout_redirect_uri — do not GET localhost:80.
-        if ($absoluteLocation === 'http://localhost' || $absoluteLocation === 'http://localhost/') {
             return [
                 'status' => $status,
                 'location' => $absoluteLocation,
@@ -467,10 +452,18 @@ it('ends the Signaculum session through RP-initiated logout and consumes a back-
 
     $endSessionUrl = (string) app(RpInitiatedLogoutService::class)->endSessionUrl(session()->driver());
 
-    $logoutResponse = followSignaculumRedirects($browser, $endSessionUrl);
-    $postLogoutLocation = $logoutResponse['location'] !== '' ? $logoutResponse['location'] : $logoutResponse['final_url'];
+    $logoutResponse = $browser->get($endSessionUrl);
+    expect($logoutResponse->getStatusCode())->toBe(200);
 
-    expect($postLogoutLocation)->toMatch('#^http://localhost/?$#');
+    // Signaculum clears its Inertia history before the browser continues to the RP.
+    $logoutDocument = HTMLDocument::createFromString((string) $logoutResponse->getBody(), LIBXML_NOERROR);
+    $pageData = $logoutDocument->querySelector('script[data-page="app"][type="application/json"]')?->textContent;
+    expect($pageData)->toBeString();
+
+    $logoutPage = json_decode($pageData, true, flags: JSON_THROW_ON_ERROR);
+    expect($logoutPage['component'])->toBe('oauth/frontchannel-logout')
+        ->and($logoutPage['clearHistory'])->toBeTrue()
+        ->and($logoutPage['props']['continueUrl'])->toBe('http://localhost/');
 
     $deadline = time() + 20;
 
@@ -487,16 +480,13 @@ it('ends the Signaculum session through RP-initiated logout and consumes a back-
 
     $this->get('/probe')->assertSeeText('guest');
 
-    $freshCookies = new CookieJar;
-    $freshBrowser = signaculumBrowser($freshCookies);
     $afterIdpLogout = followSignaculumRedirects(
-        $freshBrowser,
+        $browser,
         (string) $this->get('/auth/oidc/redirect')->headers->get('Location'),
     );
 
-    $requiresLogin = preg_match('/login|Log in|email/i', $afterIdpLogout['final_url'].' '.$afterIdpLogout['location'].' '.$afterIdpLogout['body']) === 1;
-
-    expect($requiresLogin)->toBeTrue("Signaculum did not require a fresh login (HTTP {$afterIdpLogout['status']}).");
+    expect($afterIdpLogout['status'])->toBe(200)
+        ->and(parse_url($afterIdpLogout['final_url'], PHP_URL_PATH))->toBe('/login');
 });
 
 it('passes oidc:configure against Signaculum', function (): void {
