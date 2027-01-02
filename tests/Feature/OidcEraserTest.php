@@ -229,3 +229,68 @@ it('counts unattributable sessions across batches without a cache call or a quer
         ->and($cacheEvents)->toBeLessThan(10)
         ->and(count(DB::getQueryLog()))->toBeLessThan(15);
 });
+
+it('erases the same rows across page boundaries, and no query reads the whole set', function (string $mode, bool $dryRun): void {
+    $pageSize = pageSizeOf(OidcEraser::class, 'PAGE_SIZE');
+    $issuer = 'https://paged.example.test';
+    $user = localUser();
+
+    // One identity per issuer: the schema allows one link per user, issuer and provider.
+    foreach (range(1, $pageSize + 1) as $index) {
+        linkIdentity($user, "paged-subject-{$index}", $index === 1 ? $issuer : "https://paged-{$index}.example.test");
+    }
+
+    $otherIdentity = linkIdentity(localUser('other-paged@example.test'), 'other-paged-subject', $issuer);
+    $now = Date::now('UTC');
+    $revocation = fn (?string $subject, ?string $sessionId, ?string $replayKey = null): array => [
+        'issuer' => $issuer, 'sub' => $subject, 'sid' => $sessionId, 'replay_key' => $replayKey, 'channel' => LogoutTokenData::BackChannel,
+        'received_at' => $now, 'expires_at' => $now->addHour(), 'created_at' => $now, 'updated_at' => $now,
+    ];
+    $revocations = [];
+
+    // One corroborating subject row and one session-only row per SID: both sets pass a page.
+    foreach (range(1, $pageSize + 1) as $index) {
+        $revocations[] = $revocation('paged-subject-1', "paged-sid-{$index}");
+        $revocations[] = $revocation(null, "paged-sid-{$index}");
+    }
+
+    $revocations[] = $revocation('paged-subject-1', null, 'paged-replay-digest');
+    $revocations[] = $revocation($otherIdentity->subject, 'other-sid');
+    $revocations[] = $revocation(null, 'other-sid');
+
+    foreach (array_chunk($revocations, 200) as $revocationChunk) {
+        DB::table('oidc_logout_revocations')->insert($revocationChunk);
+    }
+
+    $before = OidcLogoutRevocation::query()->count();
+    $report = null;
+    $unboundedReads = unboundedReadsOf(['user_identities', 'oidc_logout_revocations'], function () use ($user, $mode, $dryRun, &$report): void {
+        $report = app(OidcEraser::class)->erase((string) $user->id, (string) Str::uuid(), $mode, dryRun: $dryRun);
+    });
+    $rowCount = 2 * ($pageSize + 1);
+
+    expect($unboundedReads)->toBe([])
+        ->and($report->stores['user_identities'])->toBe($mode === OidcEraser::DELETE
+            ? ['deleted' => $pageSize + 1, 'anonymised' => 0, 'kept' => 0, 'reason' => null]
+            : ['deleted' => 0, 'anonymised' => $pageSize + 1, 'kept' => 0, 'reason' => null])
+        ->and($report->stores['oidc_logout_revocations'])->toBe($mode === OidcEraser::DELETE
+            ? ['deleted' => $rowCount, 'anonymised' => 1, 'kept' => 1, 'reason' => 'security_log']
+            : ['deleted' => 0, 'anonymised' => $rowCount + 1, 'kept' => 1, 'reason' => 'security_log']);
+
+    if ($dryRun) {
+        expect(OidcLogoutRevocation::query()->count())->toBe($before)
+            ->and(UserIdentity::query()->where('user_id', $user->id)->count())->toBe($pageSize + 1);
+
+        return;
+    }
+
+    expect(OidcLogoutRevocation::query()->where('sid', 'like', 'paged-sid-%')->orWhere('sub', 'paged-subject-1')->count())->toBe(0)
+        ->and(OidcLogoutRevocation::query()->where('sid', 'other-sid')->count())->toBe(2)
+        ->and(OidcLogoutRevocation::query()->count())->toBe($mode === OidcEraser::DELETE ? 3 : $before)
+        ->and(UserIdentity::query()->where('user_id', $user->id)->count())->toBe(0)
+        ->and(UserIdentity::query()->whereKey($otherIdentity->id)->value('subject'))->toBe('other-paged-subject');
+})->with([
+    'delete' => [OidcEraser::DELETE, false],
+    'anonymise' => [OidcEraser::ANONYMISE, false],
+    'dry run' => [OidcEraser::DELETE, true],
+]);

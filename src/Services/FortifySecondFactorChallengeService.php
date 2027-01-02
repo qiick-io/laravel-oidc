@@ -21,6 +21,9 @@ use Symfony\Component\HttpFoundation\Response;
  */
 final readonly class FortifySecondFactorChallengeService implements SecondFactorChallengeContract
 {
+    /** Users per query in the enrolment scan of the deploy check. */
+    private const int USER_PAGE_SIZE = 1000;
+
     use ChecksTwoFactorSecretTrait;
 
     /**
@@ -69,7 +72,8 @@ final readonly class FortifySecondFactorChallengeService implements SecondFactor
             return false;
         }
 
-        return $userModel::query()->whereNotNull('two_factor_secret')->cursor()->contains(
+        // Id-ordered pages, stopping at the first match: a cursor can buffer every enrolled user on MySQL.
+        return $userModel::query()->whereNotNull('two_factor_secret')->lazyById(self::USER_PAGE_SIZE)->contains(
             fn (Model $user): bool => ($activeColumn === null || $user->getAttribute($activeColumn))
                 && $this->hasConfirmedFortifySecondFactor($user),
         );

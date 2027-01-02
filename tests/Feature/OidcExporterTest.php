@@ -287,3 +287,47 @@ it('returns empty stores for a person with no OIDC data', function (): void {
             'oidc_logout_revocations' => ['basis' => 'observed', 'rows' => []],
         ]);
 });
+
+it('exports the same rows in the same order across page boundaries, and no query reads the whole set', function (): void {
+    $pageSize = pageSizeOf(OidcExporter::class, 'PAGE_SIZE');
+    $issuer = 'https://paged.example.test';
+    $user = localUser();
+
+    // One identity per issuer: the schema allows one link per user, issuer and provider.
+    foreach (range(1, $pageSize + 1) as $index) {
+        linkIdentity($user, "paged-subject-{$index}", $index === 1 ? $issuer : "https://paged-{$index}.example.test");
+    }
+
+    $unownedIdentity = UserIdentity::query()->create(['issuer' => $issuer, 'subject' => 'unowned-subject']);
+    $foreignIdentity = linkIdentity(localUser('other-paged@example.test'), 'foreign-subject', $issuer);
+    $publicIds = [$unownedIdentity->public_id, $foreignIdentity->public_id];
+    $now = Carbon::now('UTC');
+    $revocations = [];
+
+    // Two identities' rows alternate, so their pages must merge back into one id order.
+    foreach (range(1, $pageSize + 1) as $index) {
+        foreach (['paged-subject-1', 'unowned-subject', 'foreign-subject'] as $subject) {
+            $revocations[] = ['issuer' => $issuer, 'sub' => $subject, 'sid' => null, 'jti' => "{$subject}-{$index}", 'received_at' => $now, 'expires_at' => $now, 'created_at' => $now, 'updated_at' => $now];
+        }
+    }
+
+    foreach (array_chunk($revocations, 200) as $revocationChunk) {
+        DB::table('oidc_logout_revocations')->insert($revocationChunk);
+    }
+
+    // The previous single reads, as the reference.
+    $expectedIdentities = UserIdentity::query()->where('user_id', $user->id)->orWhere(fn ($query) => $query->whereIn('public_id', $publicIds)->whereNull('user_id'))->orderBy('id')->get();
+    $expectedJtis = OidcLogoutRevocation::query()->orderBy('id')->get()
+        ->filter(fn (OidcLogoutRevocation $revocation): bool => $expectedIdentities->contains(fn (UserIdentity $identity): bool => $identity->issuer === $revocation->issuer && $identity->subject === $revocation->sub))
+        ->pluck('jti')->all();
+    $export = null;
+    $unboundedReads = unboundedReadsOf(['user_identities', 'oidc_logout_revocations'], function () use ($user, $publicIds, &$export): void {
+        $export = app(OidcExporter::class)->export((string) $user->id, (string) Str::uuid(), $publicIds);
+    });
+
+    expect($unboundedReads)->toBe([])
+        ->and(array_column($export['user_identities']['rows'], 'public_id'))->toBe($expectedIdentities->pluck('public_id')->all())
+        ->and(count($export['user_identities']['rows']))->toBe($pageSize + 2)
+        ->and(array_column($export['oidc_logout_revocations']['rows'], 'jti'))->toBe($expectedJtis)
+        ->and(count($expectedJtis))->toBe(2 * ($pageSize + 1));
+});

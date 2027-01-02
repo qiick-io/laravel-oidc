@@ -265,6 +265,34 @@ it('refuses an ambiguous case-insensitive email match', function (): void {
     expect(UserIdentity::query()->count())->toBe(0);
 });
 
+it('reads case-insensitive email candidates in bounded pages', function (array $storedEmails, ?LoginRefusalReasonEnum $refusal): void {
+    foreach ($storedEmails as $storedEmail) {
+        try {
+            localUser($storedEmail);
+        } catch (UniqueConstraintViolationException) {
+            $this->markTestSkipped('This host schema enforces case-insensitive uniqueness.');
+        }
+    }
+
+    $response = null;
+    $unboundedReads = unboundedReadsOf(['users'], function () use (&$response): void {
+        $response = ssoLogin($this, fakeProvider(['auto_link' => true]), ['email' => 'ada@example.com']);
+    });
+
+    expect($unboundedReads)->toBe([]);
+
+    if ($refusal !== null) {
+        assertRefused($response, $refusal);
+
+        return;
+    }
+
+    expect(UserIdentity::query()->sole()->user_id)->toBe(User::query()->sole()->id);
+})->with([
+    'one match' => [['ADA@example.com'], null],
+    'more than one match' => [['Ada@example.com', 'ada@example.com', 'ADA@EXAMPLE.COM'], LoginRefusalReasonEnum::AmbiguousLocalEmail],
+]);
+
 it('hydrates only literal matches for a verified email containing LIKE wildcards', function (string $email, bool $isRegistered): void {
     localUser('sso.user@example.com');
     localUser('ab@example.com');

@@ -183,3 +183,19 @@ it('has nothing to challenge when the app has no two-factor challenge route', fu
 it('requires the second factor as configured', function (bool $isRequired): void {
     expect((new FortifySecondFactorChallengeService($isRequired))->isRequired(userWithTwoFactor([])))->toBe($isRequired);
 })->with(['required' => true, 'not required' => false]);
+
+it('finds an enrolled user past the first page without reading every user at once', function (bool $isEnrolledUserSeeded): void {
+    seedUsers(pageSizeOf(FortifySecondFactorChallengeService::class, 'USER_PAGE_SIZE'), ['two_factor_secret' => 'unconfirmed-secret']);
+
+    if ($isEnrolledUserSeeded) {
+        userWithTwoFactor(['two_factor_secret' => 'totp-secret', 'two_factor_confirmed_at' => Date::now()]);
+    }
+
+    $hasEnrollment = null;
+    $unboundedReads = unboundedReadsOf(['users'], function () use (&$hasEnrollment): void {
+        $hasEnrollment = fortifyChallengeService()->hasAvailableEnrollment(UserWithTwoFactor::class, null);
+    });
+
+    expect($unboundedReads)->toBe([])
+        ->and($hasEnrollment)->toBe($isEnrolledUserSeeded);
+})->with(['enrolled user on the second page' => true, 'no enrolled user' => false]);

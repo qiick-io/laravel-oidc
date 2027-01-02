@@ -13,6 +13,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
+use Qiick\Oidc\Console\Commands\ConfigureOidcCommand;
 use Qiick\Oidc\Contracts\ProviderConfigurationRepositoryContract;
 use Qiick\Oidc\Contracts\SecondFactorChallengeContract;
 use Qiick\Oidc\Http\Middleware\EnsureOidcSessionIsActiveMiddleware;
@@ -793,3 +794,26 @@ it('fails for a post-logout URI that is not a web address', function (string $po
     'no host' => ['https:/bye', true],
     'web address' => ['https://app.example.com/bye', false],
 ]);
+
+it('finds a break-glass account past the first page of users without reading every user at once', function (): void {
+    Schema::table('users', function (Blueprint $table): void {
+        $table->text('two_factor_secret')->nullable();
+        $table->timestamp('two_factor_confirmed_at')->nullable();
+    });
+    Config::set('auth.providers.users.model', UserWithRoles::class);
+    FakeIdentityProvider::fake(configOverrides: ['sso_only' => true]);
+    UserWithRoles::$rolesByEmail = ['owner@example.com' => ['super-admin']];
+    seedUsers(pageSizeOf(ConfigureOidcCommand::class, 'USER_PAGE_SIZE'));
+    UserWithRoles::query()->forceCreate([
+        'name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x',
+        'two_factor_secret' => 'secret', 'two_factor_confirmed_at' => Date::now(),
+    ]);
+    $report = [];
+
+    $unboundedReads = unboundedReadsOf(['users'], function () use (&$report): void {
+        [, $report] = configureOidc();
+    });
+
+    expect($unboundedReads)->toBe([])
+        ->and(statusesByCheck($report)['break-glass'])->toBe('ok');
+});

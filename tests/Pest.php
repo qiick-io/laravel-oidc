@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Session\Session;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
 use Illuminate\Session\Store;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Testing\TestResponse;
@@ -211,4 +213,49 @@ function accidentalOutputsOf(object $value): array
         'log' => (new JsonFormatter)->format(new LogRecord(new DateTimeImmutable, 'test', Level::Warning, 'Context', ['value' => $value])),
         'trace' => $trace,
     ];
+}
+
+/**
+ * The internal page size of a class, so a test can seed one row past a page.
+ */
+function pageSizeOf(string $class, string $constant): int
+{
+    $pageSize = (new ReflectionClassConstant($class, $constant))->getValue();
+
+    return is_int($pageSize) ? $pageSize : throw new LogicException("{$class}::{$constant} is not an integer.");
+}
+
+/**
+ * Records every statement of the callback and returns the reads of the given
+ * tables that are neither a bounded page (LIMIT) nor an aggregate (MAX, COUNT).
+ *
+ * @param  list<string>  $tables
+ * @return list<string>
+ */
+function unboundedReadsOf(array $tables, Closure $callback): array
+{
+    $statements = [];
+    DB::listen(function (QueryExecuted $query) use (&$statements): void {
+        $statements[] = strtolower($query->sql);
+    });
+    $callback();
+
+    return array_values(array_filter($statements, fn (string $statement): bool => str_starts_with(ltrim($statement), 'select')
+        && array_filter($tables, fn (string $table): bool => preg_match('/from ["`]?'.preg_quote($table, '/').'["`]?/', $statement) === 1) !== []
+        && ! str_contains($statement, ' limit ')
+        && preg_match('/^select (max|count)\(/', ltrim($statement)) !== 1));
+}
+
+/**
+ * Inserts users in bulk: a page-boundary test needs more rows than Eloquent creates quickly.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function seedUsers(int $count, array $attributes = []): void
+{
+    $users = array_map(fn (int $index): array => ['name' => "User {$index}", 'email' => "user-{$index}@example.test", 'password' => 'not-used', ...$attributes], range(1, $count));
+
+    foreach (array_chunk($users, 200) as $userChunk) {
+        DB::table('users')->insert($userChunk);
+    }
 }

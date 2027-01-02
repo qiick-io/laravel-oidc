@@ -33,6 +33,9 @@ use SensitiveParameter;
  * They are counters, not stores with rows: the cache holds only digests keyed
  * by hashes, and the cleartext columns are in the two stores exported here.
  *
+ * The stores are read in id-ordered pages; the returned array still holds
+ * every row, because one array is the export contract.
+ *
  * It writes nothing and logs nothing. Internal bigint ids (`id`, `user_id`)
  * and the logout `replay_key` digest stay out: the first never leave the
  * database, the second is a token hash. Every value is a JSON-encodable
@@ -45,6 +48,9 @@ use SensitiveParameter;
  */
 final readonly class OidcExporter
 {
+    /** Rows per query: a person's identities and logout history are read in id-ordered pages. */
+    private const int PAGE_SIZE = 500;
+
     /**
      * @param  list<string>  $publicIds  identity public ids, the same trust boundary as the eraser's
      * @return array{user_identities: ExportStore, oidc_logout_revocations: ExportStore}
@@ -64,6 +70,9 @@ final readonly class OidcExporter
             throw new OrganisationScopeUnsupportedException('OIDC identity export is global.');
         }
 
+        $identityRows = [];
+        $revocationRows = [];
+
         try {
             $identities = UserIdentity::query()
                 ->where(function (Builder $query) use ($userId, $publicIds): void {
@@ -71,15 +80,23 @@ final readonly class OidcExporter
                         $query->whereIn('public_id', $publicIds)->whereNull('user_id');
                     });
                 })
-                ->orderBy('id')
-                ->get();
-            $revocations = $identities
-                ->flatMap(fn (UserIdentity $identity) => OidcLogoutRevocation::query()->where('issuer', $identity->issuer)->where('sub', $identity->subject)->get())
-                ->sortBy('id');
+                ->lazyById(self::PAGE_SIZE);
+
+            foreach ($identities as $identity) {
+                $identityRows[] = self::identityRow($identity);
+                $revocations = OidcLogoutRevocation::query()->where('issuer', $identity->issuer)->where('sub', $identity->subject)->lazyById(self::PAGE_SIZE);
+
+                foreach ($revocations as $revocation) {
+                    // Keyed by id: the rows of all identities come out in one id order, as before.
+                    $revocationRows[$revocation->id] = self::revocationRow($revocation);
+                }
+            }
         } catch (PDOException) {
             // QueryException and DeadlockException (inside a caller transaction) include interpolated bindings, including subject IDs.
             throw new RuntimeException('OIDC export database operation failed.');
         }
+
+        ksort($revocationRows);
 
         return [
             // The link the person made by signing in, what their IdP released and
@@ -87,42 +104,58 @@ final readonly class OidcExporter
             // that mixes both takes the conservative floor, 'observed' (F37).
             'user_identities' => [
                 'basis' => 'observed',
-                'rows' => array_values($identities->map(fn (UserIdentity $identity): array => [
-                    'public_id' => $identity->public_id,
-                    'issuer' => $identity->issuer,
-                    'provider_key' => $identity->provider_key,
-                    'subject' => $identity->subject,
-                    'subject_type' => $identity->subject_type,
-                    'link_method' => $identity->link_method,
-                    'email_at_link' => $identity->email_at_link,
-                    'email_verified_at_link' => $identity->email_verified_at_link,
-                    'preferred_username_at_link' => $identity->preferred_username_at_link,
-                    'name_at_link' => $identity->name_at_link,
-                    'last_login_at' => self::instant($identity->last_login_at),
-                    'last_auth_time_at' => self::instant($identity->last_auth_time_at),
-                    'last_acr' => $identity->last_acr,
-                    'last_amr' => self::json($identity->last_amr),
-                    'last_id_token_alg' => $identity->last_id_token_alg,
-                    'metadata' => self::json($identity->metadata),
-                    'created_at' => self::instant($identity->created_at),
-                    'updated_at' => self::instant($identity->updated_at),
-                ])->all()),
+                'rows' => $identityRows,
             ],
             // Security log the IdP sent about the person's sessions.
             'oidc_logout_revocations' => [
                 'basis' => 'observed',
-                'rows' => array_values($revocations->map(fn (OidcLogoutRevocation $revocation): array => [
-                    'issuer' => $revocation->issuer,
-                    'channel' => $revocation->channel,
-                    'sub' => $revocation->sub,
-                    'sid' => $revocation->sid,
-                    'jti' => $revocation->jti,
-                    'received_at' => self::instant($revocation->received_at),
-                    'expires_at' => self::instant($revocation->expires_at),
-                    'metadata' => self::json($revocation->metadata),
-                    'created_at' => self::instant($revocation->created_at),
-                ])->all()),
+                'rows' => array_values($revocationRows),
             ],
+        ];
+    }
+
+    /**
+     * @return ExportRow
+     */
+    private static function identityRow(UserIdentity $identity): array
+    {
+        return [
+            'public_id' => $identity->public_id,
+            'issuer' => $identity->issuer,
+            'provider_key' => $identity->provider_key,
+            'subject' => $identity->subject,
+            'subject_type' => $identity->subject_type,
+            'link_method' => $identity->link_method,
+            'email_at_link' => $identity->email_at_link,
+            'email_verified_at_link' => $identity->email_verified_at_link,
+            'preferred_username_at_link' => $identity->preferred_username_at_link,
+            'name_at_link' => $identity->name_at_link,
+            'last_login_at' => self::instant($identity->last_login_at),
+            'last_auth_time_at' => self::instant($identity->last_auth_time_at),
+            'last_acr' => $identity->last_acr,
+            'last_amr' => self::json($identity->last_amr),
+            'last_id_token_alg' => $identity->last_id_token_alg,
+            'metadata' => self::json($identity->metadata),
+            'created_at' => self::instant($identity->created_at),
+            'updated_at' => self::instant($identity->updated_at),
+        ];
+    }
+
+    /**
+     * @return ExportRow
+     */
+    private static function revocationRow(OidcLogoutRevocation $revocation): array
+    {
+        return [
+            'issuer' => $revocation->issuer,
+            'channel' => $revocation->channel,
+            'sub' => $revocation->sub,
+            'sid' => $revocation->sid,
+            'jti' => $revocation->jti,
+            'received_at' => self::instant($revocation->received_at),
+            'expires_at' => self::instant($revocation->expires_at),
+            'metadata' => self::json($revocation->metadata),
+            'created_at' => self::instant($revocation->created_at),
         ];
     }
 
