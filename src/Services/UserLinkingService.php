@@ -26,6 +26,7 @@ use Qiick\Oidc\Events\OidcUserProvisionedEvent;
 use Qiick\Oidc\Exceptions\InvalidTokenException;
 use Qiick\Oidc\Exceptions\LoginRefusedException;
 use Qiick\Oidc\Models\UserIdentity;
+use Qiick\Oidc\Services\Concerns\PagesUsersByKeyTrait;
 
 /**
  * Maps a validated SSO identity to a local user, in this order:
@@ -46,8 +47,7 @@ use Qiick\Oidc\Models\UserIdentity;
  */
 final readonly class UserLinkingService
 {
-    /** Candidate users per query in the case-insensitive email lookup. */
-    private const int EMAIL_MATCH_PAGE_SIZE = 100;
+    use PagesUsersByKeyTrait;
 
     /**
      * @param  list<string>  $allowedDomains  lower-case; empty allows all
@@ -367,7 +367,8 @@ final readonly class UserLinkingService
         $users->where(function (Builder $anySpelling) use ($spellings, $operator): void {
             foreach ($spellings as $spelling) {
                 $pattern = strtr($spelling, ['!' => '!!', '%' => '!%', '_' => '!_']);
-                $anySpelling->orWhere($this->emailColumn, $operator, new Expression("? escape '!'"));
+                // Qualified, as the model's global scopes may join another table with the same column.
+                $anySpelling->orWhere($anySpelling->qualifyColumn($this->emailColumn), $operator, new Expression("? escape '!'"));
                 $anySpelling->getQuery()->addBinding($pattern, 'where');
             }
         });
@@ -376,7 +377,7 @@ final readonly class UserLinkingService
 
         // Id-ordered pages, stopping at the second canonical match: a legacy user table
         // without normalised uniqueness can hold many rows the collation matches.
-        foreach ($users->lazyById(self::EMAIL_MATCH_PAGE_SIZE) as $candidate) {
+        foreach (self::lazyUsersByKey($users) as $candidate) {
             $candidateEmail = $candidate->getAttribute($this->emailColumn);
 
             if (! is_string($candidateEmail) || ! Str::contains($candidateEmail, '@')) {

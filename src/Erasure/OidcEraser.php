@@ -121,8 +121,9 @@ final readonly class OidcEraser
                     }
                 }
 
+                // Checked after the writes, as a durable logout can warm its entry while they run.
                 // Unique already: one subject per identity, and a corroborated SID has exactly one subject.
-                $cachedKeys = $cacheKeys;
+                $cachedKeys = array_filter($cacheKeys, fn (string $cacheKey): bool => $this->cache->has($cacheKey));
                 $report = new ErasureReport('qiick/laravel-oidc', $mode, $dryRun, [
                     'user_identities' => $mode === self::DELETE
                         ? $this->counts(deleted: $identityCount)
@@ -157,51 +158,47 @@ final readonly class OidcEraser
      * ({@see OidcLogoutRevocation::scopeCorroboratingSessionsOf()}). The exporter leaves
      * those rows out, because the inference can change once a competing subject's rows are erased.
      *
-     * Every read is an ordered page. The SIDs are paged before the subject's rows change, so
-     * erasing those rows cannot change which SIDs are corroborated; erasing a session-only
-     * row (no `sub`) never does. The id bound keeps the rows that existed when the old
-     * single reads ran, at the start of this method.
+     * The SIDs are read once, before any write: on Read Committed a later page would see
+     * competing subjects committed since the first one and attribute SIDs differently.
+     * The rows are then erased in id-ordered pages, capped at the highest id present when
+     * the SIDs were read, as the earlier single reads were.
      *
-     * @param  list<string>  $cacheKeys  only the keys the cache holds, forgotten after commit
+     * @param  list<string>  $cacheKeys  every key the person's rows lead to, filtered after the writes
      * @param  StoreCounts  $counts
      */
     private function eraseRevocations(UserIdentity $identity, string $mode, bool $dryRun, array &$cacheKeys, array &$counts): void
     {
         $lastRevocationId = OidcLogoutRevocation::query()->max('id');
-        $this->collectCachedKey(SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject), $cacheKeys);
-        $lastSessionId = null;
+        // shortcut: one unpaged read of the subject's distinct SIDs (strings only, one per recorded
+        // session) keeps attribution consistent; page it only under a snapshot (repeatable read) transaction.
+        $sessionIds = OidcLogoutRevocation::query()
+            ->corroboratingSessionsOf($identity->issuer, $identity->subject)
+            ->whereNotNull('sid')
+            ->distinct()
+            ->get(['sid'])
+            ->map(fn (OidcLogoutRevocation $revocation): string => (string) $revocation->sid);
+        // Derive the subject key even without a durable row: pruning can
+        // race erasure, and a cache may still hold the last cut-off.
+        $cacheKeys[] = SessionRevocationService::cacheKey('sub', $identity->issuer, $identity->subject);
 
-        do {
-            $sessionIds = OidcLogoutRevocation::query()
-                ->corroboratingSessionsOf($identity->issuer, $identity->subject)
-                ->whereNotNull('sid')
-                ->whereRaw('id <= ?', [$lastRevocationId])
-                ->when($lastSessionId !== null, fn (Builder $query) => $query->where('sid', '>', $lastSessionId))
-                ->distinct()
-                ->orderBy('sid')
-                ->limit(self::PAGE_SIZE)
-                ->get(['sid'])
-                ->map(fn (OidcLogoutRevocation $revocation): string => (string) $revocation->sid);
-            $lastSessionId = $sessionIds->last();
+        foreach ($sessionIds as $sessionId) {
+            $cacheKeys[] = SessionRevocationService::cacheKey('sid', $identity->issuer, $sessionId);
+        }
 
-            foreach ($sessionIds as $sessionId) {
-                $this->collectCachedKey(SessionRevocationService::cacheKey('sid', $identity->issuer, $sessionId), $cacheKeys);
-            }
-
-            if ($sessionIds->isNotEmpty()) {
-                // Two indexed reads: one query with OR would read, and on MySQL lock, the issuer's whole ledger.
-                $this->eraseRevocationRows(OidcLogoutRevocation::query()
-                    ->where('issuer', $identity->issuer)
-                    ->whereNull('sub')
-                    ->whereIn('sid', $sessionIds->all())
-                    ->whereRaw('id <= ?', [$lastRevocationId]), $mode, $dryRun, $counts);
-            }
-        } while ($sessionIds->count() === self::PAGE_SIZE);
-
+        // Two indexed reads: one query with OR would read, and on MySQL lock, the issuer's whole ledger.
         $this->eraseRevocationRows(OidcLogoutRevocation::query()
             ->where('issuer', $identity->issuer)
             ->where('sub', $identity->subject)
+            // No maximum (an empty ledger) compares as NULL and matches nothing, as no row existed.
             ->whereRaw('id <= ?', [$lastRevocationId]), $mode, $dryRun, $counts);
+
+        foreach ($sessionIds->chunk(self::PAGE_SIZE) as $sessionIdBatch) {
+            $this->eraseRevocationRows(OidcLogoutRevocation::query()
+                ->where('issuer', $identity->issuer)
+                ->whereNull('sub')
+                ->whereIn('sid', $sessionIdBatch->values()->all())
+                ->whereRaw('id <= ?', [$lastRevocationId]), $mode, $dryRun, $counts);
+        }
     }
 
     /**
@@ -239,20 +236,6 @@ final readonly class OidcEraser
                     'metadata' => null,
                 ]);
             }
-        }
-    }
-
-    /**
-     * Derive the subject key even without a durable row: pruning can race erasure,
-     * and a cache may still hold the last cut-off. Only keys the cache holds are kept
-     * until the commit, one short string per cached session of the person.
-     *
-     * @param  list<string>  $cacheKeys
-     */
-    private function collectCachedKey(string $cacheKey, array &$cacheKeys): void
-    {
-        if ($this->cache->has($cacheKey)) {
-            $cacheKeys[] = $cacheKey;
         }
     }
 

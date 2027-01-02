@@ -795,7 +795,7 @@ it('fails for a post-logout URI that is not a web address', function (string $po
     'web address' => ['https://app.example.com/bye', false],
 ]);
 
-it('finds a break-glass account past the first page of users without reading every user at once', function (): void {
+it('finds a break-glass account past the first page of scoped users without reading every user at once', function (): void {
     Schema::table('users', function (Blueprint $table): void {
         $table->text('two_factor_secret')->nullable();
         $table->timestamp('two_factor_confirmed_at')->nullable();
@@ -808,6 +808,7 @@ it('finds a break-glass account past the first page of users without reading eve
         'name' => 'Owner', 'email' => 'owner@example.com', 'password' => 'x',
         'two_factor_secret' => 'secret', 'two_factor_confirmed_at' => Date::now(),
     ]);
+    addJoiningAndOrderingScope($this, UserWithRoles::class);
     $report = [];
 
     $unboundedReads = unboundedReadsOf(['users'], function () use (&$report): void {

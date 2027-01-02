@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Illuminate\Contracts\Session\Session;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Session\ArraySessionHandler;
@@ -14,6 +16,7 @@ use Illuminate\Testing\TestResponse;
 use Monolog\Formatter\JsonFormatter;
 use Monolog\Level;
 use Monolog\LogRecord;
+use Orchestra\Testbench\TestCase;
 use Qiick\Oidc\Data\AuthenticatedIdentityData;
 use Qiick\Oidc\Data\IdentitySessionData;
 use Qiick\Oidc\Enums\LoginRefusalReasonEnum;
@@ -261,4 +264,23 @@ function seedUsers(int $count, array $attributes = []): void
     foreach (array_chunk($users, 200) as $userChunk) {
         DB::table('users')->insert($userChunk);
     }
+}
+
+/**
+ * Gives a user model a global scope that joins a table with its own `id` column and
+ * orders by something else, as host apps do (tenancy, profiles). It is removed when
+ * the test's application is destroyed.
+ *
+ * @param  class-string<Model>  $userModel
+ */
+function addJoiningAndOrderingScope(TestCase $testCase, string $userModel): void
+{
+    $userModel::addGlobalScope('oidc-test-join', function (Builder $query): void {
+        $table = $query->getModel()->getTable();
+        $query->join("{$table} as joined_users", 'joined_users.id', '=', "{$table}.id")
+            ->select("{$table}.*")
+            ->reorder()
+            ->orderByDesc("{$table}.email");
+    });
+    $testCase->beforeApplicationDestroyed(fn () => Model::clearBootedModels());
 }

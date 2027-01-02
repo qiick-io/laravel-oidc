@@ -185,13 +185,14 @@ it('requires the second factor as configured', function (bool $isRequired): void
     expect((new FortifySecondFactorChallengeService($isRequired))->isRequired(userWithTwoFactor([])))->toBe($isRequired);
 })->with(['required' => true, 'not required' => false]);
 
-it('finds an enrolled user past the first page without reading every user at once', function (bool $isEnrolledUserSeeded): void {
+it('finds an enrolled user past the first page of scoped users without reading every user at once', function (bool $isEnrolledUserSeeded): void {
     seedUsers(pageSizeOf(Builder::class, 'lazyById'), ['two_factor_secret' => 'unconfirmed-secret']);
 
     if ($isEnrolledUserSeeded) {
         userWithTwoFactor(['two_factor_secret' => 'totp-secret', 'two_factor_confirmed_at' => Date::now()]);
     }
 
+    addJoiningAndOrderingScope($this, UserWithTwoFactor::class);
     $hasEnrollment = null;
     $unboundedReads = unboundedReadsOf(['users'], function () use (&$hasEnrollment): void {
         $hasEnrollment = fortifyChallengeService()->hasAvailableEnrollment(UserWithTwoFactor::class, null);
